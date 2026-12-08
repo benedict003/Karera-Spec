@@ -29,6 +29,8 @@ export class InputController {
 
   private readonly keyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
+    // Typing a driver name must not also mute, pause or restart the game.
+    if (isTextEntry(e.target)) return;
     this.held.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     if (e.code === 'KeyR') this.onRestart?.();
@@ -119,4 +121,10 @@ export class InputController {
 
 function clamp(v: number): number {
   return v < -1 ? -1 : v > 1 ? 1 : v;
+}
+
+function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }

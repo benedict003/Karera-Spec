@@ -129,6 +129,51 @@ human arrived, and the room survived both leaving.
 | M4 | Private room codes are best-effort: a collision falls back to the generated room id | retry with a fresh code |
 | M5 | No latency test at 150 ms yet | throttle the loopback |
 
+## Main menu, driver profiles and car unlocks
+
+Status: **done**, verified in a browser against the live API.
+
+### What was built
+
+| Area | File | Note |
+|---|---|---|
+| Unlock rules and name validation | `shared/src/progress.ts` | one source of truth for both sides |
+| Profile store | `server/src/profiles.ts` | JSON file, atomic writes, six methods to swap for Postgres |
+| Profile and lobby API | `server/src/api.ts` | `/profiles`, `/profiles/:id/result`, `/rooms`, `/healthz` |
+| Title, driver picker, how to play | `client/src/ui/MainMenu.ts` | |
+| Garage with locked cars | `client/src/ui/Screens.ts` | starter car plus three that open with races |
+| Profile client with offline fallback | `client/src/net/Profiles.ts` | server first, localStorage if the API is down |
+
+Flow: title, then driver (existing profile or a new name), then garage, then race.
+A new driver gets exactly one car, the White Coupe. The other three show how
+many more races they need. Results are posted when the race ends, which is what
+drives the unlocks.
+
+### Measurements
+
+```
+npx vitest run                               29 passed (12 new)
+curl /profiles                               {"profiles":[]} then created Riley
+curl -X POST /profiles {"name":"mira"}       422 "That name is already driving."
+curl -X POST /profiles {"name":"x"}          "Use at least 2 characters."
+4 x POST /profiles/:id/result                races 4, wins 1, bestLap 45000, on disk
+```
+
+In the browser: created "Riley" by typing the name, landed in the garage showing
+"1 of 4 cars unlocked" with Speedster, Turbo and Eco padlocked and labelled 6, 10
+and 3 races. Raced three laps on autodrive, finished first, and the profile went
+to `races: 1, wins: 1, bestLapMs: 35617` on the server. Results screen showed and
+offered Race again or Garage.
+
+### Known issues
+
+| # | Issue | Next step |
+|---|---|---|
+| M6 | Typing a name used to fire the game's own key bindings, so the letter R restarted a race behind the menu | fixed: keys are ignored while a text field has focus |
+| M7 | `restart()` ran from any screen, not just a race | fixed: restricted to racing, finished and paused |
+| M8 | Profiles are a single JSON file and hold no authentication, so anyone who can reach the API can create or edit any driver | acceptable while the API is private; needs sessions before it is public |
+| M9 | Google account linking from the earlier request is not built. This flow replaced it with a local profile database | needs a client id, an OAuth consent screen and a server-side token exchange |
+
 ## Not started
 
 Phases 3, 4 and 5. The plan in `docs/PLAN.md` is unchanged for those.

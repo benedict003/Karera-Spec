@@ -1,23 +1,27 @@
 /**
  * Server entry point.
  *
- * Colyseus serves the room list and matchmaking over its own HTTP API, so the
- * client's room browser is `client.getAvailableRooms()` and there is no second
- * endpoint to keep in sync.
+ * Two ports on purpose: Colyseus owns every request on the room port, so the
+ * lobby list, health and the player profile API run beside it. A reverse proxy
+ * in front of both is the production shape, and it is what lets the client use
+ * one origin.
  *
- * Health lives on its own port on purpose: Colyseus attaches a request listener
- * to whatever server it is handed, and a second listener on the same server
- * double-writes the response and throws ERR_HTTP_HEADERS_SENT.
+ *   PORT         rooms and matchmaking (websocket + its own http API)
+ *   API_PORT     /healthz, /rooms, /profiles
  */
 
 import { createServer } from 'node:http';
-import { Server, matchMaker } from '@colyseus/core';
+import { Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
+import { join } from 'node:path';
 import { RaceRoom } from './RaceRoom.js';
+import { ProfileStore } from './profiles.js';
+import { createApiServer } from './api.js';
 
 const PORT = Number(process.env.PORT ?? 2567);
-const HEALTH_PORT = Number(process.env.HEALTH_PORT ?? PORT + 1);
+const API_PORT = Number(process.env.API_PORT ?? process.env.HEALTH_PORT ?? PORT + 1);
 const CORS_ORIGIN = process.env.CORS_ORIGIN ?? '*';
+const DATA_DIR = process.env.DATA_DIR ?? join(process.cwd(), 'data');
 
 // No request handler here: Colyseus owns every request on this server.
 const http = createServer();
@@ -28,76 +32,28 @@ const gameServer = new Server({
 
 gameServer.define('race', RaceRoom);
 
-const CORS = {
-  'access-control-allow-origin': CORS_ORIGIN,
-  'access-control-allow-headers': 'content-type',
-  'access-control-allow-methods': 'GET,POST,OPTIONS',
-};
+const store = new ProfileStore(join(DATA_DIR, 'profiles.json'));
+const api = createApiServer({ corsOrigin: CORS_ORIGIN, store });
 
-/**
- * The 0.18 SDK has no client-side room listing, so the lobby browser reads this
- * endpoint. It sits beside health rather than on the room port because Colyseus
- * owns every request on that one.
- */
-async function listRooms(): Promise<string> {
-  const rooms = await matchMaker.query({ name: 'race' });
-  return JSON.stringify(
-    rooms.map((room) => ({
-      roomId: room.roomId,
-      name: String((room.metadata as Record<string, unknown>)?.name ?? 'Clay Cup'),
-      trackId: String((room.metadata as Record<string, unknown>)?.trackId ?? 'canyon'),
-      clients: room.clients,
-      maxClients: room.maxClients,
-      isPrivate: Boolean((room.metadata as Record<string, unknown>)?.isPrivate),
-      phase: Number((room.metadata as Record<string, unknown>)?.phase ?? 0),
-    })),
-  );
-}
-
-const health = createServer((req, res) => {
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, CORS);
-    res.end();
-    return;
-  }
-  if (req.url === '/rooms') {
-    void listRooms()
-      .then((body) => {
-        res.writeHead(200, { ...CORS, 'content-type': 'application/json' });
-        res.end(body);
-      })
-      .catch((err) => {
-        res.writeHead(500, { ...CORS, 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: String(err) }));
-      });
-    return;
-  }
-  if (req.url === '/healthz') {
-    res.writeHead(200, { ...CORS, 'content-type': 'application/json' });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        uptime: Math.round(process.uptime()),
-        memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
-      }),
-    );
-    return;
-  }
-  res.writeHead(404, { 'content-type': 'text/plain' });
-  res.end('not found\n');
-});
+void store
+  .load()
+  .then(() => {
+    api.listen(API_PORT, () => {
+      console.log(`api on :${API_PORT}  profiles in ${DATA_DIR}`);
+    });
+  })
+  .catch((err: unknown) => {
+    console.error('could not start the profile store:', err);
+    process.exit(1);
+  });
 
 void gameServer.listen(PORT).then(() => {
   console.log(`Clay Circuit rooms on :${PORT} (cors ${CORS_ORIGIN})`);
 });
 
-health.listen(HEALTH_PORT, () => {
-  console.log(`health on :${HEALTH_PORT}`);
-});
-
 const shutdown = (signal: string) => {
   console.log(`${signal} received, draining`);
-  health.close();
+  api.close();
   void gameServer.gracefullyShutdown(false).then(() => process.exit(0));
   setTimeout(() => process.exit(1), 10_000);
 };

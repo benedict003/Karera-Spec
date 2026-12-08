@@ -10,14 +10,20 @@
 import * as THREE from 'three';
 import {
   BOT_TIERS,
+  CARS,
+  STARTER_CAR,
   TRACKS,
   botInput,
+  carIndexById,
   carPose,
   carStats,
   frameAt,
   getTrack,
+  unlockedCarIds,
   type CarState,
+  type PlayerProfile,
   type RaceEvent,
+  type RaceResultInput,
   type TrackProfile,
 } from '@clay/shared';
 import type { CarRig } from './CarMesh.js';
@@ -33,9 +39,20 @@ import { detectQuality, QUALITY, Stage } from './Stage.js';
 import { buildSky, buildTrack, type TrackScene } from './TrackMesh.js';
 import { GameAudio } from '../audio/Audio.js';
 import { Hud } from '../ui/Hud.js';
+import { MainMenu } from '../ui/MainMenu.js';
 import { Screens, type ResultsRow } from '../ui/Screens.js';
+import { ProfileService } from '../net/Profiles.js';
 
-export type Phase = 'boot' | 'menu' | 'countdown' | 'racing' | 'finished' | 'paused';
+export type Phase =
+  | 'boot'
+  | 'menu'
+  | 'profiles'
+  | 'garage'
+  | 'countdown'
+  | 'racing'
+  | 'finished'
+  | 'results'
+  | 'paused';
 
 const COUNTDOWN_SECONDS = 3.6;
 
@@ -71,6 +88,8 @@ export class Game {
   private readonly audio = new GameAudio();
   private readonly hud: Hud;
   private readonly screens: Screens;
+  private readonly menu: MainMenu;
+  private readonly profiles = new ProfileService();
   private readonly particles: ParticlePool;
   private readonly sun: THREE.DirectionalLight;
   private readonly sunTarget = new THREE.Object3D();
@@ -106,6 +125,9 @@ export class Game {
   private paused = false;
   private disposed = false;
   private lastCountdownLabel = '';
+  /** The driver this browser is playing as. */
+  private driver: PlayerProfile | null = null;
+  private qualityChoice: string = readStored('clay.quality') ?? 'auto';
 
   private constructor(
     canvas: HTMLCanvasElement,
@@ -141,6 +163,7 @@ export class Game {
       (v) => this.input.setTouchSteer(v),
     );
     this.screens = new Screens(uiRoot);
+    this.menu = new MainMenu(uiRoot);
 
     this.input.attach();
     this.input.onPause = () => this.togglePause();
@@ -158,7 +181,12 @@ export class Game {
     const tex = await loadClayTextures(tier === 'low' ? 1 : tier === 'medium' ? 2 : 4);
     const game = new Game(canvas, uiRoot, tex, tier);
     game.buildWorld();
-    game.showMenu();
+    // The menu needs the profile list before it can draw, so this is the one
+    // place a network round trip delays the first frame.
+    await game.profiles.list();
+    game.driver = game.profiles.selected;
+    game.applyQuality(game.qualityChoice, false);
+    game.showTitle();
     game.lastFrame = performance.now();
     game.raf = requestAnimationFrame(game.frame);
     return game;
@@ -219,19 +247,126 @@ export class Game {
     this.stage.scene.add(this.track.group);
   }
 
-  private showMenu(): void {
+  private hideScreens(): void {
+    this.screens.hide();
+    this.menu.hide();
+  }
+
+  private showTitle(): void {
     this.setPhase('menu');
     this.hud.setLive(false);
-    this.screens.showMenu(this.meta, this.profile.length, (carIndex) => {
-      this.config = { ...this.config, carIndex };
-      void this.audio.start();
-      this.startRace();
+    this.screens.hide();
+    this.menu.showTitle(
+      {
+        profile: this.driver,
+        mode: this.profiles.mode,
+        quality: this.qualityChoice,
+        muted: this.audio.isMuted,
+      },
+      {
+        onRace: () => this.startFromMenu(),
+        onGarage: () => this.startFromMenu(),
+        onProfiles: () => void this.showProfiles(),
+        onHowTo: () => this.menu.showHowTo(() => this.showTitle()),
+        onQuality: (tier) => this.applyQuality(tier),
+        onMute: (muted) => {
+          this.audio.setMuted(muted);
+          this.showTitle();
+        },
+      },
+    );
+  }
+
+  /** Race and Garage both need a driver, so both funnel through here. */
+  private startFromMenu(): void {
+    if (!this.driver) {
+      void this.showProfiles();
+      return;
+    }
+    void this.audio.start();
+    this.showGarage();
+  }
+
+  private async showProfiles(): Promise<void> {
+    this.setPhase('profiles');
+    this.hud.setLive(false);
+    this.screens.hide();
+    await this.profiles.list();
+    this.driver = this.profiles.selected;
+    this.menu.showProfiles(
+      {
+        profiles: this.profiles.profiles,
+        mode: this.profiles.mode,
+        selectedId: this.driver?.id ?? null,
+      },
+      {
+        onBack: () => this.showTitle(),
+        onSelect: (id) => {
+          this.profiles.select(id);
+          this.driver = this.profiles.selected;
+          void this.audio.start();
+          this.showGarage();
+        },
+        onCreate: async (name) => {
+          try {
+            this.driver = await this.profiles.create(name);
+            void this.audio.start();
+            this.showGarage();
+            return null;
+          } catch (err) {
+            return err instanceof Error ? err.message : 'Could not create that driver.';
+          }
+        },
+      },
+    );
+  }
+
+  private showGarage(): void {
+    this.setPhase('garage');
+    this.hud.setLive(false);
+    this.menu.hide();
+
+    const races = this.driver?.races ?? 0;
+    const open = unlockedCarIds(races);
+    const wanted = this.driver ? carIndexById(this.driver.carId) : carIndexById(STARTER_CAR);
+    // A saved car that is somehow locked falls back to the starter rather than
+    // starting a race the rules say cannot happen.
+    const carIndex = open.includes(CARS[wanted]!.id) ? wanted : carIndexById(STARTER_CAR);
+    this.config = { ...this.config, carIndex };
+    this.screens.setSelectedCar(carIndex);
+
+    this.screens.showGarage(this.meta, this.profile.length, {
+      driverName: this.driver?.name ?? 'Guest',
+      races,
+      selectedCar: carIndex,
+      onStart: (chosen) => {
+        this.config = { ...this.config, carIndex: chosen };
+        void this.audio.start();
+        this.startRace();
+      },
+      onBack: () => this.showTitle(),
     });
+  }
+
+  /** Applies a tier, or picks one when asked for automatic. */
+  private applyQuality(choice: string, redraw = true): void {
+    this.qualityChoice = choice;
+    try {
+      localStorage.setItem('clay.quality', choice);
+    } catch {
+      // Storage blocked. The choice holds for this session.
+    }
+    const tier =
+      choice === 'low' || choice === 'medium' || choice === 'high' ? choice : detectQuality();
+    Object.assign(this.stage.quality, QUALITY[tier]);
+    this.stage.resize();
+    this.stage.renderer.shadowMap.enabled = this.stage.quality.shadows;
+    if (redraw && this.phase === 'menu') this.showTitle();
   }
 
   startRace(): void {
     this.clearRace();
-    this.screens.hide();
+    this.hideScreens();
     this.particles.clear();
 
     this.session = new SoloSession({
@@ -240,7 +375,7 @@ export class Game {
       laps: this.config.laps,
       bots: this.config.bots,
       nitroEnabled: this.config.nitroEnabled,
-      playerName: 'You',
+      playerName: this.driver?.name ?? 'You',
     });
 
     for (let i = 0; i < this.session.cars.length; i++) {
@@ -274,15 +409,15 @@ export class Game {
   }
 
   restart(): void {
-    if (this.phase === 'menu') return;
+    // Only from a race. Anywhere else R would quietly start one behind the menu.
+    if (this.phase !== 'racing' && this.phase !== 'finished' && this.phase !== 'paused') return;
     this.startRace();
   }
 
   private returnToMenu(): void {
     this.clearRace();
     this.hud.setLive(false);
-    this.setPhase('menu');
-    this.showMenu();
+    this.showTitle();
   }
 
   private clearRace(): void {
@@ -418,7 +553,7 @@ export class Game {
     } else if (this.phase === 'finished') {
       this.finishTimer += dt;
       if (this.finishTimer > 1.6) {
-        this.setPhase('menu');
+        this.setPhase('results');
         this.showResults();
       }
     }
@@ -613,12 +748,27 @@ export class Game {
 
   private showResults(): void {
     if (!this.session) return;
+    const me = this.session.player;
+    const result: RaceResultInput = {
+      bestLapMs: Math.round(me.bestLap * 1000),
+      place: me.place,
+      finished: me.finished,
+      carId: CARS[me.carIndex]!.id,
+    };
+    // Recorded before the results draw, so the garage already reflects it if the
+    // player opens it straight away.
+    void this.profiles.recordResult(result).then((updated) => {
+      if (updated) this.driver = updated;
+    });
     const rows: ResultsRow[] = this.session.cars
       .slice()
       .sort((a, b) => a.place - b.place)
       .map((car) => ({
         place: car.place,
-        name: car.id === this.session!.playerId ? 'You' : car.name,
+        name:
+          car.id === this.session!.playerId
+            ? (this.driver?.name ?? 'You')
+            : car.name,
         carIndex: car.carIndex,
         time: car.finishTime,
         bestLap: car.bestLap,
@@ -628,7 +778,7 @@ export class Game {
     this.screens.showResults(
       rows,
       () => this.startRace(),
-      () => this.returnToMenu(),
+      () => this.showGarage(),
     );
   }
 
@@ -672,5 +822,14 @@ export class Game {
     this.particles.dispose();
     this.stage.post.dispose();
     this.stage.renderer.dispose();
+  }
+}
+
+/** localStorage read that survives private mode. */
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
   }
 }

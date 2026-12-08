@@ -1,6 +1,12 @@
 /** Menu, pause and results screens. Plain DOM, one screen at a time. */
 
-import { CARS, type TrackDef } from '@clay/shared';
+import {
+  CARS,
+  STARTER_CAR,
+  racesUntilUnlocked,
+  unlockedCarIds,
+  type TrackDef,
+} from '@clay/shared';
 
 export interface ResultsRow {
   place: number;
@@ -30,6 +36,11 @@ export class Screens {
   private current: HTMLElement | null = null;
   private selectedCar = 0;
 
+  /** Called by the game when the profile changes so the garage opens on their car. */
+  setSelectedCar(index: number): void {
+    this.selectedCar = index;
+  }
+
   constructor(host: HTMLElement) {
     this.host = host;
   }
@@ -53,11 +64,30 @@ export class Screens {
     return el;
   }
 
-  showMenu(track: TrackDef, trackLength: number, onStart: (carIndex: number) => void): void {
+  /**
+   * The garage. Only cars the driver has unlocked can be picked; the rest are
+   * shown with the number of races that opens them, so progress is visible.
+   */
+  showGarage(
+    track: TrackDef,
+    trackLength: number,
+    opts: {
+      driverName: string;
+      races: number;
+      selectedCar: number;
+      onStart: (carIndex: number) => void;
+      onBack: () => void;
+    },
+  ): void {
+    const unlocked = unlockedCarIds(opts.races);
+
     const cards = CARS.map((car) => {
       const idx = CARS.indexOf(car);
+      const open = unlocked.includes(car.id);
+      const racesLeft = racesUntilUnlocked(car.id, opts.races);
       return `
-        <button class="car-card${idx === this.selectedCar ? ' is-picked' : ''}" data-car="${idx}">
+        <button class="car-card${idx === opts.selectedCar && open ? ' is-picked' : ''}${open ? '' : ' is-locked'}"
+                data-car="${idx}" ${open ? '' : 'disabled aria-disabled="true"'}>
           <div class="car-card__swatch" style="background:${car.bodyColor}"></div>
           <h3 class="car-card__name">${car.name}</h3>
           <p class="car-card__tag">${car.tagline}</p>
@@ -67,14 +97,25 @@ export class Screens {
             ${statBar('Grip', car.grip - 0.7, 0.5)}
             ${statBar('Economy', 1.0 - car.fuelBurn + 0.35, 0.7)}
           </div>
+          ${
+            open
+              ? ''
+              : `<div class="lock"><span class="lock__icon" aria-hidden="true"></span>
+                   Finish ${racesLeft} more ${racesLeft === 1 ? 'race' : 'races'}</div>`
+          }
+          ${
+            car.id === STARTER_CAR
+              ? '<span class="badge">Starter car</span>'
+              : ''
+          }
         </button>`;
     }).join('');
 
     const el = this.mount(`
       <div class="screen__inner">
         <div class="brand">
-          <h1>Clay Circuit</h1>
-          <p>Stop-motion racing on a tabletop made of clay. Three laps, one tank that will not last, and a pit lane you have to steer into.</p>
+          <h1>Garage</h1>
+          <p>${escapeHtml(opts.driverName)} · ${opts.races} ${opts.races === 1 ? 'race' : 'races'} finished. ${unlocked.length} of ${CARS.length} cars unlocked.</p>
         </div>
         <div class="track-strip">
           <span>${track.name}</span>
@@ -85,21 +126,25 @@ export class Screens {
         <div class="card-grid">${cards}</div>
         <div class="actions">
           <button class="btn" data-start>Start race</button>
+          <button class="btn btn--ghost" data-back>Main menu</button>
         </div>
       </div>
     `);
 
     el.querySelectorAll<HTMLButtonElement>('[data-car]').forEach((card) => {
       card.addEventListener('click', () => {
-        this.selectedCar = Number(card.dataset.car);
+        const idx = Number(card.dataset.car);
+        if (!unlocked.includes(CARS[idx]!.id)) return;
+        this.selectedCar = idx;
         el.querySelectorAll('[data-car]').forEach((c) => c.classList.remove('is-picked'));
         card.classList.add('is-picked');
       });
     });
 
     el.querySelector('[data-start]')!.addEventListener('click', () => {
-      onStart(this.selectedCar);
+      opts.onStart(this.selectedCar);
     });
+    el.querySelector('[data-back]')!.addEventListener('click', opts.onBack);
   }
 
   showPause(onResume: () => void, onRestart: () => void, onMenu: () => void): void {
@@ -169,4 +214,21 @@ export class Screens {
       </div>
     `);
   }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
 }

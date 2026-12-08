@@ -11,6 +11,9 @@ Everything here is original: names, cars, tracks, models, textures, sound. The
 
 ## What works today
 
+- A main menu, a driver profile picked by name from the profile list, and a
+  garage where only the starter car is available until you finish races.
+
 - A full three-lap race against four bots, from the garage screen to the results.
 - Clay world: one baked fingerprint normal and roughness map on every surface,
   matte saturated palette carried in vertex colours.
@@ -29,7 +32,7 @@ Everything here is original: names, cars, tracks, models, textures, sound. The
 npm install
 
 npm run dev          # client on http://localhost:5173
-npm run dev:server   # Colyseus on :2567, health and lobby API on :2568
+npm run dev:server   # Colyseus on :2567, profiles and lobby API on :2568
 npm test             # simulation and track tests
 npm run typecheck    # every workspace
 npm run build        # client bundle + server typecheck
@@ -130,3 +133,37 @@ built and tested: rooms, authoritative simulation, input, bot fill, host
 migration, reconnect window, and a lobby list endpoint. The lobby browser UI is
 the next piece of work. `docs/PROGRESS.md` has the measurements and the known
 issues.
+
+## Player profiles
+
+Profiles live on the server so a driver keeps their cars and best laps between
+sessions and between devices on the same network.
+
+```
+data/profiles.json    the whole database: an array of profiles
+```
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /profiles | list, newest first |
+| POST | /profiles | create, body `{ name }` |
+| GET | /profiles/:id | one profile |
+| POST | /profiles/:id/result | record a race, body `{ bestLapMs, place, finished, carId }` |
+| DELETE | /profiles/:id | remove |
+| GET | /rooms | lobby list for the room browser |
+
+`DATA_DIR` sets where the file lives. Point it at a mounted volume on Fly.io or
+the file is lost on redeploy.
+
+If the API cannot be reached the client falls back to `localStorage` and the menu
+says so. The game never refuses to start because a profile server is down.
+
+Unlocks are decided in `shared/src/progress.ts`, so the garage and the server
+agree. A new driver has the White Coupe. The Cyan Eco opens at 3 races, the Red
+Speedster at 6 and the Purple Turbo at 10.
+
+### Security
+
+There is no authentication yet. Anyone who can reach the API can create a driver
+or post a result for any id. Keep the API off the public internet until sessions
+exist, or put it behind an access control layer.
