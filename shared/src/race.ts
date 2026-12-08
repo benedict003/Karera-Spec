@@ -44,7 +44,9 @@ export const TUNING = {
   /** m/s^2 of engine braking when coasting. */
   coastBrake: 2.6,
   /** Extra drag off the road, 1/s. */
-  offroadDrag: 1.35,
+  offroadDrag: 0.5,
+  /** Speed cap off the road, as a share of the car's top speed. */
+  offroadSpeedCap: 0.46,
   /** Throttle authority left when the tank is dry. */
   dryThrottle: 0.32,
 
@@ -294,6 +296,10 @@ function stepCar(
   car.zone = zone;
 
   if (zone === 'offroad') {
+    // A cap reads as "you are losing time" instead of the crawl a hard drag
+    // produces, which used to pin a car at walking pace with no way out.
+    const cap = stats.topSpeed * TUNING.offroadSpeedCap;
+    if (car.speed > cap) car.speed -= (car.speed - cap) * Math.min(1, 2.4 * dt);
     car.speed -= car.speed * TUNING.offroadDrag * dt;
     car.laneVel *= 1 - 2.0 * dt;
   }

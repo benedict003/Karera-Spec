@@ -10,7 +10,7 @@ export const canyonTrack: TrackDef = {
   name: 'Canyon Scramble',
   theme: 'canyon',
   laps: 3,
-  halfWidth: 7.5,
+  halfWidth: 6.4,
   points: polarLoop([
     { a: 0, r: 268, e: 0, w: 1.0 },
     { a: 30, r: 305, e: 1.8, w: 1.15 },
@@ -27,10 +27,10 @@ export const canyonTrack: TrackDef = {
   ]),
   pits: [{ start: 1180, end: 1330, side: 1, speedLimit: 22, entryRamp: 40 }],
   palette: {
-    sky: [0.98, 0.78, 0.58],
-    fog: [0.94, 0.79, 0.62],
-    ground: [0.72, 0.45, 0.3],
-    road: [0.34, 0.28, 0.27],
+    sky: [0.35, 0.5, 0.62],
+    fog: [0.93, 0.76, 0.58],
+    ground: [0.68, 0.42, 0.28],
+    road: [0.43, 0.37, 0.35],
     kerbA: [0.9, 0.36, 0.22],
     kerbB: [0.95, 0.9, 0.78],
     accent: [0.42, 0.62, 0.52],
