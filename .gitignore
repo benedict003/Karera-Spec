@@ -10,3 +10,6 @@ Thumbs.db
 blender/*.blend1
 blender/tmp/
 *.log
+
+__pycache__/
+*.pyc
