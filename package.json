@@ -1,0 +1,26 @@
+{
+  "name": "clay-circuit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @clay/client",
+    "dev:server": "npm run dev --workspace @clay/server",
+    "build": "npm run build --workspace @clay/client && npm run build --workspace @clay/server",
+    "preview": "npm run preview --workspace @clay/client",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build:assets": "node scripts/build-assets.mjs"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

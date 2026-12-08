@@ -1,0 +1,22 @@
+{
+  "name": "@clay/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@clay/shared": "*",
+    "@colyseus/core": "^0.18.30",
+    "@colyseus/schema": "^5.0.52",
+    "@colyseus/ws-transport": "^0.18.0",
+    "colyseus": "^0.18.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0"
+  }
+}
