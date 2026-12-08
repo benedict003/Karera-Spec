@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@clay/shared": "*",
-    "colyseus.js": "^0.16.22",
+    "@colyseus/sdk": "^0.18.10",
     "three": "^0.187.0"
   },
   "devDependencies": {

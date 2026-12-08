@@ -63,7 +63,10 @@ function buildRibbon(profile: TrackProfile, o: RibbonOptions): THREE.BufferGeome
   const colors: number[] = [];
   const indices: number[] = [];
 
-  for (let i = 0; i <= count; i++) {
+  // Sample exactly `count` pairs. Sampling one extra closes the loop with a
+  // sliver that runs from the end of the track back to the start line, which
+  // shows up as a huge triangle lying across the world.
+  for (let i = 0; i < count; i++) {
     const s = i * STEP;
     const f = frameAt(profile, s);
     const hw = f.halfWidth;
@@ -89,10 +92,11 @@ function buildRibbon(profile: TrackProfile, o: RibbonOptions): THREE.BufferGeome
   }
 
   for (let i = 0; i < count; i++) {
+    const next = (i + 1) % count;
     const a = i * 2;
     const b = a + 1;
-    const c = a + 2;
-    const d = a + 3;
+    const c = next * 2;
+    const d = c + 1;
     // Winding keeps the face pointing up for the from < to ordering.
     const flip = o.from < o.to;
     if (flip) {
@@ -285,7 +289,7 @@ export function buildTrack(
     const s = rng() * profile.length;
     const f = frameAt(profile, s);
     const side = rng() < 0.5 ? -1 : 1;
-    const off = side * (f.halfWidth * 1.9 + rng() * 22);
+    const off = side * (f.halfWidth * 2.6 + rng() * 22);
     pos.set(f.x + f.rx * off, f.y - 0.2, f.z + f.rz * off);
     const sc = 0.7 + rng() * 0.9;
     scl.set(sc, sc * (0.85 + rng() * 0.4), sc);
@@ -311,7 +315,9 @@ export function buildTrack(
     const s = rng() * profile.length;
     const f = frameAt(profile, s);
     const side = rng() < 0.5 ? -1 : 1;
-    const off = side * (f.halfWidth * 1.5 + rng() * 7);
+    // Keep boulders out of the chase camera's lane. At 1.5 half-widths one of
+    // them can sit exactly where the camera flies and fill the lower screen.
+    const off = side * (f.halfWidth * 2.4 + rng() * 9);
     pos.set(f.x + f.rx * off, f.y + rng() * 0.2, f.z + f.rz * off);
     const sc = 0.4 + rng() * 1.1;
     scl.set(sc * 1.3, sc * 0.75, sc);
@@ -319,7 +325,7 @@ export function buildTrack(
     q.setFromEuler(e);
     m.compose(pos, q, scl);
     rocks.setMatrixAt(i, m);
-    rockCol.setRGB(pal.ground[0] * 1.9, pal.ground[1] * 1.8, pal.ground[2] * 1.75);
+    rockCol.setRGB(pal.ground[0] * 1.35, pal.ground[1] * 1.28, pal.ground[2] * 1.2);
     rocks.setColorAt(i, rockCol);
   }
   stage.bendMesh(rocks);

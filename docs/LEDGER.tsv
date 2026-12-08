@@ -1,0 +1,20 @@
+ts	phase	decision	why	evidence	result
+2026-12-08T14:05:00Z	goal	Ship a claymation arcade racer: plan first, then phase 1 playable in a browser	Direct request	README.md	open
+2026-12-08T14:06:00Z	plan	Curvature and hills are real geometry from the spline; the shader bend is a camera-relative look layer	Shader-only bending would put collision space and visible space out of sync	docs/PLAN.md section 1	A1 to A10 recorded
+2026-12-08T14:07:00Z	track	Closed Catmull-Rom resampled to a 1 m distance profile, cached per process	Turns every query into an array index and makes the server cheap	shared/src/track.ts	shared/src/race.test.ts closes the loop
+2026-12-08T14:09:00Z	sim	One stepRace function shared by server, prediction and bots	Two implementations of the rules is the classic desync source	shared/src/race.ts	17 tests pass
+2026-12-08T14:10:00Z	art	Bake one seamless fingerprint normal and roughness map and reuse it everywhere	The whole world has to read as one lump of clay	blender/clay_maps.py	client/public/tex/clay_normal.png 565 KB
+2026-12-08T14:11:00Z	art	Rejected the first bake: concentric rings, then a hard seam	Rings read as targets, the seam came from the atan2 branch cut	clay_height.png re-baked twice	third bake reads as thumbprints
+2026-12-08T14:14:00Z	sim	Bot steering uses analytic feed-forward: steer = laneError * k + centrifugal / authority	The naive form double-counted the corner push and drove every bot off the road	scripts/trace-bot.ts	off-road time fell from 248 s to 2 s per race
+2026-12-08T14:15:00Z	sim	Pit lane gets a 40 m entry ramp and a separate refuel window	A car that committed early was punished as off-road for the whole approach	shared/src/track.ts trace showed 8.17 s stuck past the exit	bot stops once, race 123 s
+2026-12-08T14:17:00Z	render	Bend injected into a shared MeshDepthMaterial with the same uniforms	Shadows drift off their casters otherwise	client/src/game/CurvedWorld.ts	screenshot shows attached shadows
+2026-12-08T14:19:00Z	render	Palette converted sRGB to linear once at the boundary	Vertex colours are linear; feeding sRGB washed the whole world out	client/src/game/ClayTextures.ts	srgb()	road and ground separated visually
+2026-12-08T14:20:00Z	render	HUD is DOM, not canvas	Free accessibility, crisp text at any DPI, no draw calls	client/src/ui/Hud.ts	AX tree lists 38 interactive nodes
+2026-12-08T14:21:00Z	render	Off-road penalty is a 46 percent speed cap, not drag	Drag pinned a car at 13 km/h with no recovery	shared/src/race.ts	measured 3.7 m/s before the change
+2026-12-08T14:22:00Z	blender	Export GLB with export_image_format NONE	Each GLB embedded a 570 KB copy of maps the game already has	blender/clay_common.py	4.8 MB of models became 116 KB
+2026-12-08T14:24:00Z	blender	Car parts positioned from a captured deck height	transform_apply zeroes location, so reading it back buried every upper part	blender/cars.py	render showed a bare shell before the fix
+2026-12-08T14:26:00Z	server	tsx must be given --tsconfig explicitly	Without a root tsconfig, esbuild emitted stage-3 decorators and @colyseus/schema threw	server/package.json scripts	server boots, health 200
+2026-12-08T14:27:00Z	server	Health and lobby API on PORT+1	Colyseus owns every request on the room port; a second listener throws ERR_HTTP_HEADERS_SENT	server/src/index.ts	/healthz and /rooms return JSON
+2026-12-08T14:28:00Z	server	Client switched from colyseus.js to @colyseus/sdk	The published colyseus.js is 0.16 and cannot talk to a 0.18 server	package.json	create, list and join all succeed
+2026-12-08T14:29:00Z	server	Bot fill counts humans only	Bots carry connected = true, so the maths collapsed to zero bots on the second join	server/src/RaceRoom.ts	humanCount(): 7 cars, 2 humans
+2026-12-08T14:31:00Z	verify	Phase 1 gate run in a live browser, not inferred	"Prove it works" means the real thing	?autodrive=1 run	lap 1 at 46.98 s, pit refuel to 70 L, 55 fps, 37 calls

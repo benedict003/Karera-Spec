@@ -22,7 +22,7 @@ import numpy as np
 
 import bpy
 
-DEFAULTS = {"size": 1024, "out": "client/public/tex", "seed": 7}
+DEFAULTS = {"size": 1024, "out": "client/public/tex", "seed": 7, "debug": "0"}
 
 
 def parse_args():
@@ -32,7 +32,7 @@ def parse_args():
     for i, token in enumerate(argv):
         if token.startswith("--") and i + 1 < len(argv):
             opts[token[2:]] = argv[i + 1]
-    return int(opts["size"]), str(opts["out"]), int(opts["seed"])
+    return int(opts["size"]), str(opts["out"]), int(opts["seed"]), str(opts["debug"]) == "1"
 
 
 def tileable_noise(size, cells, seed, octaves=4, persistence=0.5):
@@ -167,7 +167,7 @@ def save_rgba(name, rgb, path):
 
 
 def main():
-    size, out, seed = parse_args()
+    size, out, seed, debug = parse_args()
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
     print(f"clay maps: size={size} seed={seed} out={out}")
@@ -189,11 +189,14 @@ def main():
         os.path.join(out, "clay_rough.png"),
     )
 
-    save_rgba(
-        "clay_height",
-        np.repeat(h[:, :, None], 3, axis=2).astype(np.float32),
-        os.path.join(out, "clay_height.png"),
-    )
+    # The height field is a debugging aid, not a shipped asset, so it stays out
+    # of the build unless it is asked for.
+    if debug:
+        save_rgba(
+            "clay_height",
+            np.repeat(h[:, :, None], 3, axis=2).astype(np.float32),
+            os.path.join(out, "clay_height.png"),
+        )
     print("clay maps: done")
 
 
