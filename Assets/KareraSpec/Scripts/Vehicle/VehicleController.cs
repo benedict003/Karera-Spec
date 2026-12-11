@@ -72,6 +72,7 @@ namespace KareraSpec
         readonly float[] _lastTravel = new float[4];
         float _betaFactor;
         float _handbrakeTimer;
+        float _handbrakeAmount;
         bool _counterSteering;
 
         void EnsureComponents()
@@ -233,6 +234,9 @@ namespace KareraSpec
             bool rearPedal = inp.RearBrake;
             bool handbrake = inp.Handbrake;
             bool stabilityOn = StabilityOn;
+            // Smoothed handbrake engagement: quick attack, gentler release (no jerk/stop).
+            float hbTarget = handbrake ? 1f : 0f;
+            _handbrakeAmount = Mathf.MoveTowards(_handbrakeAmount, hbTarget, (handbrake ? 6f : 4f) * Time.fixedDeltaTime);
 
             // Hold the brake pedal at a standstill (or while rolling backward slowly) to reverse.
             float localVz = transform.InverseTransformDirection(rb.linearVelocity).z;
@@ -361,11 +365,14 @@ namespace KareraSpec
                     driveT *= Mathf.Clamp01(1f - (hit.forwardSlip - 0.18f) * 2.2f) * 0.7f + 0.3f;
                     TcsActiveLast = true;
                 }
+                // While the handbrake is engaged the rear drive is mostly disengaged,
+                // so the car rotates on momentum instead of fighting locked rears.
+                if (!isFront) driveT *= 1f - 0.85f * _handbrakeAmount;
                 wc.motorTorque = driveT;
 
                 float brakeForce = isFront ? frontBrakeForce : rearBrakeForce;
                 float brakeT = brakeForce * wheelRadiusM * 0.5f;
-                float handT = handbrake && !isFront ? 1600f * (massKg / 1200f) : 0f;
+                float handT = !isFront ? 1600f * (massKg / 1200f) * _handbrakeAmount : 0f;
                 if (handbrake && !isFront) brakeT = Mathf.Max(brakeT, handT);
                 float pedalT = Mathf.Max(0f, brakeT - handT);
                 // ESC: while sliding, trim rear brake torque to restore rear lateral grip.
@@ -392,11 +399,16 @@ namespace KareraSpec
                 rb.AddForce(drag, ForceMode.Force);
             }
 
-            // Stability assist: early, strong yaw damping when sliding without drift intent.
+            // Stability assist: yaw damping when sliding without drift intent, but with a
+            // hard torque cap — at extreme yaw rates ESC alone cannot save the car, and
+            // holding excess counter-lock will pendulum it into the opposite slide.
+            // Recovery is therefore driver-limited, not automatic.
             if (stabilityOn && !handbrake && escFactor > 0f)
             {
-                Vector3 damp = new Vector3(0f, -rb.angularVelocity.y * 3.2f * escFactor, 0f);
-                rb.AddTorque(damp * rb.inertiaTensor.y, ForceMode.Force);
+                float dampTorque = -rb.angularVelocity.y * 3.2f * escFactor * rb.inertiaTensor.y;
+                float maxEscTorque = massKg * 2.2f;
+                dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
+                rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
             }
         }
 
@@ -419,6 +431,10 @@ namespace KareraSpec
                 // smoothly as beta drops) instead of snapping grip on/off.
                 if (i >= 2 && drive == Drivetrain.Rear && _betaFactor > 0.3f && speed > 7f)
                     sideExt *= 1f - (_counterSteering ? 0.10f : 0.28f) * _betaFactor; // restore rear grip while catching the slide
+                // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),
+                // which is what lets the car rotate and hold a drift angle on momentum.
+                if (i >= 2 && _handbrakeAmount > 0.01f)
+                    sideExt *= 1f - 0.42f * _handbrakeAmount;
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;
