@@ -73,6 +73,7 @@ namespace KareraSpec
         float _betaFactor;
         float _handbrakeTimer;
         float _handbrakeAmount;
+        float _counterPushTimer;
         bool _counterSteering;
 
         void EnsureComponents()
@@ -269,6 +270,15 @@ namespace KareraSpec
             else _handbrakeTimer = Mathf.Max(0f, _handbrakeTimer - Time.fixedDeltaTime);
             float escFactor = _handbrakeTimer > 0f ? betaFactor * 0.35f : betaFactor;
             if (_counterSteering) escFactor *= 0.5f; // driver is actively catching it — assists step back
+            // Forza-style throttle tap while countersteering: brief W pulses push the car
+            // straight (longitudinal drive force aligns velocity with heading). The push
+            // is strongest on the tap and decays over ~0.8 s of continuous throttle, so
+            // feathering works but holding W+counter forever does not auto-recover.
+            bool counterThrottlePush = _counterSteering && throttle > 0.1f && betaRawDeg > 12f;
+            if (counterThrottlePush) _counterPushTimer += Time.fixedDeltaTime;
+            else _counterPushTimer = Mathf.Max(0f, _counterPushTimer - Time.fixedDeltaTime * 3f);
+            counterThrottlePush = counterThrottlePush && _counterPushTimer < 0.8f;
+            float pushFactor = counterThrottlePush ? 1f + 0.8f * Mathf.Exp(-_counterPushTimer / 0.8f) : 1f;
 
             // Speed-sensitive steering lock (falls off fast) + Ackermann split.
             // Extra lock while sliding gives countersteer room to catch the car.
@@ -306,13 +316,15 @@ namespace KareraSpec
             {
                 float speedLimit = _topSpeedLimit + (NitroActive ? _nitroBoostSpeed : 0f);
                 if (speed > speedLimit * 1.03f) totalWheelTorque = 0f;
-                // ESC throttle cut while sliding.
-                if (stabilityOn && !handbrake && escFactor > 0.45f)
+                // ESC throttle cut while sliding (suspended during a countersteer throttle tap,
+                // so the pulse actually reaches the wheels).
+                if (stabilityOn && !handbrake && escFactor > 0.45f && !counterThrottlePush)
                     totalWheelTorque *= 1f - 0.65f * escFactor;
                 // Longitudinal traction cap (see VehiclePowertrain docs).
                 float drivenBias = drive == Drivetrain.Rear ? 0.62f : drive == Drivetrain.Front ? 0.55f : 0.95f;
                 float gripForCap = _grip * Mathf.Clamp(1f + _downforce * (speed * speed) / 2500f, 1f, 1.8f);
                 float capTorque = gripForCap * massKg * 9.81f * drivenBias * wheelRadiusM;
+                if (counterThrottlePush) capTorque *= 1.15f; // throttle tap can push a little past the usual cap
                 totalWheelTorque = Mathf.Min(totalWheelTorque, capTorque);
             }
 
@@ -407,7 +419,7 @@ namespace KareraSpec
             // Recovery is therefore driver-limited, not automatic.
             if (stabilityOn && !handbrake && escFactor > 0f)
             {
-                float dampTorque = -rb.angularVelocity.y * 3.2f * escFactor * rb.inertiaTensor.y;
+                float dampTorque = -rb.angularVelocity.y * 3.2f * escFactor * pushFactor * rb.inertiaTensor.y;
                 float maxEscTorque = massKg * 2.64f; // +20% recovery authority (still capped: driver-limited at extremes)
                 dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
                 rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
