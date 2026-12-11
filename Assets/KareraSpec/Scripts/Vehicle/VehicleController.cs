@@ -66,6 +66,7 @@ namespace KareraSpec
         int _maxNitroCharges = 3, _nitroCharges = 3;
         float _nitroTime;
         bool _configured;
+        bool _wheelOffsetsApplied;
         bool _reversing;
         int _pendingShift;
         readonly float[] _spinDeg = new float[4];
@@ -232,6 +233,18 @@ namespace KareraSpec
                     asymptoteSlip = config.peakSlipRad + 0.45f, asymptoteValue = 0.62f * sideBase, stiffness = 1.0f,
                 };
             }
+            // Raise collider origins from the model wheel centres to the suspension top
+            // mounts (one rest-travel above). The factory places them at the wheel centres,
+            // and LateUpdate offsets the visual wheel DOWN from the origin by the travel —
+            // with origins at the centres the tyre always sat one travel-distance below
+            // the arch (0.12 m at rest, 0.28 m drooped = dangling/broken look).
+            if (!_wheelOffsetsApplied)
+            {
+                float restTravel = (1f - config.springTargetPosition) * config.suspensionDistance;
+                foreach (var wc in wheels)
+                    if (wc != null) wc.transform.localPosition += Vector3.up * restTravel;
+                _wheelOffsetsApplied = true;
+            }
             _configured = true;
         }
 
@@ -259,11 +272,42 @@ namespace KareraSpec
             _reversing = false;
         }
 
+        /// <summary>Telemetry-only wheel measurement while controls are off (menu podium,
+        /// countdown grid): keeps SuspensionTravel honest so the LateUpdate visuals park
+        /// the wheels at their design position instead of a stale/airborne droop.</summary>
+        void UpdateWheelTelemetryOnly()
+        {
+            if (wheels == null) return;
+            for (int i = 0; i < 4; i++)
+            {
+                var wc = wheels[i];
+                if (wc == null) continue;
+                bool grounded = wc.GetGroundHit(out WheelHit hit);
+                WheelGrounded[i] = grounded;
+                SuspensionTravel[i] = grounded
+                    ? Mathf.Clamp01((Vector3.Distance(wc.transform.position, hit.point) - wc.radius) / Mathf.Max(config.suspensionDistance, 0.01f)) * config.suspensionDistance
+                    : config.suspensionDistance;
+                _compression[i] = config.suspensionDistance - SuspensionTravel[i];
+                if (grounded)
+                {
+                    WheelForwardSlip[i] = hit.forwardSlip;
+                    WheelSidewaysSlip[i] = hit.sidewaysSlip;
+                    WheelSurfaces[i] = VehicleSurface.Resolve(hit.collider);
+                }
+                else
+                {
+                    WheelForwardSlip[i] = 0f;
+                    WheelSidewaysSlip[i] = 0f;
+                    WheelSurfaces[i] = SurfaceType.DryAsphalt;
+                }
+            }
+        }
+
         void FixedUpdate()
         {
             if (rb == null || wheels == null || wheels.Length < 4) return;
             EnsureComponents();
-            if (!ControlsEnabled) { ZeroControls(); return; }
+            if (!ControlsEnabled) { UpdateWheelTelemetryOnly(); ZeroControls(); return; }
 
             var inp = _input.State;
             float throttle = inp.Throttle;
@@ -580,6 +624,10 @@ namespace KareraSpec
                     // Visual suspension travel, smoothed: grounded wheels sit on the
                     // contact patch, airborne wheels droop slightly past last contact.
                     // Smoothing (instead of snapping to each physics hit) kills judder/bounce.
+                    // The visual travel is clamped near the rest position: following the
+                    // full physics droop put the tyre centre ~0.34 m below the arch at
+                    // speed/airborne, so wheels looked dangling/broken under the car.
+                    float restTravel = (1f - config.springTargetPosition) * config.suspensionDistance;
                     float targetTravel;
                     if (wc.GetGroundHit(out var hit))
                     {
@@ -588,10 +636,12 @@ namespace KareraSpec
                     }
                     else
                     {
-                        targetTravel = _lastTravel[i] + 0.06f;
+                        targetTravel = Mathf.Min(_lastTravel[i] + 0.04f, restTravel + 0.08f);
                     }
                     float blend = 1f - Mathf.Exp(-11f * Time.deltaTime);
                     _visualTravel[i] = Mathf.Lerp(_visualTravel[i], targetTravel, blend);
+                    _visualTravel[i] = Mathf.Clamp(_visualTravel[i],
+                        Mathf.Max(0.02f, restTravel - 0.09f), restTravel + 0.12f);
                     steerPivots[i].position = wc.transform.position - wc.transform.up * _visualTravel[i];
                     steerPivots[i].localRotation = Quaternion.Euler(0f, steer, 0f);
                     spinPivots[i].localRotation = Quaternion.Euler(_spinDeg[i], 0f, 0f);
