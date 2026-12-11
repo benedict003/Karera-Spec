@@ -58,13 +58,19 @@ export class CameraRig {
     this.computeDesired(target);
 
     // Exponential smoothing: frame-rate independent and never overshoots.
-    const follow = 1 - Math.exp(-7.5 * dt);
+    // When the desired spot swings far (U-turn), chase faster so the camera
+    // arcs around the car instead of cutting through it.
+    const dist = this.position.distanceTo(this.desiredPos);
+    const follow = 1 - Math.exp(-(dist > 6 ? 14 : 7.5) * dt);
     const aim = 1 - Math.exp(-9.5 * dt);
     this.position.lerp(this.desiredPos, follow);
     this.look.lerp(this.desiredLook, aim);
 
     this.shakeAmount *= Math.exp(-6 * dt);
     this.shakePhase += dt * 44;
+    // Never dip under the car's own ground level: over a crest or offroad
+    // the smoothed camera can otherwise clip through the apron (black void).
+    if (this.position.y < target.y + 0.7) this.position.y = target.y + 0.7;
     this.apply(dt);
   }
 

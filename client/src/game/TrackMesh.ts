@@ -218,11 +218,14 @@ export function buildTrack(
   }
 
   // Ground apron. It reads as the slab the whole circuit was modelled on.
+  // Extent is 14 lanes (~90 m, where fog begins): the old 60-lane aprons
+  // overlapped across the whole infield of a ~230 m loop, and free-driving
+  // off the road put the camera underneath a foreign sheet (black void).
   for (const side of [-1, 1] as const) {
     const apron = new THREE.Mesh(
       buildRibbon(profile, {
         from: side * 1.16,
-        to: side * 60,
+        to: side * 14,
         yOffset: -0.04,
         colorA: pal.ground,
         colorB: [pal.ground[0] * 0.92, pal.ground[1] * 0.92, pal.ground[2] * 0.92],

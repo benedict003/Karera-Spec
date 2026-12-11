@@ -21,7 +21,16 @@ export interface CarRig {
   /** Pitched, rolled and bounced by the stepped animator. */
   body: THREE.Group;
   wheelRadius: number;
-  setWheelAngle(angle: number): void;
+  /** Spin all wheels; `rearAngle` optionally spins the rear axle independently (wheelspin). */
+  setWheelAngle(angle: number, rearAngle?: number): void;
+  /** Yaw the front wheels by this angle (radians). Optional on rigs whose wheels cannot steer. */
+  setSteerAngle?(angle: number): void;
+  /**
+   * True when body pitch/roll must be sign-flipped: the Trueno's body group
+   * lives under a model yawed by π, which conjugates Rx/Rz to their
+   * negatives — without this, braking lifts its nose instead of diving it.
+   */
+  flipBodyPitchRoll?: boolean;
   dispose(): void;
 }
 
@@ -70,6 +79,94 @@ const SHAPES: Record<string, Shape> = {
     wheelW: 0.28,
     track: 0.82,
     wheelbase: 0.35,
+  },
+  trueno: {
+    body: { w: 1.74, h: 0.58, d: 4.16, r: 0.26, y: 0.64 },
+    cabin: { w: 1.48, h: 0.52, d: 1.95, r: 0.2, y: 1.08, z: -0.2 },
+    wheelR: 0.4,
+    wheelW: 0.3,
+    track: 0.84,
+    wheelbase: 0.33,
+  },
+  civic: {
+    body: { w: 1.84, h: 0.62, d: 4.05, r: 0.28, y: 0.66 },
+    cabin: { w: 1.52, h: 0.58, d: 1.85, r: 0.24, y: 1.12, z: -0.28 },
+    wheelR: 0.38,
+    wheelW: 0.3,
+    track: 0.83,
+    wheelbase: 0.36,
+  },
+  silvia: {
+    body: { w: 1.82, h: 0.54, d: 4.35, r: 0.24, y: 0.6 },
+    cabin: { w: 1.46, h: 0.46, d: 1.65, r: 0.2, y: 0.97, z: -0.35 },
+    wheelR: 0.4,
+    wheelW: 0.3,
+    track: 0.84,
+    wheelbase: 0.34,
+  },
+  wrx: {
+    body: { w: 1.86, h: 0.66, d: 4.35, r: 0.26, y: 0.68 },
+    cabin: { w: 1.52, h: 0.56, d: 1.8, r: 0.22, y: 1.13, z: -0.22 },
+    wheelR: 0.41,
+    wheelW: 0.32,
+    track: 0.83,
+    wheelbase: 0.34,
+  },
+  m3: {
+    body: { w: 1.84, h: 0.64, d: 4.3, r: 0.24, y: 0.67 },
+    cabin: { w: 1.5, h: 0.54, d: 1.75, r: 0.2, y: 1.1, z: -0.24 },
+    wheelR: 0.4,
+    wheelW: 0.32,
+    track: 0.84,
+    wheelbase: 0.34,
+  },
+  mustang: {
+    body: { w: 1.96, h: 0.58, d: 4.7, r: 0.26, y: 0.62 },
+    cabin: { w: 1.48, h: 0.48, d: 1.55, r: 0.22, y: 1.0, z: -0.42 },
+    wheelR: 0.44,
+    wheelW: 0.34,
+    track: 0.86,
+    wheelbase: 0.31,
+  },
+  rx7: {
+    body: { w: 1.78, h: 0.52, d: 4.3, r: 0.3, y: 0.58 },
+    cabin: { w: 1.44, h: 0.42, d: 1.7, r: 0.24, y: 0.93, z: -0.38 },
+    wheelR: 0.39,
+    wheelW: 0.3,
+    track: 0.85,
+    wheelbase: 0.33,
+  },
+  supra: {
+    body: { w: 1.84, h: 0.54, d: 4.5, r: 0.26, y: 0.6 },
+    cabin: { w: 1.46, h: 0.44, d: 1.6, r: 0.22, y: 0.96, z: -0.4 },
+    wheelR: 0.42,
+    wheelW: 0.32,
+    track: 0.85,
+    wheelbase: 0.32,
+  },
+  quattro: {
+    body: { w: 1.9, h: 0.68, d: 4.25, r: 0.22, y: 0.7 },
+    cabin: { w: 1.54, h: 0.58, d: 1.8, r: 0.2, y: 1.16, z: -0.2 },
+    wheelR: 0.41,
+    wheelW: 0.33,
+    track: 0.85,
+    wheelbase: 0.34,
+  },
+  porsche: {
+    body: { w: 1.86, h: 0.56, d: 4.45, r: 0.3, y: 0.62 },
+    cabin: { w: 1.42, h: 0.5, d: 1.5, r: 0.24, y: 1.02, z: -0.5 },
+    wheelR: 0.42,
+    wheelW: 0.34,
+    track: 0.86,
+    wheelbase: 0.3,
+  },
+  gtr: {
+    body: { w: 1.98, h: 0.6, d: 4.65, r: 0.26, y: 0.64 },
+    cabin: { w: 1.5, h: 0.5, d: 1.65, r: 0.22, y: 1.02, z: -0.35 },
+    wheelR: 0.44,
+    wheelW: 0.34,
+    track: 0.87,
+    wheelbase: 0.32,
   },
 };
 
@@ -143,17 +240,54 @@ export function createCarMesh(stage: Stage, tex: ClayTextures, stats: CarStats):
     ),
   );
 
-  // Rear wing and its uprights.
-  const wingY = b.y + b.h * 0.55 + 0.28;
-  parts.push(put(painted(roundedBox(b.w * 0.92, 0.1, 0.36, 0.045, 2), dark), 0, wingY, -b.d * 0.46));
-  for (const sx of [-1, 1]) {
-    parts.push(put(painted(roundedBox(0.09, 0.3, 0.12, 0.035, 1), dark), sx * b.w * 0.35, wingY - 0.14, -b.d * 0.46));
+  // Rear wing and its uprights, except on the hatchback, which wears a lip.
+  if (stats.id !== 'trueno') {
+    const wingY = b.y + b.h * 0.55 + 0.28;
+    parts.push(put(painted(roundedBox(b.w * 0.92, 0.1, 0.36, 0.045, 2), dark), 0, wingY, -b.d * 0.46));
+    for (const sx of [-1, 1]) {
+      parts.push(put(painted(roundedBox(0.09, 0.3, 0.12, 0.035, 1), dark), sx * b.w * 0.35, wingY - 0.14, -b.d * 0.46));
+    }
   }
 
   // Headlights.
   for (const sx of [-1, 1]) {
     parts.push(
       put(painted(new THREE.IcosahedronGeometry(0.15, 1), accent.clone().multiplyScalar(1.3)), sx * b.w * 0.3, b.y + 0.1, b.d * 0.49),
+    );
+  }
+
+  // The Trueno wears the panda: black belt, black bonnet, pop-up lights and a
+  // hatch lip instead of the big wing every other car gets.
+  if (stats.id === 'trueno') {
+    const panda = new THREE.Color('#1b1b1f').convertSRGBToLinear();
+    parts.push(
+      put(painted(roundedBox(b.w * 1.005, 0.13, b.d * 0.94, 0.04, 2), panda), 0, b.y - b.h * 0.3, 0),
+    );
+    parts.push(
+      put(
+        painted(roundedBox(b.w * 0.74, 0.022, b.d * 0.3, 0.012, 1), panda),
+        0,
+        b.y + b.h * 0.5 + 0.004,
+        b.d * 0.2,
+      ),
+    );
+    for (const sx of [-1, 1]) {
+      parts.push(
+        put(
+          painted(roundedBox(0.3, 0.09, 0.18, 0.02, 1), panda),
+          sx * b.w * 0.29,
+          b.y + b.h * 0.5 + 0.045,
+          b.d * 0.35,
+        ),
+      );
+    }
+    parts.push(
+      put(
+        painted(roundedBox(b.w * 0.78, 0.05, 0.22, 0.02, 1), panda),
+        0,
+        b.y + b.h * 0.5 + 0.06,
+        -b.d * 0.42,
+      ),
     );
   }
 
@@ -210,14 +344,19 @@ export function createCarMesh(stage: Stage, tex: ClayTextures, stats: CarStats):
 
   const matrix = new THREE.Matrix4();
   const q = new THREE.Quaternion();
-  const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+  // YXZ: steer yaw first, then spin about the steered axle.
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const pos = new THREE.Vector3();
   const one = new THREE.Vector3(1, 1, 1);
+  let curAngle = 0;
+  let curRearAngle = 0;
+  let curSteer = 0;
 
-  const applyWheels = (angle: number) => {
-    euler.set(angle, 0, 0);
-    q.setFromEuler(euler);
+  const applyWheels = (angle: number, steer: number, rearAngle: number) => {
     for (let i = 0; i < 4; i++) {
+      // Instances 0 and 1 are the front pair (see offsets above).
+      euler.set(i < 2 ? angle : rearAngle, i < 2 ? steer : 0, 0);
+      q.setFromEuler(euler);
       const [x, zFraction] = offsets[i]!;
       // Wheelbase is expressed as a fraction of body length.
       pos.set(x, shape.wheelR, zFraction * shape.body.d);
@@ -226,14 +365,20 @@ export function createCarMesh(stage: Stage, tex: ClayTextures, stats: CarStats):
     }
     wheels.instanceMatrix.needsUpdate = true;
   };
-  applyWheels(0);
+  applyWheels(0, 0, 0);
 
   return {
     root,
     body: bodyGroup,
     wheelRadius: shape.wheelR,
-    setWheelAngle(angle: number) {
-      applyWheels(angle);
+    setWheelAngle(angle: number, rearAngle?: number) {
+      curAngle = angle;
+      curRearAngle = rearAngle ?? angle;
+      applyWheels(angle, curSteer, curRearAngle);
+    },
+    setSteerAngle(angle: number) {
+      curSteer = angle;
+      applyWheels(curAngle, angle, curRearAngle);
     },
     dispose() {
       bodyGeo.dispose();

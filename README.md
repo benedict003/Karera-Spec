@@ -1,4 +1,4 @@
-# Clay Circuit
+# Karera Spec
 
 A stop-motion clay arcade racer for the browser. Three laps, one tank that will
 not last, a pit lane you have to steer into, and a world that curls away over the
@@ -11,8 +11,21 @@ Everything here is original: names, cars, tracks, models, textures, sound. The
 
 ## What works today
 
+- A hub menu: driver name and balance top left, settings top right, the car in
+  use across the middle, and Garage, Shop and Play along the bottom, Play on the
+  right. Every value on it comes from the saved profile, and the car is drawn
+  with the same mesh the race uses.
+
 - A main menu, a driver profile picked by name from the profile list, and a
-  garage where only the starter car is available until you finish races.
+  garage backed by a SQLite database: name, current car, credits and the cars
+  that driver owns.
+
+- A shop. A new driver starts with 9,000 credits, enough for the Cyan Eco at
+  8,500; every finish pays credits and a better place pays more.
+- Blender-built cars with dedicated GLB models: the Panda Trueno
+  (`examples/cars/trueno/trueno.glb`) and the Honda Civic Type R FL5
+  (`examples/cars/civic/civic.glb`). Menu preview and race car are the same mesh;
+  the other thirteen cars use the procedural clay builder.
 
 - A full three-lap race against four bots, from the garage screen to the results.
 - Clay world: one baked fingerprint normal and roughness map on every surface,
@@ -79,9 +92,13 @@ the phase 3 budget work.
 | Action | Keyboard | Touch | Gamepad |
 |---|---|---|---|
 | Throttle | W / Up | Go | RT |
-| Brake | S / Down | Brake | LT |
+| Front brake | S / Down | Brake | LT |
+| Rear brake | Space | - | B |
 | Steer | A D / Left Right | arrows | left stick |
-| Nitro | Space / Shift | Nitro | A or RB |
+| Nitro | Shift / N | Nitro | A or RB |
+| Shift gear (manual) | E up / Q down, T toggles auto/manual | - | - |
+| Handbrake | H / Ctrl | - | X |
+| ABS toggle | B | - | - |
 | Pause | P / Esc | - | - |
 | Restart | R | - | - |
 | Mute | M | - | - |
@@ -134,33 +151,76 @@ migration, reconnect window, and a lobby list endpoint. The lobby browser UI is
 the next piece of work. `docs/PROGRESS.md` has the measurements and the known
 issues.
 
-## Player profiles
+## Player profiles and the shop
 
-Profiles live on the server so a driver keeps their cars and best laps between
-sessions and between devices on the same network.
+Profiles live on the server in SQLite, so a driver keeps their cars, credits
+and best laps between sessions and between devices on the same network.
 
 ```
-data/profiles.json    the whole database: an array of profiles
+data/clay.db    players, garages, wallets and race log (WAL mode)
 ```
+
+The schema is versioned with `PRAGMA user_version` and migrated in a
+transaction on boot (`server/src/db.ts`). Every money movement writes a row to
+`wallet` as well as the balance, so a total can be explained rather than
+trusted.
+
+| Table | Holds |
+|---|---|
+| `profiles` | id, name, races, wins, best lap, current car, credit balance |
+| `garage` | one row per owned car, with what was paid for it |
+| `wallet` | append-only credits ledger: opening balance, race pay, purchases |
+| `race_log` | every recorded result and the payout that came with it |
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | /profiles | list, newest first |
-| POST | /profiles | create, body `{ name }` |
-| GET | /profiles/:id | one profile |
-| POST | /profiles/:id/result | record a race, body `{ bestLapMs, place, finished, carId }` |
-| DELETE | /profiles/:id | remove |
+| POST | /profiles | create, body `{ name }`; opening balance included |
+| GET | /profiles/:id | one profile, with `money` and `ownedCars` |
+| POST | /profiles/:id/result | record a race, body `{ bestLapMs, place, finished, carId }`; returns `{ profile, payout }` |
+| POST | /profiles/:id/buy | buy a car, body `{ carId }`; 409 when the credits are short |
+| POST | /profiles/:id/car | remember the car in use, body `{ carId }` |
+| DELETE | /profiles/:id | remove the driver, garage, wallet and race log |
+| GET | /shop | catalogue for the browser, with prices and ownership |
 | GET | /rooms | lobby list for the room browser |
 
-`DATA_DIR` sets where the file lives. Point it at a mounted volume on Fly.io or
-the file is lost on redeploy.
+`DATA_DIR` sets where the database lives. Point it at a mounted volume on Fly.io
+or the file is lost on redeploy. `DB_FILE` overrides the path itself.
+
+Prices, payouts and the purchase rules live once in `shared/src/economy.ts`, so
+the shop, the garage and the server cannot disagree:
+
+Fifteen cars across five rarities (Common → Icon), priced for a long grind:
+at average race pay the first buy (Cyan Eco, 24,000 from a 9,000 opening
+balance) takes roughly three days of racing; Rares run 34,000–52,000, Epics
+68,000–98,000 (the Panda Trueno is Epic at 95,000), Legendaries 155,000–185,000
+and Icons 260,000–340,000. The shop shows the exact races-to-afford estimate
+for every car.
+
+A finish pays 250 credits plus a place bonus (750 for a win, 500 for second,
+down to 200 for a big lobby). Not finishing pays 100. Buying a car selects it.
+Garage tuning (Engine/Tires/Weight, five levels each) and custom paint are
+per-car, stored in the garage table (schema v2) and applied in the simulation
+as stat multipliers; the Trueno's panda livery stays fixed.
+
+Three tracks ship in the registry — Canyon Scramble (1737 m), Coastline
+Grand Prix (1900 m) and Forest Rush (1436 m) — selectable in the garage. The
+HUD minimap draws the loop, the pit marker and every car's dot.
 
 If the API cannot be reached the client falls back to `localStorage` and the menu
-says so. The game never refuses to start because a profile server is down.
+says so, using the same shared rules, so prices and refusals are identical. The
+game never refuses to start because a profile server is down.
 
-Unlocks are decided in `shared/src/progress.ts`, so the garage and the server
-agree. A new driver has the White Coupe. The Cyan Eco opens at 3 races, the Red
-Speedster at 6 and the Purple Turbo at 10.
+Blender-built cars ship twice on purpose: `examples/cars/<id>/<id>.glb` is the
+asset and `client/public/models/<id>.glb` is the copy the game fetches
+(`blender/trueno_ae86.py` and `blender/civic_fl5.py` rebuild both, registered in
+`client/src/game/CarModels.ts`). Every car owns a folder under `examples/cars/`:
+GLB cars hold their model, studio renders and reference sheet there; procedural
+cars have a README pointing at their clay shape and stats.
+
+An older `data/profiles.json` is imported once into an empty database. Drivers
+keep their names, races and best laps, get the opening balance, and are granted
+the cars the old race-count thresholds had unlocked for them.
 
 ### Security
 

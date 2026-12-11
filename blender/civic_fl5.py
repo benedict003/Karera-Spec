@@ -1,0 +1,1542 @@
+#!/usr/bin/env python3
+"""Honda Civic Type R (FL5), built from a station table.
+
+Built the same way as the Trueno (``trueno_ae86.py``): one loft through
+``STATIONS`` (4595 x 1890 x 1405 mm, 2735 mm wheelbase, 265/30 ZR19 wheels),
+glass patches and trim as separate parts joined into the same export, studio
+renders in Eevee at 128 samples / 1080p with the blue sweep. FL5 identity is
+in the details: slim LED headlights, big black lower intake, hood vent, red
+Honda badges, gloss-black wing and mirrors, black side sills, centre triple
+exhaust in a finned diffuser, and matte-black twin-5-spoke wheels with red calipers.
+
+Same pipeline notes as the Trueno script apply (ring-sampled material seams,
+superellipse arches sampled at equal arc length, wheel houses behind arches).
+
+Axes: +Y is the car's nose, +X is its right-hand side, +Z is up, ground at Z=0.
+"""
+
+import math
+import os
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CARS = os.path.join(ROOT, "examples", "cars", "civic")
+CLIENT = os.path.join(ROOT, "client", "public", "models")
+
+# --------------------------------------------------------------------------- #
+# Dimensions, in metres, from the real car
+# --------------------------------------------------------------------------- #
+LENGTH = 4.595
+Y_FRONT = 2.298
+Y_REAR = -2.298
+WHEELBASE = 2.735
+AXLE_F = 1.348                      # front axle, measured back from the nose
+AXLE_R = AXLE_F - WHEELBASE         # -1.387, so 0.91 m of rear overhang
+HUB_X = 0.800                       # half track (1626 mm), tyres nearly flush with the flanks
+WHEEL_R = 0.321                     # 265/30 ZR19: FL5 factory fitment
+TYRE_W = 0.265
+ARCH_W = 0.370                      # half width of the wheel opening
+ARCH_TOP = 0.670                    # how high the arch reaches
+ARCH_P, ARCH_Q = 2.2, 1.9           # superellipse: round over the wheel (2/2 is a true ellipse)
+Z_ROOF = 1.405
+
+# The FL5 is Championship White all over: no two-tone bands. The clad/stripe
+# heights are parked below the underbody line so the picker returns white
+# everywhere above the sill (black trim is separate parts, not face paint).
+Z_CLAD = (0.000, 0.100)
+Z_STRIPE = (9.000, 9.000)
+Z_STRIPE_LIGHT = (9.000, 9.000)
+Z_UNDER = 0.180                     # below this the shell is underbody
+
+PARTS = {}                          # name -> object, filled as parts are built
+MATS = {}
+
+
+# --------------------------------------------------------------------------- #
+# Small maths helpers
+# --------------------------------------------------------------------------- #
+def pchip(xs, ys):
+    """Monotone cubic interpolant through (xs, ys). No overshoot, C1 smooth."""
+    n = len(xs)
+    if n == 1:
+        return lambda x: ys[0]
+    h = [xs[i + 1] - xs[i] for i in range(n - 1)]
+    d = [(ys[i + 1] - ys[i]) / h[i] for i in range(n - 1)]
+    m = [0.0] * n
+    m[0], m[-1] = d[0], d[-1]
+    for i in range(1, n - 1):
+        if d[i - 1] * d[i] <= 0.0:
+            m[i] = 0.0
+        else:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+
+    def f(x):
+        if x <= xs[0]:
+            return ys[0]
+        if x >= xs[-1]:
+            return ys[-1]
+        lo, hi = 0, n - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if xs[mid] <= x:
+                lo = mid
+            else:
+                hi = mid
+        t = (x - xs[lo]) / h[lo]
+        t2, t3 = t * t, t * t * t
+        return (
+            (2 * t3 - 3 * t2 + 1) * ys[lo]
+            + (t3 - 2 * t2 + t) * h[lo] * m[lo]
+            + (-2 * t3 + 3 * t2) * ys[lo + 1]
+            + (t3 - t2) * h[lo] * m[lo + 1]
+        )
+
+    return f
+
+
+def clamp(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def smoothstep(a, b, x):
+    t = clamp((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+# --------------------------------------------------------------------------- #
+# Scene plumbing
+# --------------------------------------------------------------------------- #
+def collection(name="Civic"):
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        bpy.context.scene.collection.children.link(col)
+    return col
+
+
+COL = None
+
+
+def wipe():
+    """Remove the previous Civic build and its studio, keep everything else.
+
+    The factory-startup Cube/Camera/Light go too: the cube sits at the origin
+    inside the car, is not exported (export is selection-based) but renders as
+    a giant slab through the bodywork in every studio shot.
+    """
+    global COL
+    for name in ("Cube", "Camera", "Light"):
+        ob = bpy.data.objects.get(name)
+        if ob is not None:
+            bpy.data.objects.remove(ob, do_unlink=True)
+    for name in ("Civic", "CivicStudio"):
+        col = bpy.data.collections.get(name)
+        if col is None:
+            continue
+        for ob in list(col.objects):
+            bpy.data.objects.remove(ob, do_unlink=True)
+        bpy.data.collections.remove(col)
+    for ob in list(bpy.data.objects):
+        if ob.name.lower().startswith("civic"):
+            bpy.data.objects.remove(ob, do_unlink=True)
+    # Orphaned meshes keep their names and push ".001" suffixes onto the next
+    # build, which would leak into the exported node names.
+    for mesh in list(bpy.data.meshes):
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+    COL = collection("Civic")
+    PARTS.clear()
+    return COL
+
+
+def force_name(ob, name):
+    """Pin an object and its mesh to an exact name: the GLB node name comes
+    from the object, and the client finds the wheels by that name."""
+    if ob.name != name:
+        ob.name = name
+    if getattr(ob, "data", None) is not None and ob.data.name != name:
+        ob.data.name = name
+    return ob
+
+
+def link(ob, col=None):
+    (col or COL).objects.link(ob)
+    return ob
+
+
+# --------------------------------------------------------------------------- #
+# Materials
+# --------------------------------------------------------------------------- #
+def _set(node, name, value):
+    sock = node.inputs.get(name)
+    if sock is not None:
+        sock.default_value = value
+
+
+def material(name, base, rough=0.45, metal=0.0, coat=0.0, coat_rough=0.06,
+             emit=None, emit_strength=0.0, alpha=1.0, ior=1.45, spec=None):
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        nt.links.new(bsdf.outputs[0], nt.nodes["Material Output"].inputs["Surface"])
+    _set(bsdf, "Base Color", (*base, 1.0))
+    _set(bsdf, "Roughness", rough)
+    _set(bsdf, "Metallic", metal)
+    _set(bsdf, "IOR", ior)
+    _set(bsdf, "Coat Weight", coat)
+    _set(bsdf, "Coat Roughness", coat_rough)
+    _set(bsdf, "Alpha", alpha)
+    if spec is not None:
+        _set(bsdf, "Specular IOR Level", spec)
+        _set(bsdf, "Specular", spec)
+    if emit is not None:
+        _set(bsdf, "Emission Color", (*emit, 1.0))
+        _set(bsdf, "Emission Strength", emit_strength)
+    mat.diffuse_color = (*base, alpha)
+    mat.roughness = rough
+    mat.metallic = metal
+    MATS[name] = mat
+    return mat
+
+
+def build_materials():
+    material("Paint_White", (0.870, 0.878, 0.885), rough=0.26, coat=1.0, coat_rough=0.03)
+    # Panda lower paint: deep blue-black gloss, distinct from the matte plastic
+    # cladding the bumpers are moulded from.
+    material("Paint_Black", (0.014, 0.019, 0.031), rough=0.30, coat=0.7, coat_rough=0.08)
+    material("Stripe_Light", (0.580, 0.620, 0.660), rough=0.35, coat=0.5, coat_rough=0.1)
+    material("Trim_Black", (0.030, 0.031, 0.034), rough=0.42)
+    material("Clad_Black", (0.026, 0.027, 0.030), rough=0.52)
+    material("Rubber", (0.028, 0.028, 0.030), rough=0.72)
+    material("Underbody", (0.018, 0.018, 0.020), rough=0.80)
+    # Opaque (the shell is a closed loft, so real transparency would show the
+    # white shell beneath), but lifted from near-black to a blue-grey so the
+    # glass reads as glass in the game instead of a black hole.
+    material("Glass_Dark", (0.020, 0.028, 0.040), rough=0.12, coat=0.0, ior=1.5,
+             spec=0.26)
+    material("Glass_Clear", (0.520, 0.560, 0.580), rough=0.05, coat=1.0)
+    material("Chrome", (0.870, 0.880, 0.900), rough=0.09, metal=1.0)
+    # Brake disc: bright steel so it reads through the dark spokes, as in the
+    # reference wheel close-up.
+    material("Steel_Dark", (0.420, 0.430, 0.450), rough=0.35, metal=1.0)
+    material("Lamp_Amber", (0.760, 0.240, 0.020), rough=0.16,
+             emit=(0.90, 0.32, 0.02), emit_strength=0.35)
+    material("Lamp_Red", (0.420, 0.020, 0.020), rough=0.16,
+             emit=(0.70, 0.02, 0.01), emit_strength=0.30)
+    material("Lamp_Fog", (0.900, 0.720, 0.120), rough=0.20,
+             emit=(1.00, 0.82, 0.20), emit_strength=0.55)
+    material("Lamp_Head", (0.420, 0.460, 0.500), rough=0.22, metal=0.85,
+             emit=(0.90, 0.85, 0.70), emit_strength=0.50)
+    material("Lamp_Reflector", (0.640, 0.660, 0.680), rough=0.14, metal=0.85)
+    material("Badge_White", (0.900, 0.900, 0.890), rough=0.32)
+    material("Badge_Red", (0.620, 0.050, 0.040), rough=0.30, coat=0.8, coat_rough=0.08)
+    material("Caliper_Red", (0.550, 0.040, 0.030), rough=0.35, metal=0.30)
+    material("Plate_White", (0.900, 0.902, 0.895), rough=0.45)
+    material("Interior", (0.075, 0.075, 0.078), rough=0.70)
+    material("Wheel_Dark", (0.035, 0.035, 0.038), rough=0.42, metal=0.75)
+    material("Wheel_Polish", (0.220, 0.220, 0.230), rough=0.30, metal=1.0)
+    # Face of the six spokes: dark bronze-grey alloy, as the reference car runs.
+    # The old bright-silver eight-spoke read as a modern aftermarket wheel and
+    # drew the eye under every arch.
+    material("Wheel_Alloy", (0.032, 0.032, 0.035), rough=0.42, metal=0.75)
+    # Inside of the barrel: dark, but not a black hole behind the spokes.
+    material("Wheel_Inner", (0.045, 0.045, 0.048), rough=0.50, metal=0.40)
+
+
+# --------------------------------------------------------------------------- #
+# Mesh helpers
+# --------------------------------------------------------------------------- #
+def new_obj(name, verts, faces, smooth=False):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(v) for v in verts], [], [tuple(f) for f in faces])
+    me.validate(verbose=False)
+    me.update()
+    ob = bpy.data.objects.new(name, me)
+    link(ob)
+    if smooth:
+        for poly in me.polygons:
+            poly.use_smooth = True
+    recalc(ob)
+    PARTS[name] = ob
+    return ob
+
+
+def recalc(ob):
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=2e-5)
+    bmesh.ops.dissolve_degenerate(bm, dist=2e-4, edges=bm.edges)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+
+
+def smooth_by_angle(ob, degrees=36.0):
+    bpy.context.view_layer.objects.active = ob
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    ob.select_set(True)
+    try:
+        bpy.ops.object.shade_smooth_by_angle(angle=math.radians(degrees))
+    except Exception:
+        try:
+            bpy.ops.object.shade_auto_smooth(angle=math.radians(degrees))
+        except Exception:
+            bpy.ops.object.shade_smooth()
+    ob.select_set(False)
+
+
+def loft(rings, cap_start=True, cap_end=True, name="GEO-loft"):
+    """Bridge a list of equal-length closed rings into a tube."""
+    n = len(rings[0])
+    verts = [p for ring in rings for p in ring]
+    faces = []
+    for i in range(len(rings) - 1):
+        a, b = i * n, (i + 1) * n
+        for j in range(n):
+            k = (j + 1) % n
+            faces.append((a + j, a + k, b + k, b + j))
+    # Fan caps, not n-gons: a single big face would take one material for the
+    # whole nose, and the paint above the bumper needs to stay white.
+    if cap_start:
+        c = _centroid(rings[0])
+        verts.append(c)
+        ci = len(verts) - 1
+        for j in range(n):
+            faces.append((ci, (j + 1) % n, j))
+    if cap_end:
+        base = (len(rings) - 1) * n
+        c = _centroid(rings[-1])
+        verts.append(c)
+        ci = len(verts) - 1
+        for j in range(n):
+            faces.append((ci, base + j, base + (j + 1) % n))
+    return new_obj(name, verts, faces)
+
+
+def _centroid(points):
+    n = len(points)
+    return (
+        sum(p[0] for p in points) / n,
+        sum(p[1] for p in points) / n,
+        sum(p[2] for p in points) / n,
+    )
+
+
+def lathe(name, profile, segments, axis="X", center=(0.0, 0.0, 0.0)):
+    """Revolve a (radius, offset-along-axis) profile around an axis."""
+    verts, faces = [], []
+    cx, cy, cz = center
+    for i in range(segments):
+        a = 2 * math.pi * i / segments
+        ca, sa = math.cos(a), math.sin(a)
+        for r, t in profile:
+            if axis == "X":
+                verts.append((cx + t, cy + r * ca, cz + r * sa))
+            else:
+                verts.append((cx + r * ca, cy + r * sa, cz + t))
+    m = len(profile)
+    for i in range(segments):
+        i2 = (i + 1) % segments
+        for j in range(m - 1):
+            faces.append((i * m + j, i2 * m + j, i2 * m + j + 1, i * m + j + 1))
+    return new_obj(name, verts, faces, smooth=True)
+
+
+def rbox(name, center, size, radius=0.02, segments=3, smooth=True):
+    """A rounded box: the workhorse for bumpers, pods and trim."""
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=center)
+    ob = bpy.context.active_object
+    ob.name = name
+    ob.scale = (size[0] * 0.5, size[1] * 0.5, size[2] * 0.5)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if radius > 0:
+        mod = ob.modifiers.new("Bevel", "BEVEL")
+        mod.width = radius
+        mod.segments = segments
+        mod.limit_method = "ANGLE"
+        mod.angle_limit = math.radians(30)
+        mod.harden_normals = False
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    if smooth:
+        smooth_by_angle(ob, 40.0)
+    for c in list(ob.users_collection):
+        c.objects.unlink(ob)
+    link(ob)
+    PARTS[name] = ob
+    return ob
+
+
+def assign(ob, mat, faces=None):
+    if mat.name not in [m.name for m in ob.data.materials if m]:
+        ob.data.materials.append(mat)
+    idx = [m.name if m else None for m in ob.data.materials].index(mat.name)
+    polys = faces if faces is not None else ob.data.polygons
+    for poly in polys:
+        poly.material_index = idx
+
+
+def assign_by(ob, materials, picker):
+    """Give every face a material from a (name -> material) map via a picker.
+
+    The picker also gets the face's highest vertex: near an arch a face spans a
+    whole ring step, and keying off the centre there turns the cladding line
+    into a staircase.
+    """
+    slots = {}
+    verts = ob.data.vertices
+    for poly in ob.data.polygons:
+        zmax = max(verts[i].co.z for i in poly.vertices)
+        key = picker(poly.center, poly.normal, zmax)
+        if key not in slots:
+            mat = materials[key]
+            if mat.name not in [m.name for m in ob.data.materials if m]:
+                ob.data.materials.append(mat)
+            slots[key] = [m.name if m else None for m in ob.data.materials].index(mat.name)
+        poly.material_index = slots[key]
+
+
+# ==== PART 2 ====
+
+# --------------------------------------------------------------------------- #
+# The station table: one row per cross-section, nose to tail
+#
+#   y      nose at +2.10
+#   xb zb  half width and height of the bottom edge (sill, or valance at the ends)
+#   xw zw  half width and height of the widest point of the flank
+#   xbelt  half width at the belt line      zbelt  its height
+#   xtop   half width at the roof rail / hood edge   ztop  its height
+#   crown  how much the centre of the top surface stands above ztop
+#
+# Outside the greenhouse the belt is pinned just under the top edge, which
+# collapses the side glass band to nothing and lets the fender run unbroken up
+# to the hood crease. That single trick is why the nose and tail need no special
+# casing in the loft.
+# --------------------------------------------------------------------------- #
+STATIONS = [
+    # y      xb     zb     xw     zw     xbelt  zbelt  xtop   ztop   crown
+    # FL5 Civic Type R: 4595 x 1890 x 1405 mm, wheelbase 2735. Low wedge nose,
+    # long flat hood, upright-ish hatchback glasshouse, short deck + wing.
+    (2.300, 0.600, 0.330, 0.720, 0.480, 0.660, 0.640, 0.630, 0.650, 0.010),
+    (2.240, 0.690, 0.290, 0.800, 0.470, 0.780, 0.760, 0.760, 0.830, 0.014),
+    (2.120, 0.760, 0.230, 0.860, 0.460, 0.860, 0.830, 0.810, 0.880, 0.020),
+    (1.980, 0.790, 0.200, 0.900, 0.455, 0.880, 0.850, 0.860, 0.890, 0.024),
+    (1.850, 0.800, 0.185, 0.925, 0.450, 0.880, 0.860, 0.860, 0.895, 0.027),
+    (1.720, 0.805, 0.175, 0.945, 0.450, 0.900, 0.850, 0.870, 0.860, 0.028),
+    (1.550, 0.800, 0.165, 0.950, 0.450, 0.905, 0.860, 0.880, 0.880, 0.030),
+    (1.350, 0.795, 0.165, 0.950, 0.450, 0.905, 0.870, 0.885, 0.900, 0.030),
+    (1.100, 0.790, 0.165, 0.940, 0.450, 0.900, 0.890, 0.890, 0.915, 0.028),
+    (0.880, 0.785, 0.165, 0.935, 0.450, 0.895, 0.910, 0.895, 0.935, 0.026),
+    # windscreen: top surface climbs to the roof, rail narrows to roof width
+    (0.700, 0.780, 0.165, 0.930, 0.450, 0.890, 0.950, 0.880, 1.020, 0.022),
+    (0.500, 0.775, 0.165, 0.928, 0.450, 0.885, 1.020, 0.860, 1.150, 0.018),
+    (0.280, 0.770, 0.165, 0.925, 0.450, 0.880, 1.060, 0.845, 1.280, 0.014),
+    (0.100, 0.770, 0.165, 0.925, 0.450, 0.878, 1.080, 0.835, 1.370, 0.010),
+    # roof
+    (-0.020, 0.770, 0.165, 0.925, 0.450, 0.878, 1.085, 0.835, 1.400, 0.008),
+    (-0.350, 0.770, 0.165, 0.925, 0.450, 0.878, 1.090, 0.838, 1.402, 0.008),
+    (-0.650, 0.769, 0.160, 0.922, 0.450, 0.875, 1.085, 0.830, 1.380, 0.009),
+    # hatch glass falls away to the short deck
+    (-0.850, 0.768, 0.158, 0.920, 0.450, 0.870, 1.040, 0.820, 1.260, 0.010),
+    (-1.100, 0.766, 0.160, 0.918, 0.450, 0.860, 1.000, 0.800, 1.160, 0.012),
+    (-1.350, 0.762, 0.165, 0.915, 0.450, 0.850, 0.980, 0.780, 1.060, 0.014),
+    (-1.600, 0.755, 0.175, 0.910, 0.450, 0.840, 0.960, 0.760, 0.990, 0.016),
+    (-1.850, 0.745, 0.190, 0.900, 0.452, 0.820, 0.945, 0.780, 0.960, 0.017),
+    (-2.050, 0.725, 0.215, 0.880, 0.455, 0.790, 0.935, 0.800, 0.950, 0.015),
+    (-2.200, 0.680, 0.250, 0.830, 0.460, 0.740, 0.920, 0.760, 0.955, 0.012),
+    (-2.300, 0.620, 0.280, 0.750, 0.465, 0.690, 0.880, 0.680, 0.920, 0.010),
+]
+
+
+FIELDS = ("xb", "zb", "xw", "zw", "xbelt", "zbelt", "xtop", "ztop", "crown")
+_ROWS = sorted(STATIONS, key=lambda s: s[0])
+_YS = [r[0] for r in _ROWS]
+_CURVES = {k: pchip(_YS, [r[1 + i] for r in _ROWS]) for i, k in enumerate(FIELDS)}
+
+# Ring sampling budget, fixed so every ring has the same vertex count and every
+# colour seam lands on the same index at every station. Levels the arch or the
+# belt clamp onto collapse to a point and get dissolved after the loft.
+Z_LEVELS = (0.155, 0.225, 0.300, 0.370, 0.440, 0.470, 0.500, 0.524, 0.548, 0.572,
+            0.638, 0.660, 0.730, 0.800, 0.860, 0.900)
+N_GLASS = 3                       # belt -> roof rail
+N_TOP = 5                         # roof rail -> centreline
+
+
+# --------------------------------------------------------------------------- #
+# Section evaluation
+# --------------------------------------------------------------------------- #
+def z_bottom(y, zb):
+    """The bottom edge, lifted where a wheel arch cuts through it.
+
+    The opening is a superellipse anchored on the sill: round over the tyre,
+    dropping almost vertically at each end, which is what an arch edge does.
+    """
+    z = zb
+    for ay in (AXLE_F, AXLE_R):
+        t = abs(y - ay) / ARCH_W
+        if t < 1.0:
+            profile = (1.0 - t ** ARCH_P) ** (1.0 / ARCH_Q)
+            z = max(z, lerp(zb, ARCH_TOP, profile))
+    return z
+
+
+def arch_edge(ay, n=30, scale=1.0):
+    """Points along one wheel arch, front end to rear end, about evenly spaced.
+
+    The superellipse turns vertical at its ends, so stepping it by y - or by
+    height - puts 5 cm jumps right where the edge is steepest, and every arch
+    boundary built from those samples shows a staircase. Instead walk a dense
+    polyline and resample it at equal arc length.
+    """
+    dense = []
+    steps = 240
+    for i in range(steps + 1):
+        t = -1.0 + 2.0 * i / steps
+        y = ay + t * ARCH_W * scale
+        dense.append((y, sec(y)["zb"]))
+    cum = [0.0]
+    for i in range(1, len(dense)):
+        cum.append(cum[-1] + math.hypot(dense[i][0] - dense[i - 1][0],
+                                        dense[i][1] - dense[i - 1][1]))
+    total = cum[-1]
+    out = []
+    j = 0
+    for k in range(n + 1):
+        target = total * k / n
+        while j < len(cum) - 2 and cum[j] < target:
+            j += 1
+        out.append(dense[j])
+    out[0], out[-1] = dense[0], dense[-1]
+    return out
+
+
+def _dedupe(pairs, gap=0.012):
+    """Sort (z, x) handles and keep them at least `gap` apart in z."""
+    out = []
+    for z, x in sorted(pairs, key=lambda p: p[0]):
+        if out and z - out[-1][0] < gap:
+            z = out[-1][0] + gap
+        out.append((z, x))
+    return out
+
+
+def _make_section(y):
+    raw = {k: f(y) for k, f in _CURVES.items()}
+    ztop = raw["ztop"]
+    zbelt = min(raw["zbelt"], ztop - 0.004)
+    zbot = z_bottom(y, raw["zb"])
+    xb = raw["xb"]
+    xbelt = raw["xbelt"]
+    xtop = min(raw["xtop"], xbelt + 0.02)
+    crown = max(0.004, raw["crown"])
+    mid = lerp(xbelt, xtop, 0.5) + (0.004 if ztop - zbelt > 0.05 else 0.0)
+    handles = _dedupe(
+        [(ztop, xtop), ((zbelt + ztop) / 2, mid), (zbelt, xbelt)],
+        gap=0.006,
+    )
+    handles = _dedupe(handles + [(zbot, xb), (clamp(raw["zw"], zbot, zbelt), raw["xw"])], gap=0.012)
+    if len(handles) < 2:
+        handles = [(zbot, xb), (ztop, xtop)]
+    side = pchip([p[0] for p in handles], [p[1] for p in handles])
+    return {
+        "y": y, "xb": xb, "zb": zbot, "zbelt": zbelt, "ztop": ztop,
+        "xbelt": xbelt, "xtop": xtop, "crown": crown, "side": side,
+        "band": ztop - zbelt,
+    }
+
+
+_SEC = {}
+
+
+def sec(y):
+    key = round(y, 5)
+    hit = _SEC.get(key)
+    if hit is None:
+        hit = _SEC[key] = _make_section(key)
+    return hit
+
+
+def side_x(s, z):
+    return max(0.0, s["side"](z))
+
+
+def band_zs(z0, z1, count, snaps=()):
+    """`count` evenly spaced heights, with the material seams snapped onto them."""
+    if count < 2:
+        return [z0]
+    if z1 - z0 < 1e-5:
+        return [z0] * count
+    zs = [z0 + (z1 - z0) * i / (count - 1) for i in range(count)]
+    for snap in snaps:
+        if not (z0 + 0.012 < snap < z1 - 0.012):
+            continue
+        i = min(range(1, count - 1), key=lambda k: abs(zs[k] - snap))
+        zs[i] = snap
+    return zs
+
+
+def half_ring(y):
+    """Right half of one cross-section, from the bottom edge over the roof centre."""
+    s = sec(y)
+    zb, zbelt, ztop = s["zb"], s["zbelt"], s["ztop"]
+    pts = []
+    for level in Z_LEVELS:
+        z = clamp(level, zb, zbelt)
+        pts.append((side_x(s, z), z))
+    for z in band_zs(zbelt, ztop, N_GLASS)[1:]:
+        pts.append((side_x(s, z), z))
+    xtop, crown = s["xtop"], s["crown"]
+    for i in range(N_TOP - 1):
+        u = (i + 1) / (N_TOP - 1)          # rail already placed at u = 0
+        x = xtop * (1.0 - u)
+        pts.append((x, ztop + crown * (1.0 - (x / xtop) ** 2 if xtop > 1e-6 else 0.0)))
+    return [(x, y, z) for x, z in pts]
+
+
+def full_ring(y):
+    half = half_ring(y)
+    left = [(-x, yy, z) for (x, yy, z) in reversed(half[:-1])]
+    return half + left
+
+
+def station_ys():
+    ys = []
+    y = Y_REAR
+    while y < Y_FRONT - 1e-6:
+        ys.append(y)
+        y += 0.014
+    ys.append(Y_FRONT)
+    ys.extend(r[0] for r in STATIONS)
+    ys.extend((0.880, 0.100, -0.850, -1.850, -2.050))     # glass boundaries
+    for ay in (AXLE_F, AXLE_R):
+        # One sample per few centimetres along the opening, so the cladding's edge
+        # where it wraps the arch is as smooth as the arch itself.
+        ys.extend(y for y, _ in arch_edge(ay, 160))
+        for d in (-ARCH_W, -ARCH_W + 0.014, 0.0, ARCH_W - 0.014):
+            ys.append(ay + d)
+    return sorted({round(v, 4) for v in ys if Y_REAR - 1e-6 <= v <= Y_FRONT + 1e-6})
+
+
+# --------------------------------------------------------------------------- #
+# Body
+# --------------------------------------------------------------------------- #
+def body_picker(center, normal, zmax):
+    y, z = center.y, center.z
+    s = sec(y)
+    if z < Z_UNDER:
+        return "Underbody"
+    # Arch band: faces hugging the wheel-arch bottom edge read as the dark
+    # inner arch in shadow, which also hides the ring-clamp steps there.
+    if z < s["zb"] + 0.02:
+        return "Underbody"
+    # The greenhouse stays body colour: the white frames the user sees around the
+    # glass are the shell itself, with only a thin rubber seal on top of it.
+    if zmax <= Z_CLAD[1]:
+        return "Paint_Black"
+    if Z_STRIPE_LIGHT[0] <= z <= Z_STRIPE_LIGHT[1]:
+        return "Stripe_Light"
+    if Z_STRIPE[0] <= z <= Z_STRIPE[1]:
+        return "Trim_Black"
+    return "Paint_White"
+
+
+def build_body():
+    ys = station_ys()
+    rings = [full_ring(y) for y in ys]
+    ob = loft(rings, cap_start=True, cap_end=True, name="Civic_Body")
+    assign_by(ob, MATS, body_picker)
+    smooth_by_angle(ob, 38.0)
+    print(f"body: {len(ys)} stations, {len(ob.data.vertices)} verts, {len(ob.data.polygons)} faces")
+    return ob
+
+
+# --------------------------------------------------------------------------- #
+# Glass
+# --------------------------------------------------------------------------- #
+def top_z(s, x):
+    x = min(abs(x), s["xtop"])
+    return s["ztop"] + s["crown"] * (1.0 - (x / s["xtop"]) ** 2)
+
+
+def top_patch(name, y0, y1, x_inset, n_y=10, n_x=12, lift=0.004, end_inset=0.012):
+    verts, faces = [], []
+    for i in range(n_y + 1):
+        t = i / n_y
+        y = lerp(y0, y1, t)
+        s = sec(y)
+        shrink = min(x_inset + (end_inset if i in (0, n_y) else 0.0), s["xtop"] * 0.4)
+        for j in range(n_x + 1):
+            x = (-1.0 + 2.0 * j / n_x) * (s["xtop"] - shrink)
+            verts.append((x, y, top_z(s, x) + lift))
+    for i in range(n_y):
+        for j in range(n_x):
+            a = i * (n_x + 1) + j
+            b = a + n_x + 1
+            faces.append((a, a + 1, b + 1, b))
+    return new_obj(name, verts, faces, smooth=True)
+
+
+def side_pt(y, u, out=0.004):
+    s = sec(y)
+    z = lerp(s["zbelt"], s["ztop"], clamp(u, 0.0, 1.0))
+    return side_x(s, z) + out, z
+
+
+def side_patch(name, yb0, yb1, yt0, yt1, u0, u1, n_s=10, n_v=4, side=1, out=0.004):
+    """A pane on the flank. The bottom edge runs yb0->yb1 at u0, the top edge
+    runs yt0->yt1 at u1, which is how the A- and C-pillar rake is set."""
+    verts, faces = [], []
+    for i in range(n_s + 1):
+        t = i / n_s
+        yb, yt = lerp(yb0, yb1, t), lerp(yt0, yt1, t)
+        for j in range(n_v + 1):
+            v = j / n_v
+            y = lerp(yb, yt, v)
+            x, z = side_pt(y, lerp(u0, u1, v), out=out)
+            verts.append((side * x, y, z))
+    for i in range(n_s):
+        for j in range(n_v):
+            a = i * (n_v + 1) + j
+            b = a + n_v + 1
+            faces.append((a, a + 1, b + 1, b))
+    return new_obj(name, verts, faces, smooth=True)
+
+
+def build_glass():
+    """Glass fills each opening; a thin black rubber ring sits just proud of it.
+
+    The frame around every pane is the shell itself, painted body white — only
+    the seal is black, the way the real car's is. The B-pillar between the door
+    and quarter glass is the one place the surround is black all the way.
+    """
+    panes = []
+    for tag, y0, y1, inset in (("wind", 0.800, 0.140, 0.075),
+                               ("hatch", -0.850, -2.000, 0.060)):
+        panes.append(top_patch("SEAL_" + tag, y0 + 0.013, y1 - 0.013,
+                               max(0.010, inset - 0.012), lift=0.0030, end_inset=0.006))
+        panes.append(top_patch("GLASS_" + tag, y0, y1, inset, lift=0.0046))
+    for side, tag in ((1, "L"), (-1, "R")):
+        for name, yb0, yb1, yt0, yt1, seal in (
+                ("door", 0.680, -0.420, 0.160, -0.380, 0.013),
+                ("quarter", -0.480, -1.120, -0.440, -0.920, 0.019)):
+            panes.append(side_patch("SEAL_" + name + "_" + tag, yb0 + seal, yb1 - seal,
+                                    yt0 + seal, yt1 - seal, 0.030, 0.985,
+                                    n_s=12, n_v=3, side=side, out=0.0026))
+            panes.append(side_patch("GLASS_" + name + "_" + tag, yb0, yb1, yt0, yt1,
+                                    0.055, 0.945, side=side, out=0.0046))
+        panes.append(side_patch("SEAL_bpillar_" + tag, -0.420, -0.480, -0.380, -0.440,
+                                0.030, 0.985, n_v=3, side=side, out=0.0036))
+    for p in panes:
+        assign(p, MATS["Trim_Black"] if p.name.startswith("SEAL") else MATS["Glass_Dark"])
+        smooth_by_angle(p, 50.0)
+    ob = join(panes, "Civic_Glass")
+    print(f"glass: {len(ob.data.vertices)} verts")
+    return ob
+
+
+def join(objects, name):
+    objects = [o for o in objects if o is not None]
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in objects:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+    bpy.ops.object.join()
+    ob = bpy.context.active_object
+    ob.name = name
+    ob.data.name = name
+    ob.select_set(False)
+    PARTS.pop(name, None)
+    PARTS[name] = ob
+    return ob
+
+
+# ==== PART 3 ====
+
+# --------------------------------------------------------------------------- #
+# Studio: the plain white sweep the reference sheet was shot in
+# --------------------------------------------------------------------------- #
+def studio():
+    col = collection("CivicStudio")
+    for ob in list(col.objects):
+        bpy.data.objects.remove(ob, do_unlink=True)
+
+    # Blue-grey sweep like the reference photography, so the white/black panda
+    # paint separates from the backdrop instead of washing into it.
+    floor_mat = material("Studio_Floor", (0.120, 0.180, 0.280), rough=0.42)
+    wall_mat = material("Studio_Wall", (0.100, 0.155, 0.255), rough=0.65)
+
+    bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
+    floor = bpy.context.active_object
+    floor.name = "STU-floor"
+    assign(floor, floor_mat)
+    for c in list(floor.users_collection):
+        c.objects.unlink(floor)
+    col.objects.link(floor)
+
+    for name, loc, rot in (
+        ("STU-wall_far", (0, 16, 9), (math.radians(90), 0, 0)),
+        ("STU-wall_back", (0, -16, 9), (math.radians(90), 0, 0)),
+        ("STU-wall_left", (-18, 0, 9), (math.radians(90), 0, math.radians(90))),
+        ("STU-wall_right", (18, 0, 9), (math.radians(90), 0, math.radians(90))),
+    ):
+        bpy.ops.mesh.primitive_plane_add(size=60, location=loc, rotation=rot)
+        wall = bpy.context.active_object
+        wall.name = name
+        assign(wall, wall_mat)
+        for c in list(wall.users_collection):
+            c.objects.unlink(wall)
+        col.objects.link(wall)
+
+    def area(name, loc, rot, size, energy, colour=(1, 1, 1)):
+        data = bpy.data.lights.new(name, type="AREA")
+        data.energy = energy
+        data.size = size
+        data.shape = "SQUARE"
+        data.color = colour
+        ob = bpy.data.objects.new(name, data)
+        ob.location = loc
+        ob.rotation_euler = rot
+        col.objects.link(ob)
+        return ob
+
+    r = math.radians
+    area("STU-key", (2.2, 1.6, 7.6), (0, r(14), r(-28)), 6.0, 1050, (1.0, 0.985, 0.96))
+    area("STU-top", (0.0, -1.0, 8.4), (0, 0, 0), 9.0, 420, (1.0, 1.0, 1.0))
+    area("STU-fill_l", (-7.5, 3.4, 3.4), (r(66), 0, r(-64)), 7.0, 300, (0.93, 0.96, 1.0))
+    area("STU-fill_r", (7.5, 3.4, 3.4), (r(66), 0, r(64)), 7.0, 300, (0.93, 0.96, 1.0))
+    area("STU-rim", (0.0, -9.0, 4.4), (r(74), 0, 0), 8.0, 520, (1.0, 1.0, 1.0))
+
+    world = bpy.data.worlds.get("CivicWorld") or bpy.data.worlds.new("CivicWorld")
+    world.use_nodes = True
+    bg = next((n for n in world.node_tree.nodes if n.type == "BACKGROUND"), None)
+    if bg:
+        bg.inputs[0].default_value = (0.08, 0.13, 0.24, 1.0)
+        bg.inputs[1].default_value = 0.75
+    bpy.context.scene.world = world
+
+    print("studio:ready")
+    return col
+
+
+VIEWS = {
+    "front34": ((-4.70, 7.60, 1.45), (0.0, 0.10, 0.66), 62),
+    "rear34": ((-5.30, -7.40, 1.55), (0.0, -0.10, 0.68), 62),
+    "front": ((0.0, 14.50, 0.65), (0.0, 0.0, 0.70), 110),
+    "rear": ((0.0, -14.50, 0.68), (0.0, 0.0, 0.72), 110),
+    "side": ((17.20, 0.0, 0.75), (0.0, 0.0, 0.68), 110),
+    # The far side of the car faces the key light, so shoot the left wheel.
+    "wheel": ((3.20, 3.30, 0.90), (0.80, 1.348, 0.45), 62),
+    "nose": ((-1.75, 3.60, 1.20), (0.0, 2.05, 0.75), 70),
+    # Checking views, not deliverables.
+    "cabin": ((-2.30, 3.10, 2.05), (0.0, -0.05, 1.12), 62),
+    "cabin2": ((0.0, 3.60, 1.55), (0.0, -0.10, 1.12), 78),
+}
+
+SHOTS = (
+    ("front", "front34"),
+    ("rear", "rear34"),
+    ("side", "side"),
+    ("nose", "front"),
+    ("tail", "rear"),
+    ("wheel", "wheel"),
+)
+
+# The contact sheet keeps the reference photo's four-panel layout.
+SHEET_SHOTS = ("front", "rear", "side", "wheel")
+
+
+def camera(name="CivicCam", view="front34"):
+    loc, target, lens = VIEWS[view]
+    cam = bpy.data.objects.get(name)
+    if cam is None:
+        data = bpy.data.cameras.new(name)
+        cam = bpy.data.objects.new(name, data)
+        collection("CivicStudio").objects.link(cam)
+    cam.data.lens = lens
+    cam.location = loc
+    direction = Vector(target) - Vector(loc)
+    cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    bpy.context.scene.camera = cam
+    return cam
+
+
+def setup_render(samples=128, res=(1920, 1080)):
+    scene = bpy.context.scene
+    try:
+        scene.render.engine = "BLENDER_EEVEE"
+    except TypeError:
+        pass
+    scene.render.resolution_x, scene.render.resolution_y = res
+    scene.render.resolution_percentage = 100
+    scene.render.film_transparent = False
+    scene.render.image_settings.file_format = "PNG"
+    ee = scene.eevee
+    for attr, value in (("taa_render_samples", samples), ("use_raytracing", True),
+                        ("use_shadows", True), ("use_gtao", True)):
+        if hasattr(ee, attr):
+            try:
+                setattr(ee, attr, value)
+            except Exception:
+                pass
+    scene.view_settings.view_transform = "AgX"
+    try:
+        scene.view_settings.look = "AgX - Medium High Contrast"
+    except TypeError:
+        pass
+    scene.view_settings.exposure = -0.05
+
+
+def render(view="front34", path=None, samples=128, res=(1920, 1080)):
+    setup_render(samples, res)
+    camera(view=view)
+    if path is None:
+        path = os.path.join(CARS, f"civic_{view}.png")
+    bpy.context.scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    print("rendered:" + path)
+    return path
+
+
+# ==== PART 4 ====
+
+# --------------------------------------------------------------------------- #
+# Wheels: matte-black twin-5-spoke alloys on 265/30 ZR19, as the FL5 runs
+# --------------------------------------------------------------------------- #
+def wheel_parts():
+    """One wheel in local space: axis X, hub at the origin, dish facing +X."""
+    parts = []
+
+    tyre = [
+        (0.216, -0.111), (0.259, -0.132), (0.300, -0.127), (0.317, -0.096),
+        (0.322, -0.040), (0.322, 0.040), (0.317, 0.096), (0.300, 0.127),
+        (0.259, 0.132), (0.216, 0.111),
+    ]
+    parts.append((lathe("GEO-tyre", tyre, 44, axis="X"), "Rubber"))
+
+    barrel = [
+        (0.212, -0.110), (0.219, -0.088), (0.221, 0.075), (0.217, 0.096),
+        (0.203, 0.096), (0.199, 0.060),
+    ]
+    parts.append((lathe("GEO-barrel", barrel, 44, axis="X"), "Wheel_Inner"))
+
+    lip = [(0.199, 0.060), (0.212, 0.062), (0.218, 0.091), (0.208, 0.104)]
+    parts.append((lathe("GEO-lip", lip, 44, axis="X"), "Wheel_Polish"))
+
+    back = [(0.0, -0.091), (0.160, -0.094), (0.160, -0.081), (0.0, -0.078)]
+    parts.append((lathe("GEO-back", back, 32, axis="X"), "Underbody"))
+
+    # Brake disc, set where it shows between the spokes.
+    disc = [(0.032, 0.016), (0.162, 0.018), (0.162, 0.045), (0.032, 0.042)]
+    parts.append((lathe("GEO-disc", disc, 36, axis="X"), "Steel_Dark"))
+    # Red Brembo caliper showing behind the spokes.
+    cal = rbox("GEO-caliper", (0.018, 0.105, 0.125), (0.050, 0.070, 0.120), radius=0.010, segments=2)
+    cal.rotation_euler = (math.radians(40.0), 0.0, 0.0)
+    parts.append((cal, "Caliper_Red"))
+    # Four wheel nuts around the centre cap.
+    for i in range(4):
+        a = math.pi / 4 + i * math.pi / 2
+        parts.append((rbox("GEO-nut", (0.070, 0.048 * math.cos(a), 0.048 * math.sin(a)),
+                           (0.012, 0.017, 0.017), radius=0.004, segments=1), "Wheel_Polish"))
+
+    # Five twin-spokes (the FL5's 19-inch face): ten slim spokes in pairs,
+    # narrow at the hub and flaring out to meet the lip. Their faces stop level
+    # with the lip so the wheel reads as one dark face with the caliper behind.
+    spoke_v, spoke_f = [], []
+    for i in range(10):
+        a = 2 * math.pi * i / 10 + (0.055 if i % 2 else -0.055)
+        ca, sa = math.cos(a), math.sin(a)
+        base = len(spoke_v)
+        for r, half_w, x in ((0.050, 0.019, 0.045), (0.215, 0.030, 0.062)):
+            for v in (-half_w, half_w):
+                for xo in (x, x + 0.022):
+                    spoke_v.append((xo, r * ca - v * sa, r * sa + v * ca))
+        for f in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6),
+                  (0, 2, 6, 4), (1, 5, 7, 3)):
+            spoke_f.append(tuple(base + k for k in f))
+    parts.append((new_obj("GEO-spokes", spoke_v, spoke_f, smooth=False), "Wheel_Alloy"))
+
+    cap = [(0.0, 0.062), (0.034, 0.062), (0.040, 0.054), (0.030, 0.046), (0.0, 0.046)]
+    parts.append((lathe("GEO-cap", cap, 24, axis="X"), "Wheel_Polish"))
+
+    for ob, mat in parts:
+        assign(ob, MATS[mat])
+        smooth_by_angle(ob, 40.0)
+    return [ob for ob, _ in parts]
+
+
+def build_wheels():
+    wheels = []
+    for tag, side, ay in (("FL", 1, AXLE_F), ("FR", -1, AXLE_F),
+                          ("RL", 1, AXLE_R), ("RR", -1, AXLE_R)):
+        parts = wheel_parts()
+        ob = join(parts, f"Civic_Wheel_{tag}")
+        if side < 0:
+            for v in ob.data.vertices:
+                v.co.x = -v.co.x
+            recalc(ob)
+        ob.location = (side * HUB_X, ay, WHEEL_R)
+        force_name(ob, f"Civic_Wheel_{tag}")
+        wheels.append(ob)
+    print(f"wheels: {len(wheels)} @ r={WHEEL_R}")
+    return wheels
+
+
+# ==== PART 5 ====
+
+# --------------------------------------------------------------------------- #
+# Bumpers: plan-view outlines stacked up in Z, so the corners radius properly
+# --------------------------------------------------------------------------- #
+def plan_ring(half_w, y_out, y_in, r, n_arc=8, flip=False):
+    """A rounded rectangle in plan, closed, symmetric about X."""
+    def pt(x, y):
+        return (-x, -y) if flip else (x, y)
+
+    r = min(r, half_w * 0.8, abs(y_out - y_in) * 0.8)
+    cx, cy = half_w - r, y_out - (r if y_out > y_in else -r)
+    half = [pt(0.0, y_out)]
+    for i in range(n_arc + 1):
+        a = math.pi / 2 * (1.0 - i / n_arc)
+        half.append(pt(cx + r * math.cos(a), cy + (r if y_out > y_in else -r) * math.sin(a)))
+    half.append(pt(half_w, y_in))
+    half.append(pt(0.0, y_in))
+    return half + [(-x, y) for (x, y) in reversed(half[1:-1])]
+
+
+def bumper(name, levels, y_in, flip=False, white_from=0.490):
+    # y_in is given in car coordinates. A flipped (rear) ring mirrors every point
+    # through the origin, so its inner edge has to be mirrored too - otherwise the
+    # ring's closing point lands at the other end of the car and the loft sweeps a
+    # sheet right across both flanks, plating over the wheel arches.
+    if flip:
+        y_in = -y_in
+    rings = []
+    for z, half_w, y_out, r in levels:
+        ring = plan_ring(half_w, y_out, y_in, r, flip=flip)
+        rings.append([(x, y, z) for (x, y) in ring])
+    ob = loft(rings, cap_start=True, cap_end=True, name=name)
+    # Two-tone like the reference car: a body-colour strip across the top of the
+    # bumper, black moulding below. All-black bumpers read as one tall slab and
+    # swallow the grille and indicators.
+    # The bottom cap faces the floor and lit up as a silver tray under the
+    # bumper; keep the lowest band in dark underbody like a chin spoiler shadow.
+    assign_by(
+        ob,
+        MATS,
+        lambda c, n, zmax: "Paint_White" if c.z >= white_from else ("Underbody" if c.z < 0.300 else "Clad_Black"),
+    )
+    smooth_by_angle(ob, 38.0)
+    return ob
+
+
+FRONT_BUMPER = [
+    (0.160, 0.720, 2.240, 0.060),
+    (0.200, 0.840, 2.290, 0.085),
+    (0.300, 0.885, 2.315, 0.110),
+    (0.450, 0.895, 2.315, 0.120),
+    (0.600, 0.885, 2.305, 0.110),
+    (0.700, 0.860, 2.275, 0.085),
+]
+
+
+
+def panel(name, mat, size, at, radius=0.006, rot=(0.0, 0.0, 0.0)):
+    ob = rbox(name, at, size, radius=radius, segments=2)
+    if any(rot):
+        ob.rotation_euler = rot
+    assign(ob, MATS[mat] if isinstance(mat, str) else mat)
+    return ob
+
+
+def text_obj(name, body, size, at, facing="-Y", mat="Badge_White", extrude=0.0025):
+    cu = bpy.data.curves.new(name, type="FONT")
+    cu.body = body
+    cu.size = size
+    cu.extrude = extrude
+    cu.align_x = "CENTER"
+    cu.align_y = "CENTER"
+    cu.resolution_u = 3
+    ob = bpy.data.objects.new(name, cu)
+    link(ob)
+    ob.location = at
+    ob.rotation_euler = (math.radians(90), 0.0, 0.0 if facing == "-Y" else math.radians(180))
+    bpy.ops.object.select_all(action="DESELECT")
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.convert(target="MESH")
+    ob = bpy.context.active_object
+    ob.name = name
+    assign(ob, MATS[mat])
+    PARTS[name] = ob
+    return ob
+
+
+def build_front():
+    out = [bumper("GEO-bumper_f", FRONT_BUMPER, 1.860)]
+
+    # Slim LED headlights sweeping into the fenders (the FL5 has no pop-ups).
+    for sx in (1, -1):
+        out.append(panel("GEO-head_house", "Trim_Black", (0.440, 0.030, 0.150), (sx * 0.620, 2.270, 0.765), 0.010, rot=(0, 0, -sx * 0.05)))
+        out.append(panel("GEO-head_led", "Lamp_Head", (0.360, 0.020, 0.045), (sx * 0.620, 2.291, 0.778), 0.006, rot=(0, 0, -sx * 0.05)))
+        out.append(panel("GEO-head_wrap", "Lamp_Head", (0.025, 0.190, 0.090), (sx * 0.845, 2.170, 0.750), 0.008))
+        out.append(panel("GEO-head_ind", "Lamp_Amber", (0.075, 0.020, 0.048), (sx * 0.760, 2.293, 0.732), 0.006, rot=(0, 0, -sx * 0.05)))
+
+    # Upper grille with the red Honda badge and the small TYPE R script.
+    out.append(panel("GEO-grille", "Trim_Black", (0.840, 0.030, 0.150), (0.0, 2.295, 0.685), 0.010))
+    out.append(panel("GEO-badge_h", "Badge_Red", (0.120, 0.020, 0.100), (0.0, 2.315, 0.685), 0.008))
+    out.append(text_obj("GEO-badge_typer_f", "TYPE R", 0.032, (-0.450, 2.312, 0.660), facing="+Y", mat="Badge_Red"))
+
+    # Big lower intake, corner blades and splitter lip.
+    out.append(panel("GEO-intake_f", "Trim_Black", (1.300, 0.030, 0.260), (0.0, 2.315, 0.360), 0.012))
+    for sx in (1, -1):
+        out.append(panel("GEO-corner_f", "Trim_Black", (0.180, 0.140, 0.260), (sx * 0.790, 2.250, 0.420), 0.012))
+    out.append(panel("GEO-plate_f", "Plate_White", (0.340, 0.014, 0.110), (0.0, 2.332, 0.380), 0.004))
+    out.append(panel("GEO-lip_f", "Trim_Black", (1.550, 0.120, 0.030), (0.0, 2.280, 0.200), 0.010))
+
+    # Hood vent: recessed black slot on the aluminium hood.
+    out.append(panel("GEO-hood_vent", "Trim_Black", (0.460, 0.300, 0.018), (0.0, 1.780, 0.908), 0.006, rot=(math.radians(-4), 0.0, 0.0)))
+
+    # Wipers parked at the base of the screen.
+    slope = math.radians(-38.5)
+    for x0 in (-0.235, 0.235):
+        arm = rbox("GEO-wiper", (x0, 0.860, 0.985), (0.430, 0.020, 0.012), radius=0.004, segments=2)
+        arm.rotation_euler = (slope, 0.0, 0.0)
+        assign(arm, MATS["Trim_Black"])
+        out.append(arm)
+    return out
+
+
+def build_rear():
+    out = [bumper("GEO-bumper_r", FRONT_BUMPER, -1.860, flip=True, white_from=0.300)]
+
+    # Gloss-black wing high on swan-neck pylons at the hatch top corners,
+    # with endplates — the FL5's signature silhouette piece.
+    for sx in (1, -1):
+        # Swan-neck pylons swept from the hatch glass up to the wing underside.
+        out.append(tube_along(
+            "GEO-wing_pylon",
+            [(sx * 0.580, -1.620, 1.010), (sx * 0.600, -1.800, 1.150), (sx * 0.580, -1.950, 1.285)],
+            0.028,
+            "Clad_Black",
+        ))
+        endp = rbox("GEO-wing_end", (sx * 0.710, -1.970, 1.320), (0.025, 0.340, 0.150), radius=0.010, segments=2)
+        assign(endp, MATS["Clad_Black"])
+        out.append(endp)
+    wing = rbox("GEO-wing", (0.0, -1.970, 1.320), (1.420, 0.300, 0.035), radius=0.014, segments=2)
+    wing.rotation_euler = (math.radians(10.0), 0.0, 0.0)
+    assign(wing, MATS["Clad_Black"])
+    out.append(wing)
+
+    # Full-width tail light bar, corner clusters, red badge and TYPE R script.
+    # The tail face is the loft cap at y=-2.30: panels sit centred just behind
+    # it, clusters 8 mm prouder than the bar so their faces never z-fight.
+    out.append(panel("GEO-lamp_bar", "Lamp_Red", (1.350, 0.026, 0.065), (0.0, -2.302, 0.900), 0.008))
+    for sx in (1, -1):
+        out.append(panel("GEO-lamp_red", "Lamp_Red", (0.420, 0.026, 0.130), (sx * 0.630, -2.310, 0.900), 0.008))
+        out.append(panel("GEO-lamp_clear", "Glass_Clear", (0.110, 0.026, 0.130), (sx * 0.400, -2.310, 0.900), 0.006))
+    out.append(panel("GEO-badge_h_r", "Badge_Red", (0.120, 0.020, 0.080), (0.0, -2.315, 0.930), 0.008))
+    out.append(text_obj("GEO-badge_civic", "CIVIC", 0.042, (-0.550, -2.305, 0.815), mat="Trim_Black"))
+    out.append(text_obj("GEO-badge_typer", "TYPE R", 0.050, (0.520, -2.305, 0.820), mat="Badge_Red"))
+
+    # Plate recess and plate.
+    out.append(panel("GEO-plate_recess", "Trim_Black", (0.460, 0.020, 0.170), (0.0, -2.306, 0.720), 0.008))
+    out.append(panel("GEO-plate_r", "Plate_White", (0.330, 0.014, 0.110), (0.0, -2.314, 0.720), 0.004))
+
+    # Diffuser with fins and the centre triple exhaust (tips near flush).
+    out.append(panel("GEO-diffuser_r", "Clad_Black", (1.500, 0.200, 0.220), (0.0, -2.240, 0.300), 0.012, rot=(math.radians(16), 0.0, 0.0)))
+    for fx in (-0.420, 0.0, 0.420):
+        out.append(panel("GEO-diff_fin", "Clad_Black", (0.035, 0.200, 0.160), (fx, -2.285, 0.300), 0.006, rot=(math.radians(16), 0.0, 0.0)))
+    for ex, er in ((-0.090, 0.038), (0.0, 0.046), (0.090, 0.038)):
+        out.append(cyl("GEO-exhaust", er, 0.120, (ex, -2.260, 0.350), mat="Chrome", axis="Y"))
+        out.append(cyl("GEO-exhaust_mouth", er * 0.68, 0.014, (ex, -2.318, 0.350), mat="Underbody", axis="Y", segments=16))
+
+    # Vertical bumper-corner vents with a red reflector sliver.
+    for sx in (1, -1):
+        out.append(panel("GEO-corner_r", "Trim_Black", (0.070, 0.025, 0.200), (sx * 0.780, -2.312, 0.520), 0.008))
+        out.append(panel("GEO-corner_refl", "Lamp_Red", (0.050, 0.020, 0.060), (sx * 0.780, -2.318, 0.560), 0.006))
+
+    # Rear wiper parked on the hatch glass.
+    arm = rbox("GEO-wiper_r", (0.250, -1.950, 1.020), (0.020, 0.260, 0.016), radius=0.006, segments=2)
+    arm.rotation_euler = (math.radians(24.0), 0.0, 0.0)
+    assign(arm, MATS["Trim_Black"])
+    out.append(arm)
+    return out
+
+
+def cyl(name, radius, depth, at, mat="Chrome", axis="Y", segments=20):
+    bpy.ops.mesh.primitive_cylinder_add(radius=radius, depth=depth, vertices=segments, location=at)
+    ob = bpy.context.active_object
+    ob.name = name
+    if axis == "Y":
+        ob.rotation_euler = (math.radians(90), 0, 0)
+    elif axis == "X":
+        ob.rotation_euler = (0, math.radians(90), 0)
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+    for c in list(ob.users_collection):
+        c.objects.unlink(ob)
+    link(ob)
+    smooth_by_angle(ob, 45.0)
+    assign(ob, MATS[mat])
+    PARTS[name] = ob
+    return ob
+
+
+def flank_panel(name, y0, y1, z0, z1, mat, out=0.004, side=1, n_y=5, n_z=3):
+    """A small panel laid on the flank, following the body's curvature."""
+    verts, faces = [], []
+    for i in range(n_y + 1):
+        y = lerp(y0, y1, i / n_y)
+        s = sec(y)
+        for j in range(n_z + 1):
+            z = lerp(z0, z1, j / n_z)
+            verts.append((side * (side_x(s, z) + out), y, z))
+    for i in range(n_y):
+        for j in range(n_z):
+            a = i * (n_z + 1) + j
+            b = a + n_z + 1
+            faces.append((a, a + 1, b + 1, b))
+    ob = new_obj(name, verts, faces, smooth=False)
+    assign(ob, MATS[mat])
+    return ob
+
+
+def top_cross(name, y, x0, x1, width=0.006, n=18, sx=1):
+    """A shut line running across the top surface at one y."""
+    s = sec(y)
+    verts, faces = [], []
+    for i in range(n + 1):
+        x = lerp(x0, x1, i / n) * sx
+        z = top_z(s, x) + 0.0016
+        verts.append((x, y - width / 2, z))
+        verts.append((x, y + width / 2, z))
+    for i in range(n):
+        a = i * 2
+        faces.append((a, a + 1, a + 3, a + 2))
+    ob = new_obj(name, verts, faces, smooth=False)
+    assign(ob, MATS["Trim_Black"])
+    return ob
+
+
+def build_sides():
+    out = []
+    for sx in (1, -1):
+        # Gloss-black mirrors with glass, on stalks at the A-pillar base.
+        stalk = rbox("GEO-mirror_stalk", (sx * 0.905, 0.720, 0.985), (0.110, 0.070, 0.055), radius=0.012, segments=2)
+        assign(stalk, MATS["Clad_Black"])
+        out.append(stalk)
+        head = rbox("GEO-mirror", (sx * 0.960, 0.695, 1.025), (0.095, 0.210, 0.115), radius=0.016, segments=2)
+        assign(head, MATS["Clad_Black"])
+        out.append(head)
+        out.append(panel("GEO-mirror_glass", "Glass_Dark", (0.014, 0.165, 0.088), (sx * 1.010, 0.695, 1.025), 0.010))
+        # Flush handles, laid on the flank so they follow its curvature.
+        out.append(flank_panel("GEO-handle", -0.400, -0.240, 0.915, 0.955, "Paint_White", 0.004, sx, n_y=4, n_z=1))
+        out.append(flank_panel("GEO-handle", -1.080, -0.920, 0.915, 0.955, "Paint_White", 0.004, sx, n_y=4, n_z=1))
+        # Gloss-black side sill skirt following the flank.
+        out.append(flank_panel("GEO-sill", -1.150, 1.150, 0.130, 0.300, "Clad_Black", 0.004, sx, n_y=10, n_z=2))
+        # Black bumper vent slashes just outboard of each arch.
+        out.append(flank_panel("GEO-vent_f", 0.815, 0.945, 0.290, 0.530, "Trim_Black", 0.005, sx, n_y=4, n_z=3))
+        out.append(flank_panel("GEO-vent_r", -1.915, -1.805, 0.310, 0.530, "Trim_Black", 0.005, sx, n_y=3, n_z=3))
+
+    # Fuel flap on the left rear quarter, following the flank.
+    out.append(flank_panel("GEO-filler_gap", -1.632, -1.428, 0.758, 0.932, "Trim_Black", 0.002, -1, n_y=4, n_z=2))
+    out.append(flank_panel("GEO-filler", -1.618, -1.442, 0.772, 0.918, "Paint_White", 0.004, -1, n_y=4, n_z=2))
+
+    # Shark-fin aerial on the roof trailing edge.
+    fin = rbox("GEO-aerial_fin", (0.0, -0.720, 1.430), (0.050, 0.160, 0.070), radius=0.020, segments=2)
+    fin.rotation_euler = (math.radians(-18.0), 0.0, 0.0)
+    assign(fin, MATS["Paint_White"])
+    out.append(fin)
+    return out
+
+
+def tube_along(name, points, radius, mat, segments=6):
+    """A thin tube swept through a polyline, for arch mouldings."""
+    verts, faces = [], []
+    frames = []
+    for i, p in enumerate(points):
+        p = Vector(p)
+        a = Vector(points[max(0, i - 1)])
+        b = Vector(points[min(len(points) - 1, i + 1)])
+        tangent = (b - a)
+        if tangent.length < 1e-8:
+            tangent = Vector((0, 1, 0))
+        tangent.normalize()
+        ref = Vector((1, 0, 0)) if abs(tangent.x) < 0.9 else Vector((0, 0, 1))
+        n1 = tangent.cross(ref).normalized()
+        n2 = tangent.cross(n1).normalized()
+        frames.append((p, n1, n2))
+    for p, n1, n2 in frames:
+        for s in range(segments):
+            a = 2 * math.pi * s / segments
+            verts.append(p + (n1 * math.cos(a) + n2 * math.sin(a)) * radius)
+    for i in range(len(frames) - 1):
+        for s in range(segments):
+            s2 = (s + 1) % segments
+            a = i * segments + s
+            b = i * segments + s2
+            c = (i + 1) * segments + s2
+            d = (i + 1) * segments + s
+            faces.append((a, b, c, d))
+    ob = new_obj(name, verts, faces, smooth=True)
+    assign(ob, MATS[mat])
+    return ob
+
+
+WELL_X = 0.545                      # inboard wall of a wheel house
+
+
+def build_wells():
+    """Dark tubs behind the arches.
+
+    The shell is open at the bottom, so without these you see straight through an
+    arch to the far wheel. Each tub follows the arch's own edge, runs inboard past
+    the tyre, and shuts with a flat wall.
+    """
+    out = []
+    for ay in (AXLE_F, AXLE_R):
+        for sx in (1, -1):
+            edge = []
+            for y, z in arch_edge(ay, 96, scale=0.999):
+                s = sec(y)
+                # 3 mm proud of the shell: the skin has no thickness, so a tub that
+                # stops short of its edge leaves a sliver of backface showing.
+                edge.append((sx * (side_x(s, z) + 0.003), y, z))
+            verts = list(edge) + [(sx * WELL_X, y, z) for _, y, z in edge]
+            faces = []
+            m = len(edge)
+            for i in range(m - 1):
+                faces.append((i, i + 1, m + i + 1, m + i))
+            # Close the far end with a fan so the tub is watertight.
+            cy = sum(p[1] for p in edge) / m
+            cz = sum(p[2] for p in edge) / m
+            verts.append((sx * WELL_X, cy, cz))
+            ci = len(verts) - 1
+            for i in range(m - 1):
+                faces.append((ci, m + i, m + i + 1))
+            ob = new_obj("GEO-well", verts, faces, smooth=True)
+            assign(ob, MATS["Underbody"])
+            out.append(ob)
+    return out
+
+
+def build_arches():
+    """Arch lip: a body-colour flare with a black inner band, built as a thin
+    band that sits in the crease between the flank and the wheel well roof.
+
+    The band is wide enough (35 mm proud, 105 mm up the flank) to cover the
+    loft's ring-clamp ledges where the bottom edge cuts the arch: the clamped
+    ring levels release one by one along the arch and would otherwise show as
+    a staircase in close-up. Inner bands stay black trim (the arch surround
+    you see in shadow), the outer flare is body white, like the real car."""
+    out = []
+    for ay in (AXLE_F, AXLE_R):
+        for sx in (1, -1):
+            steps = 160
+            rings = []
+            for y, z in arch_edge(ay, steps, scale=0.995):
+                s = sec(y)
+                x0 = side_x(s, z)
+                # Inner edge tucked under the arch; outer points drape onto the
+                # flank itself (side_x at their own height, a few mm proud) so
+                # the band follows the bulge instead of sinking into it.
+                ring = [
+                    (sx * (x0 - 0.055), y, z - 0.004),
+                    (sx * (x0 - 0.012), y, z + 0.002),
+                    (sx * (side_x(s, z + 0.010) + 0.018), y, z + 0.010),
+                    (sx * (side_x(s, z + 0.040) + 0.014), y, z + 0.040),
+                    (sx * (side_x(s, z + 0.075) + 0.010), y, z + 0.075),
+                    (sx * (side_x(s, z + 0.105) + 0.006), y, z + 0.105),
+                ]
+                rings.append(ring)
+            verts, faces = [], []
+            n = len(rings[0])
+            for ring in rings:
+                verts.extend(ring)
+            for i in range(len(rings) - 1):
+                for j in range(n - 1):
+                    a = i * n + j
+                    b = (i + 1) * n + j
+                    faces.append((a, a + 1, b + 1, b))
+            ob = new_obj("GEO-arch_lip", verts, faces, smooth=True)
+            # Faces were appended ring-major: band j sits at poly index i*(n-1)+j.
+            ob.data.materials.append(MATS["Trim_Black"])
+            ob.data.materials.append(MATS["Paint_White"])
+            for poly in ob.data.polygons:
+                j = poly.index % (n - 1)
+                poly.material_index = 0 if j < 2 else 1
+            out.append(ob)
+    return out
+
+
+def side_gap(name, y, z0, z1, width=0.006, n=12, sx=1):
+    """A shut line scribed on the flank at one y, following the body surface."""
+    s = sec(y)
+    verts, faces = [], []
+    for i in range(n + 1):
+        z = lerp(z0, z1, i / n)
+        x = (side_x(s, z) + 0.0018) * sx
+        verts.append((x, y - width / 2, z))
+        verts.append((x, y + width / 2, z))
+    for i in range(n):
+        a = i * 2
+        faces.append((a, a + 1, a + 3, a + 2))
+    ob = new_obj(name, verts, faces, smooth=False)
+    assign(ob, MATS["Trim_Black"])
+    return ob
+
+
+def top_gap(name, x, y0, y1, width=0.006, n=12, sx=1):
+    """A shut line across the top surface (hood and hatch edges)."""
+    verts, faces = [], []
+    for i in range(n + 1):
+        y = lerp(y0, y1, i / n)
+        s = sec(y)
+        xa = min(x, s["xtop"] - 0.01) * sx
+        verts.append((xa - width / 2 * sx, y, top_z(s, xa) + 0.0016))
+        verts.append((xa + width / 2 * sx, y, top_z(s, xa) + 0.0016))
+    for i in range(n):
+        a = i * 2
+        faces.append((a, a + 1, a + 3, a + 2))
+    ob = new_obj(name, verts, faces, smooth=False)
+    assign(ob, MATS["Trim_Black"])
+    return ob
+
+
+def build_shutlines():
+    out = []
+    for sx in (1, -1):
+        out.append(side_gap("GEO-gap_door_f", 0.720, 0.175, 0.950, sx=sx))
+        out.append(side_gap("GEO-gap_door_r", -0.480, 0.175, 0.980, sx=sx))
+        out.append(top_gap("GEO-gap_hood", 0.700, 2.060, 0.700, sx=sx))
+        out.append(side_gap("GEO-gap_quarter", -1.550, 0.300, 0.970, width=0.005, sx=sx))
+    # Across the nose, where the hood ends and the front panel begins.
+    out.append(top_gap("GEO-gap_nose", 0.700, 2.120, 2.120, width=0.006))
+    # Across the bonnet's leading edge, and the tailgate's trailing edge.
+    out.append(top_cross("GEO-gap_hood_front", 2.140, -0.650, 0.650))
+    out.append(top_cross("GEO-gap_hood_rear", 0.880, -0.680, 0.680))
+    out.append(top_cross("GEO-gap_tailgate", -2.020, -0.600, 0.600))
+    return out
+
+
+def build_details():
+    parts = build_front() + build_rear() + build_sides() + build_arches() + build_shutlines() + build_wells()
+    print(f"details: {len(parts)} parts")
+    return parts
+
+
+# ==== PART 6 ====
+
+# --------------------------------------------------------------------------- #
+# Assembly, export, render
+# --------------------------------------------------------------------------- #
+def build():
+    wipe()
+    build_materials()
+    body = build_body()
+    build_details()
+    # Take everything in the collection: duplicate part names overwrite each
+    # other in PARTS, so the collection is the source of truth here.
+    spare = [ob for ob in COL.objects if ob.type == "MESH" and ob is not body]
+    body = join([body] + spare, "Civic_Body")
+    force_name(body, "Civic_Body")
+    glass = force_name(build_glass(), "Civic_Glass")
+    build_wheels()
+    studio()
+    bpy.context.view_layer.update()
+    total = sum(len(o.data.polygons) for o in COL.objects if o.type == "MESH")
+    print(f"built: {len([o for o in COL.objects if o.type == 'MESH'])} meshes, {total} faces")
+    return body, glass
+
+
+def export():
+    col = COL if COL is not None else collection("Civic")
+    for ob in bpy.data.objects:
+        try:
+            ob.select_set(False)
+        except RuntimeError:
+            pass
+    targets = [o for o in col.objects if o.type == "MESH" and o.name.startswith("Civic")]
+    for ob in targets:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = targets[0]
+    glb = os.path.join(CARS, "civic.glb")
+    bpy.ops.export_scene.gltf(
+        filepath=glb,
+        export_format="GLB",
+        use_selection=True,
+        export_apply=True,
+        export_yup=True,
+        export_draco_mesh_compression_enable=False,
+        export_materials="EXPORT",
+    )
+    os.makedirs(CLIENT, exist_ok=True)
+    client = os.path.join(CLIENT, "civic.glb")
+    with open(glb, "rb") as src, open(client, "wb") as dst:
+        dst.write(src.read())
+    print(f"exported: {glb} ({os.path.getsize(glb) / 1024:.0f} KB) -> {client}")
+    return glb
+
+
+def save_blend():
+    path = os.path.join(ROOT, "examples", "cars", "civic.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    print("saved:" + path)
+
+
+def sheet(paths, out, cols=2, pad=8, down=1):
+    """Stack finished renders into one contact sheet, like the reference photo.
+
+    ``down`` box-filters by an integer factor so the sheet stays a sane size.
+    """
+    import numpy as np
+
+    tiles = []
+    for path in paths:
+        img = bpy.data.images.load(path, check_existing=False)
+        w, h = img.size
+        a = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
+        bpy.data.images.remove(img)
+        if down > 1:
+            a = a.reshape(h // down, down, w // down, down, 4).mean(axis=(1, 3))
+        tiles.append(a)
+    h, w = tiles[0].shape[0], tiles[0].shape[1]
+    rows = (len(tiles) + cols - 1) // cols
+    W, H = cols * w + pad * (cols + 1), rows * h + pad * (rows + 1)
+    canvas = np.ones((H, W, 4), dtype=np.float32)
+    canvas[:, :, :3] = 0.09
+    for i, tile in enumerate(tiles):
+        r, c = divmod(i, cols)
+        y0 = pad + (rows - 1 - r) * (h + pad)
+        x0 = pad + c * (w + pad)
+        canvas[y0:y0 + h, x0:x0 + w] = tile
+    img = bpy.data.images.new("sheet", W, H, alpha=True)
+    img.pixels = canvas.ravel()
+    img.filepath_raw = out
+    img.file_format = "PNG"
+    img.save()
+    print("sheet:" + out)
+    return out
+
+
+if __name__ == "__main__":
+    build()
+    files = {}
+    for name, view in SHOTS:
+        files[name] = render(view, os.path.join(CARS, f"civic_{name}.png"))
+    sheet([files[n] for n in SHEET_SHOTS], os.path.join(CARS, "civic_sheet.png"), cols=2, down=2)
+    export()
+

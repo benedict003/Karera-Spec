@@ -5,3 +5,5 @@ export * from './protocol.js';
 export * from './tracks.js';
 export * from './ai.js';
 export * from './progress.js';
+export * from './economy.js';
+export * from './freeDrive.js';

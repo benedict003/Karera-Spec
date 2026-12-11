@@ -1,5 +1,5 @@
 """
-Shared helpers for the Clay Circuit asset scripts.
+Shared helpers for the Karera Spec asset scripts.
 
 Everything here is plain bpy, so the same code runs inside the Blender MCP
 session and headless:

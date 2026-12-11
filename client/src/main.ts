@@ -41,7 +41,7 @@ async function bootGame(): Promise<void> {
   if (!probe.getContext('webgl2')) {
     fail(
       'WebGL2 is not available',
-      'Clay Circuit needs WebGL2. Try a current Chrome, Edge, Firefox or Safari, and check that hardware acceleration is enabled.',
+      'Karera Spec needs WebGL2. Try a current Chrome, Edge, Firefox or Safari, and check that hardware acceleration is enabled.',
     );
     return;
   }

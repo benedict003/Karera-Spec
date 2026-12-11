@@ -7,7 +7,7 @@
  * +1 are the kerbs. Nothing here knows about matrices or render order.
  */
 
-import { carStats } from './cars.js';
+import { carStats, type CarStats } from './cars.js';
 import { isInPit, isRefuelZone, wrapDistance, type TrackProfile, type PitLane } from './track.js';
 
 export const TUNING = {
@@ -32,12 +32,33 @@ export const TUNING = {
   steerRate: 9.0,
   /** Speed at which steering reaches full authority. */
   steerFullSpeed: 10,
+  /**
+   * Speed-sensitive steering (GTA IV-style): beyond low speed the effective
+   * lock falls away with the square of speed, so the car understeers and
+   * needs commitment rather than a yank. Scaled per car by `drift`: tail-happy
+   * cars rotate willingly, planted cars push wide.
+   */
+  steerSpeedFalloff: 0.38,
+  /** Speed where speed-sensitive falloff reaches half its coefficient. */
+  steerRefSpeed: 32,
+  /** Corner-limit change per unit of longitudinal weight transfer. */
+  weightTransferGrip: 0.10,
+  /** Lane velocity, per unit grip, where the car starts to slide. */
+  slideThreshold: 1.55,
+  /** m/s^2 scrubbed at full slide, scaled by speed. */
+  slideScrub: 3.0,
   /** Outward push in a corner. Multiplies curvature * v^2 / halfWidth. */
   centrifugal: 0.34,
   /** Lateral m/s^2 available per unit grip. Sets the corner speed limit. */
   lateralGrip: 20.0,
   /** How hard excess corner speed is scrubbed, 1/s. */
   cornerScrub: 2.4,
+  /** Steering authority kept on dirt (offroad), as a share of tarmac. */
+  dirtGrip: 0.55,
+  /** Lane settling kept on dirt: less damping, more slide. */
+  dirtLaneDamp: 0.7,
+  /** Corner-speed limit kept on dirt, as a share of tarmac. */
+  dirtCornerGrip: 0.78,
 
   /** m/s^2 lost to rolling resistance at speed. */
   rollResist: 0.018,
@@ -73,13 +94,134 @@ export const TUNING = {
 } as const;
 
 export interface CarInput {
-  /** -1 left, +1 right. */
+  /** -1 left, +1 right (lane space). */
   steer: number;
   /** 0..1 */
   throttle: number;
   /** 0..1 */
+  /** Front brake demand 0..1 (the S pedal). */
   brake: number;
+  /**
+   * Rear brake demand 0..1 (the Space pedal). Absent = linked to `brake`
+   * (bots and legacy inputs brake 62% front / 38% rear together).
+   */
+  rearBrake?: number;
+  /** Anti-lock braking. Absent = on. Off lets axles lock past their grip cap. */
+  abs?: boolean;
   nitro: boolean;
+  /** Rear-axle handbrake: hard decel toward stop, looser settling. */
+  handbrake?: boolean;
+  /** Manual shift request this tick: -1 down, +1 up. Ignored in automatic mode. */
+  shift?: number;
+  /** True when the driver shifts gears themselves; absent = automatic. */
+  manualGears?: boolean;
+}
+
+/**
+ * One axle's braking force under the friction-circle cap. Demand beyond the
+ * cap locks the wheel without ABS: force falls to ~65% of cap (kinetic
+ * friction past the μ peak at 10–20% slip) and the axle stops steering, or
+ * stops holding the rear down. With ABS the demand is clamped to the cap
+ * (modulating around the peak) and the wheel never locks.
+ */
+export function brakeAxleForce(
+  demand: number,
+  cap: number,
+  absOn: boolean,
+): { force: number; locked: boolean } {
+  if (demand <= cap) return { force: demand, locked: false };
+  if (absOn) return { force: cap, locked: false };
+  return { force: cap * 0.62, locked: true };
+}
+
+/** Brake fade factor from accumulated brake temperature (0 cold, 1 glowing). */
+export function brakeFadeFactor(temp: number): number {
+  const t = clamp((temp - 0.55) / 0.45, 0, 1);
+  return 1 - 0.35 * t * t * (3 - 2 * t);
+}
+
+/** Gearbox state shared by the race and free-drive simulations. */
+export interface GearboxState {
+  /** Current forward gear 1..6 (free drive uses -1 for reverse). */
+  gear: number;
+  /** Engine speed within the gear, 0..1 (0.12 at idle). */
+  rpm01: number;
+  /** Seconds until the next shift may start (shift lag). */
+  shiftTimer: number;
+}
+
+/** Top-speed fraction where each gear runs out (6 gears). */
+export const GEAR_TOPS = [0.2, 0.36, 0.54, 0.72, 0.88, 1.0];
+/** Engine torque multiplier per gear: lower gears punch harder. */
+export const GEAR_TORQUE = [1.3, 1.18, 1.06, 0.97, 0.91, 0.86];
+
+/**
+ * Advances the gearbox one tick and returns the torque multiplier to apply
+ * to engine acceleration this tick. Automatic mode upshifts at 92% of the
+ * gear's range and downshifts at 38% (hysteresis, no hunting); manual mode
+ * shifts only on request and bounces off the rev limiter at 97%.
+ *
+ * `throttle01` adds rev flare: at a standstill or low road speed the engine
+ * revs toward the blip line under throttle (clutch/neutral behaviour), so
+ * the tachometer needle responds to the pedal, not only to road speed. The
+ * flare fades as the speed-based revs take over and peaks below the
+ * upshift point, so it never triggers a false shift.
+ */
+export function stepGearbox(
+  state: GearboxState,
+  speed: number,
+  topSpeed: number,
+  manual: boolean,
+  shiftReq: number,
+  dt: number,
+  throttle01 = 0,
+): number {
+  if (state.shiftTimer > 0) state.shiftTimer = Math.max(0, state.shiftTimer - dt);
+  const gearIdx = Math.min(6, Math.max(1, Math.round(state.gear))) - 1;
+  const frac = clamp(Math.abs(speed) / Math.max(topSpeed, 0.001), 0, 1.05);
+  const speedRpm = 0.12 + 0.88 * (frac / GEAR_TOPS[gearIdx]!);
+  const flareRoom = clamp(1 - (frac / GEAR_TOPS[gearIdx]!) * 1.3, 0, 1);
+  const flareRpm = 0.12 + 0.88 * clamp(throttle01, 0, 1) * 0.65 * flareRoom;
+  state.rpm01 = clamp(Math.max(speedRpm, flareRpm), 0, 1);
+  state.gear = gearIdx + 1;
+
+  if (state.shiftTimer <= 0) {
+    if (manual) {
+      if (shiftReq > 0 && state.gear < 6) {
+        state.gear += 1;
+        state.shiftTimer = 0.28;
+      } else if (shiftReq < 0 && state.gear > 1) {
+        state.gear -= 1;
+        state.shiftTimer = 0.28;
+      }
+    } else {
+      if (state.rpm01 >= 0.92 && state.gear < 6) {
+        state.gear += 1;
+        state.shiftTimer = 0.28;
+      } else if (state.rpm01 <= 0.38 && state.gear > 1) {
+        state.gear -= 1;
+        state.shiftTimer = 0.28;
+      }
+    }
+  }
+
+  let torque = GEAR_TORQUE[Math.min(6, Math.max(1, state.gear)) - 1]!;
+  if (state.shiftTimer > 0) torque *= 0.35;
+  if (manual && state.rpm01 >= 0.97) torque *= 0.25;
+  if (state.rpm01 <= 0.28 && state.gear > 1) torque *= 0.7;
+  return torque;
+}
+
+/** A car's stats with its garage tuning multipliers applied (stock if none). */
+export function effectiveStats(car: CarState): CarStats {
+  const base = carStats(car.carIndex);
+  if (!car.tuned) return base;
+  return {
+    ...base,
+    topSpeed: base.topSpeed * car.tuned.topSpeed,
+    accel: base.accel * car.tuned.accel,
+    grip: base.grip * car.tuned.grip,
+  };
 }
 
 export const IDLE_INPUT: CarInput = { steer: 0, throttle: 0, brake: 0, nitro: false };
@@ -120,6 +262,22 @@ export interface CarState {
   isBot: boolean;
   connected: boolean;
   carLength: number;
+  /** Garage tuning multipliers for this car. Absent = stock. */
+  tuned?: { topSpeed: number; accel: number; grip: number; mass: number };
+  /** Gearbox state (see stepGearbox). */
+  gear: number;
+  rpm01: number;
+  shiftTimer: number;
+  /** Brake heat 0..1; effectiveness fades as it climbs. */
+  brakeTemp: number;
+  /** Axle lockup flags from the last tick (prev-tick state at steering time). */
+  frontLocked: boolean;
+  rearLocked: boolean;
+  /** Driven-wheel slip intensity mirrored from free drive (visuals). */
+  wheelSlip?: number;
+  /** Front/rear friction-circle saturation from free drive (visuals). */
+  frontSat?: number;
+  rearSat?: number;
 }
 
 export type RaceEvent =
@@ -167,6 +325,12 @@ export function createCar(
     isBot,
     connected: true,
     carLength: TUNING.carLength,
+    gear: 1,
+    rpm01: 0.12,
+    shiftTimer: 0,
+    brakeTemp: 0,
+    frontLocked: false,
+    rearLocked: false,
   };
 }
 
@@ -180,6 +344,21 @@ export function lateralDistanceMeters(laneX: number, halfWidth: number): number 
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/**
+ * Steering authority (lane/s^2 per unit steer) at a given speed and
+ * longitudinal weight transfer. One formula for the sim and the bots'
+ * feed-forward, so a bot asks for exactly the lock the physics will deliver.
+ * `transfer` is -1 under full braking (front loaded: more turn-in) to +1
+ * under full acceleration (rear loaded: front light, less turn-in).
+ */
+export function steerAuthorityAt(stats: CarStats, speed: number, transfer = 0): number {
+  const speedFactor = clamp(speed / TUNING.steerFullSpeed, 0, 1);
+  const falloff = TUNING.steerSpeedFalloff * (1.3 - stats.drift);
+  const speedAuthority = 1 / (1 + falloff * (speed / TUNING.steerRefSpeed) ** 2);
+  const transferMod = 1 - 0.1 * Math.max(0, transfer) + 0.08 * Math.max(0, -transfer);
+  return stats.grip * TUNING.steerAccel * speedFactor * speedAuthority * transferMod;
 }
 
 function pitFor(profile: TrackProfile, s: number): PitLane | null {
@@ -200,7 +379,7 @@ function stepCar(
   nitroEnabled: boolean,
   laps: number,
 ): void {
-  const stats = carStats(car.carIndex);
+  const stats = effectiveStats(car);
 
   if (car.bumpCooldown > 0) car.bumpCooldown = Math.max(0, car.bumpCooldown - dt);
   if (car.bumpFlash > 0) car.bumpFlash = Math.max(0, car.bumpFlash - dt);
@@ -209,10 +388,68 @@ function stepCar(
   const steerTarget = clamp(input.steer, -1, 1);
   car.steer += (steerTarget - car.steer) * Math.min(1, TUNING.steerRate * dt);
 
-  const speedFactor = clamp(car.speed / TUNING.steerFullSpeed, 0, 1);
-  const authority = stats.grip * TUNING.steerAccel * speedFactor;
+  // Longitudinal weight transfer, estimated from the pedals and the accel the
+  // tapered curve will actually deliver this tick: accelerating loads the
+  // rear axle and unloads the front; braking does the reverse.
+  const rApprox = clamp(car.speed / stats.topSpeed, 0, 1);
+  // Split braking: front pedal (S) carries 62% of brake force, rear pedal
+  // (Space) 38%. Rear-only braking unloads the rear axle (trail-brake
+  // rotation); front-only loads the nose (turn-in, then washout if locked).
+  const frontBrake01 = clamp(input.brake, 0, 1);
+  const rearBrake01 = clamp(input.rearBrake ?? input.brake, 0, 1);
+  const brakeDecel01 = 0.62 * frontBrake01 + 0.38 * rearBrake01;
+  const longAccelEst =
+    clamp(input.throttle, 0, 1) * stats.accel * (1 - rApprox * rApprox) -
+    brakeDecel01 * stats.brake;
+  const transfer = clamp(longAccelEst / 8, -1, 1);
+
+  // Dirt (offroad zone from last tick): far less steering bite.
+  const dirt = car.zone === 'offroad';
+  // Drivetrain balance: drive force spends lateral capacity at the driven
+  // axle. RWD on power rotates (and slides sooner); FWD on power pushes
+  // wide; AWD splits the difference.
+  const power01 = clamp(input.throttle, 0, 1) * (1 - rApprox * rApprox);
+  const drive = stats.drive;
+  const driveAuthorityMod =
+    drive === 'r'
+      ? 1 + 0.1 * power01 - 0.06 * Math.max(0, -transfer)
+      : drive === 'f'
+        ? 1 - 0.2 * power01
+        : 1 - 0.05 * power01;
+  const slideDriveBoost =
+    drive === 'r'
+      ? 1 + 0.35 * power01 + 0.25 * Math.max(0, -transfer)
+      : drive === 'f'
+        ? 0.8
+        : 0.95;
+  const slideBoost =
+    slideDriveBoost *
+    (1 + 0.45 * rearBrake01 * clamp(car.speed / 20, 0, 1)) *
+    (car.rearLocked ? 1.8 : 1);
+  const authority =
+    steerAuthorityAt(stats, car.speed, transfer) *
+    driveAuthorityMod *
+    (dirt ? TUNING.dirtGrip : 1) *
+    (1 - 0.18 * frontBrake01 * clamp(car.speed / 30, 0, 1)) *
+    (car.frontLocked ? 0.35 : 1);
+  // Breakaway: past the slide threshold the tyres stop settling the car
+  // promptly, so it carries lateral velocity and scrubs speed (below). Loose
+  // cars (high `drift`) break away sooner and harder.
+  const slide =
+    clamp(
+      (Math.abs(car.laneVel) - TUNING.slideThreshold * stats.grip) / (stats.grip * 1.4),
+      0,
+      1,
+    ) *
+    (0.45 + stats.drift) *
+    slideBoost;
+  const laneDampEff =
+    TUNING.laneDamp *
+    (1 - Math.min(0.5, slide * 0.45)) *
+    (dirt ? TUNING.dirtLaneDamp : 1) *
+    (input.handbrake ? 0.55 : 1);
   car.laneVel += car.steer * authority * dt;
-  car.laneVel -= car.laneVel * TUNING.laneDamp * dt;
+  car.laneVel -= car.laneVel * laneDampEff * dt;
 
   // --- nitro --------------------------------------------------------------
   const wantNitro = nitroEnabled && input.nitro && !car.finished;
@@ -230,24 +467,77 @@ function stepCar(
   // --- longitudinal -------------------------------------------------------
   const dry = car.fuel <= 0;
   const throttle = clamp(input.throttle, 0, 1) * (dry ? TUNING.dryThrottle : 1);
-  const brake = clamp(input.brake, 0, 1);
 
   let top = stats.topSpeed * (car.nitroActive ? 1 + stats.nitroBoost / stats.topSpeed : 1);
   if (car.drafting) top *= 1.02;
   if (dry) top *= 0.55;
 
   const r = clamp(car.speed / top, 0, 1);
-  let accel = stats.accel * throttle * (1 - r * r);
+  const gearTorque = stepGearbox(
+    car,
+    car.speed,
+    top,
+    input.manualGears === true,
+    input.shift ?? 0,
+    dt,
+    throttle,
+  );
+  let accel = stats.accel * throttle * (1 - r * r) * gearTorque;
   if (car.nitroActive) accel += TUNING.nitroAccel;
   if (car.drafting) accel *= TUNING.draftAccel;
   if (car.zone === 'offroad') accel *= 0.55;
 
-  if (brake > 0) accel -= stats.brake * brake;
-  else if (throttle < 0.05) accel -= TUNING.coastBrake;
+  // Launch traction: driven-axle load limits how much engine force reaches
+  // the road from low speed. AWD puts it down best; FWD loses axle load as
+  // transfer strafes rearward; RWD gains it.
+  if (throttle > 0 && car.speed < 18) {
+    const launch = dirt
+      ? stats.drive === 'a'
+        ? 0.95
+        : stats.drive === 'r'
+          ? 0.72
+          : 0.58
+      : stats.drive === 'a'
+        ? 1
+        : stats.drive === 'r'
+          ? 0.92
+          : 0.85;
+    accel *= launch;
+  }
+
+  // Per-axle braking against grip caps (friction circle), with fade.
+  {
+    const frontLoad = clamp(0.5 - transfer * 0.22, 0.28, 0.75);
+    const rearLoad = 1 - frontLoad;
+    const mu = dirt ? 0.55 : 1;
+    const heatEff = brakeFadeFactor(car.brakeTemp);
+    const absOn = input.abs !== false;
+    const frontDemand = stats.brake * 0.62 * frontBrake01 * heatEff;
+    const rearShare = frontBrake01 > 0.05 ? 0.38 : 0.55;
+    const rearDemand = stats.brake * rearShare * rearBrake01 * heatEff;
+    const frontCap = stats.brake * stats.grip * mu * frontLoad * 1.24;
+    const rearCap = stats.brake * stats.grip * mu * rearLoad * 1.24;
+    const fRes = brakeAxleForce(frontDemand, frontCap, absOn);
+    const rRes = brakeAxleForce(rearDemand, rearCap, absOn);
+    car.frontLocked = fRes.locked;
+    car.rearLocked = rRes.locked;
+    if (brakeDecel01 > 0) accel -= fRes.force + rRes.force;
+    else if (throttle < 0.05) accel -= TUNING.coastBrake;
+    car.brakeTemp = clamp(
+      car.brakeTemp +
+        brakeDecel01 * clamp(car.speed / 40, 0, 1) * 0.55 * dt -
+        (0.015 + car.speed * 0.0015) * dt,
+      0,
+      1,
+    );
+  }
 
   accel -= car.speed * TUNING.rollResist;
 
   car.speed = Math.max(0, car.speed + accel * dt);
+  if (input.handbrake && car.speed > 0) {
+    car.speed = Math.max(0, car.speed - 9 * dt);
+  }
   if (car.speed > top) car.speed += (top - car.speed) * Math.min(1, 3.0 * dt);
 
   // --- corner speed limit -------------------------------------------------
@@ -257,9 +547,26 @@ function stepCar(
   const halfWidth = profile.halfWidth[idx]!;
   const absCurv = Math.abs(curvature);
   if (absCurv > 1e-4) {
-    const cornerLimit = Math.sqrt((TUNING.lateralGrip * stats.grip) / absCurv);
+    // Weight transfer moves the limit too: on the power the front is light
+    // and the car pushes wide; trail-braking loads the front and bites.
+    const driveCorner =
+      stats.drive === 'r'
+        ? 1 - 0.14 * Math.max(0, power01) + 0.05 * Math.max(0, -transfer)
+        : stats.drive === 'f'
+          ? 1 - 0.1 * Math.max(0, power01)
+          : 1 - 0.05 * Math.max(0, power01);
+    const cornerLimit =
+      Math.sqrt((TUNING.lateralGrip * stats.grip) / absCurv) *
+      (1 - TUNING.weightTransferGrip * transfer) *
+      (dirt ? TUNING.dirtCornerGrip : 1) *
+      driveCorner;
     const excess = car.speed - cornerLimit;
     if (excess > 0) car.speed -= excess * Math.min(1, TUNING.cornerScrub * dt);
+  }
+
+  // Sliding scrub: a car past breakaway pays speed for its angle.
+  if (slide > 0.01) {
+    car.speed = Math.max(0, car.speed - slide * TUNING.slideScrub * clamp(car.speed / 40, 0, 1) * dt);
   }
 
   // Centrifugal push, outward from the corner.
@@ -403,8 +710,8 @@ function resolveContacts(cars: CarState[], out: RaceEvent[]): void {
 
       const dir = dl === 0 ? (a.s < b.s ? -1 : 1) : Math.sign(dl);
 
-      const ma = carStats(a.carIndex).mass;
-      const mb = carStats(b.carIndex).mass;
+      const ma = carStats(a.carIndex).mass * (a.tuned?.mass ?? 1);
+      const mb = carStats(b.carIndex).mass * (b.tuned?.mass ?? 1);
       const shareA = mb / (ma + mb);
       const shareB = ma / (ma + mb);
 

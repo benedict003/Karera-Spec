@@ -25,7 +25,8 @@ export const canyonTrack: TrackDef = {
     { a: 302, r: 288, e: 3.0, w: 1.05 },
     { a: 332, r: 302, e: 0.9, w: 1.1 },
   ]),
-  pits: [{ start: 1180, end: 1330, side: 1, speedLimit: 22, entryRamp: 40 }],
+  // Screen-right pit lane (side -1 in lane space renders on the driver's right).
+  pits: [{ start: 1180, end: 1330, side: -1, speedLimit: 22, entryRamp: 40 }],
   palette: {
     sky: [0.35, 0.5, 0.62],
     fog: [0.93, 0.76, 0.58],

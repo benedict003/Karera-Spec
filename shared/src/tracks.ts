@@ -6,12 +6,14 @@ import {
   type TrackProfile,
 } from './track.js';
 import { canyonTrack } from './tracks/canyon.js';
+import { coastTrack } from './tracks/coast.js';
+import { peaksTrack } from './tracks/peaks.js';
 
 /**
  * Track registry. Tracks are plain data, so the list costs nothing to ship and
  * each profile is built on first use and cached for the life of the process.
  */
-export const TRACKS: TrackDef[] = [canyonTrack];
+export const TRACKS: TrackDef[] = [canyonTrack, coastTrack, peaksTrack];
 
 const profileCache = new Map<string, TrackProfile>();
 

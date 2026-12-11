@@ -9,7 +9,7 @@
 
 import { carStats } from './cars.js';
 import type { CarInput, CarState } from './race.js';
-import { TUNING } from './race.js';
+import { TUNING, steerAuthorityAt } from './race.js';
 import { frameAt, wrapDistance, type PitLane, type TrackProfile } from './track.js';
 
 export interface BotSkill {
@@ -113,7 +113,7 @@ export function botInput(
   // push, so the proportional term only has to close the gap to the line.
   // Simulation applies laneAccel = steer * authority - curvature * v^2 * k / hw.
   const centri = (linePoint.curvature * car.speed * car.speed * TUNING.centrifugal) / linePoint.halfWidth;
-  const authority = stats.grip * TUNING.steerAccel;
+  const authority = steerAuthorityAt(stats, car.speed);
   const ff = clamp(centri / Math.max(authority, 0.001), -0.85, 0.85);
   let steer = clamp(laneError * (2.1 + skill.skill * 1.3) + ff, -1, 1);
   if (pitCommit) steer = clamp(laneError * 2.6 + ff, -1, 1);

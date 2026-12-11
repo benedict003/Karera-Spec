@@ -19,7 +19,14 @@ import {
   carStats,
   frameAt,
   getTrack,
-  unlockedCarIds,
+  ownedCarIds,
+  racePayout,
+  steeredAngle,
+  trackSummaries,
+  tunedMultipliers,
+  tuningFor,
+  updatePlaces,
+  type Drivetrain,
   type CarState,
   type PlayerProfile,
   type RaceEvent,
@@ -32,7 +39,10 @@ import { CameraRig } from './CameraRig.js';
 import { linearColor, loadClayTextures, type ClayTextures } from './ClayTextures.js';
 import type { DriveInput } from './Input.js';
 import { InputController } from './Input.js';
+import { CarPreview } from './CarPreview.js';
+import { createGlbRig, loadCarModels } from './CarModels.js';
 import { ParticlePool } from './Particles.js';
+import { SkidMarks } from './SkidMarks.js';
 import { FIXED_DT, SoloSession, type RaceSession } from './Session.js';
 import { SteppedClock } from './SteppedClock.js';
 import { detectQuality, QUALITY, Stage } from './Stage.js';
@@ -48,6 +58,7 @@ export type Phase =
   | 'menu'
   | 'profiles'
   | 'garage'
+  | 'shop'
   | 'countdown'
   | 'racing'
   | 'finished'
@@ -62,6 +73,8 @@ export interface RaceConfig {
   laps: number;
   bots: number;
   nitroEnabled: boolean;
+  /** 'race' = track-space laps; 'free' = planar free roam on the same track. */
+  mode: 'race' | 'free';
 }
 
 const DEFAULT_CONFIG: RaceConfig = {
@@ -70,7 +83,12 @@ const DEFAULT_CONFIG: RaceConfig = {
   laps: 3,
   bots: 4,
   nitroEnabled: true,
+  mode: 'race',
 };
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
 
 interface CarVisual {
   rig: CarRig;
@@ -79,6 +97,24 @@ interface CarVisual {
   exhaustOffset: THREE.Vector3;
   /** Accumulated wheel rotation, advanced only on the wheel clock's steps. */
   spin: number;
+  /** Rear-axle wheel rotation (driven-axle slip makes it diverge from `spin`). */
+  spinRear: number;
+  drive: Drivetrain;
+  /** Looseness 0..1 (the car's `drift` stat), for visual slip. */
+  drift: number;
+  // Sprung bodywork state (GTA IV-style roll/pitch/heave springs).
+  roll: number;
+  rollVel: number;
+  pitch: number;
+  pitchVel: number;
+  heave: number;
+  heaveVel: number;
+  /** Smoothed longitudinal acceleration, m/s^2. */
+  longA: number;
+  /** Last skid-mark contact point per wheel [FL, FR, RL, RR], null when not locking. */
+  skidPrev: Array<THREE.Vector3 | null>;
+  prevSpeed: number;
+  prevSlope: number;
 }
 
 export class Game {
@@ -91,6 +127,8 @@ export class Game {
   private readonly menu: MainMenu;
   private readonly profiles = new ProfileService();
   private readonly particles: ParticlePool;
+  private readonly skidMarks: SkidMarks;
+  private lastInput: DriveInput | null = null;
   private readonly sun: THREE.DirectionalLight;
   private readonly sunTarget = new THREE.Object3D();
   /** Cool fill that follows the camera so the car is never a silhouette. */
@@ -105,6 +143,10 @@ export class Game {
 
   private session: RaceSession | null = null;
   private readonly visuals = new Map<string, CarVisual>();
+  /** The car on the hub screen, drawn with the racing mesh on its own canvas. */
+  private hubPreview: CarPreview | null = null;
+  /** Cached Blender car models by id, cloned for the hub and the grid. */
+  private carModels = new Map<string, THREE.Object3D>();
 
   private readonly bodyClock = new SteppedClock(12);
   private readonly wheelClock = new SteppedClock(15);
@@ -127,6 +169,8 @@ export class Game {
   private lastCountdownLabel = '';
   /** The driver this browser is playing as. */
   private driver: PlayerProfile | null = null;
+  /** Garage focus car while tuning; -1 means the driver's current car. */
+  private garageFocus = -1;
   private qualityChoice: string = readStored('clay.quality') ?? 'auto';
 
   private constructor(
@@ -138,7 +182,13 @@ export class Game {
     this.stage = new Stage(canvas, QUALITY[qualityTier]);
     this.cameraRig = new CameraRig(this.stage.camera);
     this.tex = tex;
-    this.meta = TRACKS[0]!;
+    const storedTrack = readStored('clay.track');
+    this.meta = TRACKS.find((t) => t.id === storedTrack) ?? TRACKS[0]!;
+    this.config = {
+      ...this.config,
+      trackId: this.meta.id,
+      mode: readStored('clay.mode') === 'free' ? 'free' : 'race',
+    };
     this.profile = getTrack(this.meta.id);
 
     this.sun = new THREE.DirectionalLight(0xffd9a0, 4.4);
@@ -156,12 +206,15 @@ export class Game {
 
     this.particles = new ParticlePool(this.stage, this.stage.quality.maxParticles);
     this.stage.scene.add(this.particles.object);
+    this.skidMarks = new SkidMarks(this.stage);
+    this.stage.scene.add(this.skidMarks.object);
 
     this.hud = new Hud(
       uiRoot,
       (button, down) => this.input.setTouchButton(button, down),
       (v) => this.input.setTouchSteer(v),
     );
+    this.hud.setMinimapTrack(this.profile);
     this.screens = new Screens(uiRoot);
     this.menu = new MainMenu(uiRoot);
 
@@ -169,6 +222,12 @@ export class Game {
     this.input.onPause = () => this.togglePause();
     this.input.onRestart = () => this.restart();
     this.input.onMute = () => this.audio.setMuted(!this.audio.isMuted);
+    this.input.onGearMode = (manual) => {
+      this.hud.message(manual ? 'Manual gears' : 'Automatic gears', 'E/Q shift · T toggles', 1.4);
+    };
+    this.input.onAbsMode = (on) => {
+      this.hud.message(on ? 'ABS on' : 'ABS off', on ? 'wheels will not lock' : 'axles can lock — brake gently', 1.4);
+    };
 
     this.stage.onTierDrop = (preset) => {
       this.hud.setPerf(`quality dropped to ${preset.tier}`);
@@ -181,12 +240,25 @@ export class Game {
     const tex = await loadClayTextures(tier === 'low' ? 1 : tier === 'medium' ? 2 : 4);
     const game = new Game(canvas, uiRoot, tex, tier);
     game.buildWorld();
-    // The menu needs the profile list before it can draw, so this is the one
-    // place a network round trip delays the first frame.
-    await game.profiles.list();
-    game.driver = game.profiles.selected;
+    // The menu needs the profile list and the hero car before it can draw, so
+    // this is the one place loading delays the first frame.
+    const [, models] = await Promise.all([game.profiles.list(), loadCarModels()]);
+    game.carModels = models;
     game.applyQuality(game.qualityChoice, false);
-    game.showTitle();
+    // Login gate: on the profile server, a returning browser with a live
+    // session goes straight to the hub; everyone else logs in first.
+    // Local/offline mode has no accounts, so it keeps the instant picker.
+    const needsLogin =
+      game.profiles.mode === 'server' &&
+      game.profiles.profiles.length > 0 &&
+      !game.profiles.hasSession();
+    if (needsLogin) {
+      game.driver = null;
+      void game.showProfiles();
+    } else {
+      game.driver = game.profiles.selected;
+      game.showTitle();
+    }
     game.lastFrame = performance.now();
     game.raf = requestAnimationFrame(game.frame);
     return game;
@@ -213,6 +285,22 @@ export class Game {
     this.stage.resize();
     this.configureSun();
   };
+
+  /** Switches track: profile, scene contents and minimap all follow. */
+  private setTrack(id: string): void {
+    const def = TRACKS.find((t) => t.id === id);
+    if (!def || def.id === this.meta.id) return;
+    this.meta = def;
+    this.profile = getTrack(def.id);
+    this.config = { ...this.config, trackId: def.id };
+    try {
+      localStorage.setItem('clay.track', def.id);
+    } catch {
+      // Storage blocked. The choice holds for this session.
+    }
+    this.buildWorld();
+    this.hud.setMinimapTrack(this.profile);
+  }
 
   /** Rebuilds track-dependent scene content. Safe to call on a track change. */
   private buildWorld(): void {
@@ -250,6 +338,7 @@ export class Game {
   private hideScreens(): void {
     this.screens.hide();
     this.menu.hide();
+    this.disposeHubPreview();
   }
 
   private showTitle(): void {
@@ -264,17 +353,52 @@ export class Game {
         muted: this.audio.isMuted,
       },
       {
-        onRace: () => this.startFromMenu(),
+        onPlay: () => this.playFromMenu(),
         onGarage: () => this.startFromMenu(),
+        onShop: () => this.showShop(),
         onProfiles: () => void this.showProfiles(),
         onHowTo: () => this.menu.showHowTo(() => this.showTitle()),
-        onQuality: (tier) => this.applyQuality(tier),
-        onMute: (muted) => {
-          this.audio.setMuted(muted);
-          this.showTitle();
+        // The select already shows the choice; redrawing the hub here would only
+        // close the settings sheet it was changed in.
+        onQuality: (tier) => this.applyQuality(tier, false),
+        onMute: (muted) => this.audio.setMuted(muted),
+        onLogout: () => {
+          this.profiles.logout();
+          this.driver = null;
+          void this.showProfiles();
         },
+        onSetPassword: async (password) => {
+          try {
+            this.driver = await this.profiles.setPassword(password);
+            return null;
+          } catch (err) {
+            return err instanceof Error ? err.message : 'That password did not save.';
+          }
+        },
+        onCarCanvas: (canvas) => this.mountHubPreview(canvas),
       },
     );
+  }
+
+  /**
+   * Draws the profile's current car on the hub canvas with `createCarMesh`, the
+   * same builder the race uses, so the menu cannot show a car the grid does not.
+   */
+  private mountHubPreview(canvas: HTMLCanvasElement): void {
+    this.disposeHubPreview();
+    const stats = carStats(carIndexById(this.driver?.carId ?? STARTER_CAR));
+    try {
+      this.hubPreview = new CarPreview(canvas, this.tex, stats, this.carModels.get(stats.id));
+    } catch (err) {
+      // A second GL context can fail on a weak device; the hub still works.
+      console.warn('[hub] car preview unavailable:', (err as Error).message);
+      this.hubPreview = null;
+    }
+  }
+
+  private disposeHubPreview(): void {
+    this.hubPreview?.dispose();
+    this.hubPreview = null;
   }
 
   /** Race and Garage both need a driver, so both funnel through here. */
@@ -287,12 +411,34 @@ export class Game {
     this.showGarage();
   }
 
+  /**
+   * Play from the hub: straight into a race, in the car the profile says is in
+   * use. No garage detour, because the hub already showed that car.
+   */
+  private playFromMenu(): void {
+    const driver = this.driver;
+    if (!driver) {
+      void this.showProfiles();
+      return;
+    }
+    const owned = ownedCarIds(driver);
+    const wanted = carIndexById(driver.carId);
+    this.config = {
+      ...this.config,
+      carIndex: owned.includes(CARS[wanted]!.id) ? wanted : carIndexById(STARTER_CAR),
+    };
+    void this.audio.start();
+    this.startRace();
+  }
+
   private async showProfiles(): Promise<void> {
     this.setPhase('profiles');
     this.hud.setLive(false);
     this.screens.hide();
+    this.disposeHubPreview();
     await this.profiles.list();
-    this.driver = this.profiles.selected;
+    // Deliberately no auto-select here: at the login gate the driver stays
+    // null until a password checks out (or a passwordless driver is picked).
     this.menu.showProfiles(
       {
         profiles: this.profiles.profiles,
@@ -307,9 +453,19 @@ export class Game {
           void this.audio.start();
           this.showGarage();
         },
-        onCreate: async (name) => {
+        onLogin: async (id, password) => {
           try {
-            this.driver = await this.profiles.create(name);
+            this.driver = await this.profiles.login(id, password);
+            void this.audio.start();
+            this.showTitle();
+            return null;
+          } catch (err) {
+            return err instanceof Error ? err.message : 'Wrong driver or password.';
+          }
+        },
+        onCreate: async (name, password) => {
+          try {
+            this.driver = await this.profiles.create(name, password);
             void this.audio.start();
             this.showGarage();
             return null;
@@ -325,25 +481,112 @@ export class Game {
     this.setPhase('garage');
     this.hud.setLive(false);
     this.menu.hide();
+    this.disposeHubPreview();
 
-    const races = this.driver?.races ?? 0;
-    const open = unlockedCarIds(races);
-    const wanted = this.driver ? carIndexById(this.driver.carId) : carIndexById(STARTER_CAR);
-    // A saved car that is somehow locked falls back to the starter rather than
-    // starting a race the rules say cannot happen.
-    const carIndex = open.includes(CARS[wanted]!.id) ? wanted : carIndexById(STARTER_CAR);
-    this.config = { ...this.config, carIndex };
-    this.screens.setSelectedCar(carIndex);
+    const driver = this.driver;
+    if (!driver) {
+      void this.showProfiles();
+      return;
+    }
+
+    const owned = ownedCarIds(driver);
+    const wanted = carIndexById(driver.carId);
+    // A saved car that is somehow not in the garage falls back to the starter
+    // rather than starting a race the rules say cannot happen.
+    const driverIndex = owned.includes(CARS[wanted]!.id) ? wanted : carIndexById(STARTER_CAR);
+    const focus =
+      this.garageFocus >= 0 && owned.includes(CARS[this.garageFocus]!.id)
+        ? this.garageFocus
+        : driverIndex;
+    this.config = { ...this.config, carIndex: driverIndex };
+    this.screens.setSelectedCar(focus);
 
     this.screens.showGarage(this.meta, this.profile.length, {
-      driverName: this.driver?.name ?? 'Guest',
-      races,
-      selectedCar: carIndex,
+      driver,
+      selectedCar: focus,
+      tracks: trackSummaries(),
+      selectedTrackId: this.config.trackId,
+      onTrack: (id) => {
+        this.setTrack(id);
+        this.showGarage();
+      },
+      selectedMode: this.config.mode,
+      onMode: (mode) => {
+        this.config = { ...this.config, mode };
+        try {
+          localStorage.setItem('clay.mode', mode);
+        } catch {
+          // Storage blocked. The choice holds for this session.
+        }
+        this.showGarage();
+      },
+      onPick: (idx) => {
+        this.garageFocus = idx;
+        this.showGarage();
+      },
+      onUpgrade: async (carId, kind) => {
+        try {
+          this.driver = await this.profiles.upgrade(carId, kind);
+          this.garageFocus = carIndexById(carId);
+          this.showGarage();
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : 'That upgrade did not go through.';
+        }
+      },
+      onPaint: async (carId, color) => {
+        try {
+          this.driver = await this.profiles.paint(carId, color);
+          this.garageFocus = carIndexById(carId);
+          this.showGarage();
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : 'That paint did not save.';
+        }
+      },
       onStart: (chosen) => {
         this.config = { ...this.config, carIndex: chosen };
         void this.audio.start();
         this.startRace();
       },
+      onShop: () => this.showShop(),
+      onBack: () => this.showTitle(),
+    });
+  }
+
+  /**
+   * The shop. Buying goes through the profile service, which asks the server and
+   * falls back to the same shared rules offline; either way the screen redraws
+   * from the profile that comes back, never from a locally guessed balance.
+   */
+  private showShop(): void {
+    const driver = this.driver;
+    if (!driver) {
+      void this.showProfiles();
+      return;
+    }
+    this.setPhase('shop');
+    this.hud.setLive(false);
+    this.menu.hide();
+    this.disposeHubPreview();
+
+    this.screens.setShopSelected(driver.carId);
+    this.screens.showShop({
+      driver,
+      onBuy: async (carId) => {
+        try {
+          const updated = await this.profiles.buy(carId);
+          this.driver = updated;
+          this.config = { ...this.config, carIndex: carIndexById(updated.carId) };
+          this.screens.setSelectedCar(this.config.carIndex);
+          // Bought: straight into the garage with the new car selected.
+          this.showGarage();
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : 'That purchase did not go through.';
+        }
+      },
+      onGarage: () => this.showGarage(),
       onBack: () => this.showTitle(),
     });
   }
@@ -368,6 +611,11 @@ export class Game {
     this.clearRace();
     this.hideScreens();
     this.particles.clear();
+    this.skidMarks.clear();
+
+    // Remember the car for the next session. Fire and forget: a race must start
+    // even when the profile server has gone quiet.
+    void this.profiles.setCar(CARS[this.config.carIndex]!.id);
 
     this.session = new SoloSession({
       profile: this.profile,
@@ -376,19 +624,49 @@ export class Game {
       bots: this.config.bots,
       nitroEnabled: this.config.nitroEnabled,
       playerName: this.driver?.name ?? 'You',
+      // The player always drives with planar free physics (can turn around,
+      // camera follows the car); Race mode just enforces laps on top of it.
+      free: true,
+      roam: this.config.mode === 'free',
     });
+    // Grid places for the countdown HUD (sim places only update while racing).
+    updatePlaces(this.session.cars);
 
     for (let i = 0; i < this.session.cars.length; i++) {
       const car = this.session.cars[i]!;
       const stats = carStats(car.carIndex);
-      const rig = createCarMesh(this.stage, this.tex, stats);
+      let rigStats = stats;
+      if (car.id === this.session.playerId && this.driver) {
+        const entry = tuningFor(this.driver, stats.id);
+        car.tuned = tunedMultipliers(entry);
+        if (entry.paint && !this.carModels.has(stats.id)) {
+          rigStats = { ...stats, bodyColor: entry.paint };
+        }
+      }
+      const glb = this.carModels.get(stats.id);
+      const rig = glb
+        ? createGlbRig(glb, this.stage)
+        : createCarMesh(this.stage, this.tex, rigStats);
       this.stage.scene.add(rig.root);
       this.visuals.set(car.id, {
         rig,
-        topSpeed: stats.topSpeed,
+        topSpeed: stats.topSpeed * (car.tuned?.topSpeed ?? 1),
         seed: i * 1.37,
         exhaustOffset: new THREE.Vector3(0, 0.5, -2.1),
         spin: 0,
+        spinRear: 0,
+        drive: stats.drive,
+        drift: stats.drift,
+        roll: 0,
+        rollVel: 0,
+        pitch: 0,
+        pitchVel: 0,
+        heave: 0,
+        heaveVel: 0,
+        longA: 0,
+        prevSpeed: 0,
+        prevSlope: 0,
+        skidPrev: [null, null, null, null],
       });
     }
 
@@ -458,6 +736,12 @@ export class Game {
   }
 
   private cameraTarget(car: CarState) {
+    // Free roam: the camera follows the car's own heading, not the track's,
+    // so U-turns swing the chase view around with the car.
+    if (car.id === this.session?.playerId) {
+      const free = this.session.freePose?.();
+      if (free) return { x: free.x, y: free.y, z: free.z, heading: free.heading, speed: Math.abs(car.speed) };
+    }
     const pose = carPose(this.profile, car.s, car.laneX);
     return { x: pose.x, y: pose.y, z: pose.z, heading: pose.heading, speed: car.speed };
   }
@@ -476,6 +760,9 @@ export class Game {
     this.updateHud(dt);
     this.updateAudio();
     this.stage.render(now / 1000);
+    // The hub car has its own canvas above the game; only one of them draws at a
+    // time because the preview exists only while the hub is open.
+    this.hubPreview?.render();
 
     if (this.showPerf) this.reportPerf(dt);
   };
@@ -513,9 +800,19 @@ export class Game {
     const driving = this.phase === 'racing' || this.phase === 'finished';
     let input: DriveInput = driving
       ? this.input.read(dt)
-      : { steer: 0, throttle: 0, brake: 0, nitro: false };
+      : {
+          steer: 0,
+          throttle: 0,
+          brake: 0,
+          nitro: false,
+          handbrake: false,
+          rearBrake: false,
+          shift: 0,
+          manualGears: false,
+          abs: true,
+        };
     if (driving && this.autodrive) {
-      input = botInput(
+      const bot = botInput(
         this.session.player,
         {
           profile: this.profile,
@@ -525,19 +822,34 @@ export class Game {
         },
         BOT_TIERS.ace,
       );
+      input = {
+        ...bot,
+        handbrake: false,
+        rearBrake: bot.brake > 0,
+        shift: 0,
+        manualGears: false,
+        abs: true,
+      };
     }
+    this.lastInput = input;
     this.session.setInput(input);
 
-    this.accumulator += dt;
-    let steps = 0;
-    while (this.accumulator >= FIXED_DT && steps < 5) {
-      const events = this.session.step(FIXED_DT, this.raceTime);
-      this.handleEvents(events);
-      this.raceTime += FIXED_DT;
-      this.accumulator -= FIXED_DT;
-      steps++;
+    // The simulation only runs once the race is live. Stepping during the
+    // 3-2-1 count let the bots launch before GO while the player was held.
+    if (driving) {
+      this.accumulator += dt;
+      let steps = 0;
+      while (this.accumulator >= FIXED_DT && steps < 5) {
+        const events = this.session.step(FIXED_DT, this.raceTime);
+        this.handleEvents(events);
+        this.raceTime += FIXED_DT;
+        this.accumulator -= FIXED_DT;
+        steps++;
+      }
+      if (steps === 5) this.accumulator = 0;
+    } else {
+      this.accumulator = 0;
     }
-    if (steps === 5) this.accumulator = 0;
 
     if (this.phase === 'racing') {
       const finished = this.session.cars.filter((c) => c.finished).length;
@@ -595,30 +907,127 @@ export class Game {
     if (!this.session) return;
     const stepTime = this.bodyClock.time;
 
+    const sdt = Math.min(dt, 1 / 30);
+
     for (const car of this.session.cars) {
       const visual = this.visuals.get(car.id);
       if (!visual) continue;
-      const pose = carPose(this.profile, car.s, car.laneX);
+      const free =
+        car.id === this.session.playerId ? this.session.freePose?.() : undefined;
+      const pose = free ?? carPose(this.profile, car.s, car.laneX);
       const root = visual.rig.root;
+      const speedT = Math.min(1, Math.abs(car.speed) / visual.topSpeed);
+
+      // GTA IV-style sprung bodywork: roll, pitch and heave are underdamped
+      // springs chasing lateral/longitudinal acceleration and slope change,
+      // so the shell leans, dives and squats with a soft overshoot and settle
+      // instead of snapping to a posed angle.
+      if (sdt > 0) {
+        const latTarget = clamp(car.laneVel * car.speed * 0.0016, -0.17, 0.17);
+        visual.rollVel += ((latTarget - visual.roll) * 38 - visual.rollVel * 8.2) * sdt;
+        visual.roll += visual.rollVel * sdt;
+
+        const instA = (car.speed - visual.prevSpeed) / sdt;
+        visual.longA += (instA - visual.longA) * Math.min(1, sdt * 7);
+        // Brake dive with ~30% anti-dive geometry: longitudinal braking
+        // pitch is reduced, acceleration squat is not.
+        const diveFactor = visual.longA < 0 ? 0.7 : 1;
+        const pitchTarget =
+          clamp(-visual.longA * 0.0062 * diveFactor, -0.075, 0.075) - (car.nitroActive ? 0.015 : 0);
+        visual.pitchVel += ((pitchTarget - visual.pitch) * 30 - visual.pitchVel * 7.4) * sdt;
+        visual.pitch += visual.pitchVel * sdt;
+
+        const slopeRate = (pose.slope - visual.prevSlope) * car.speed;
+        const heaveTarget = clamp(-slopeRate * 0.007, -0.05, 0.07);
+        visual.heaveVel += ((heaveTarget - visual.heave) * 22 - visual.heaveVel * 6.5) * sdt;
+        visual.heave += visual.heaveVel * sdt;
+      }
+      visual.prevSpeed = car.speed;
+      visual.prevSlope = pose.slope;
+
+      // Drift pose: the nose yaws into the slide, growing with lateral
+      // velocity and the car's looseness, fading in with speed.
+      const slipYaw = clamp(car.laneVel * 0.05 * (0.5 + visual.drift), -0.12, 0.12) * speedT;
       root.position.set(pose.x, pose.y, pose.z);
       root.rotation.order = 'YXZ';
-      root.rotation.y = pose.heading;
+      root.rotation.y = pose.heading + slipYaw;
       root.rotation.x = -Math.atan(pose.slope);
 
-      const speedT = Math.min(1, car.speed / visual.topSpeed);
-      const bounce = (0.012 + speedT * 0.035) * (0.6 + speedT);
+      const bounce =
+        (0.012 + speedT * 0.035) * (0.6 + speedT) * (car.zone === 'offroad' ? 1.9 : 1);
       const wobble = Math.sin(stepTime * 7.3 + visual.seed * 6.2);
       const body = visual.rig.body;
-      body.position.y = Math.abs(wobble) * bounce;
-      body.rotation.z = -car.steer * (0.05 + speedT * 0.05) + wobble * 0.006;
-      body.rotation.x = -wobble * 0.012 * speedT - (car.nitroActive ? 0.02 : 0);
+      body.position.y = Math.abs(wobble) * bounce + visual.heave;
+      const bodySign = visual.rig.flipBodyPitchRoll ? -1 : 1;
+      body.rotation.z = (visual.roll + wobble * 0.006) * bodySign;
+      body.rotation.x = (visual.pitch - wobble * 0.012 * speedT) * bodySign;
+
+      // Front wheels turn with the driver; lock falls away at speed, like the
+      // steering authority in the simulation.
+      visual.rig.setSteerAngle?.(steeredAngle(car.steer, car.speed));
 
       // Wheel spin advances only on the wheel clock's steps, so it reads as
-      // stop-motion rather than a smooth blur.
+      // stop-motion rather than a smooth blur. Driven axles spin faster than
+      // road speed under launch/slide (wheelspin), by drivetrain.
       if (this.wheelClock.advanced) {
-        visual.spin += (car.speed * (1 / 15)) / visual.rig.wheelRadius;
+        const stepDt = 1 / 15;
+        const freeSlip = car.wheelSlip ?? 0;
+        const launch = clamp(visual.longA, 0, 10) * 0.7 * (Math.abs(car.speed) < 16 ? 1 : 0.3);
+        const slideSpin = Math.max(0, Math.abs(car.laneVel) - 1.35) * 4;
+        const extra = freeSlip > 0.01 ? freeSlip * 9 : launch + slideSpin;
+        const frontExtra = visual.drive === 'r' ? 0 : extra;
+        const rearExtra = visual.drive === 'f' ? 0 : extra;
+        visual.spin += ((car.speed + frontExtra) * stepDt) / visual.rig.wheelRadius;
+        visual.spinRear += ((car.speed + rearExtra) * stepDt) / visual.rig.wheelRadius;
       }
-      visual.rig.setWheelAngle(-visual.spin);
+      visual.rig.setWheelAngle(-visual.spin, -visual.spinRear);
+
+      // Skid marks: lay segments at wheels that are locking under hard
+      // braking (front pedal / rear pedal / handbrake) or sliding saturated.
+      {
+        const absSpeed = Math.abs(car.speed);
+        let frontLock = false;
+        let rearLock = false;
+        if (car.id === this.session.playerId && this.lastInput) {
+          const inp = this.lastInput;
+          frontLock =
+            absSpeed > 6 &&
+            (car.frontLocked || inp.handbrake || (inp.brake > 0.65 && !inp.abs));
+          rearLock =
+            absSpeed > 6 &&
+            (car.rearLocked || inp.handbrake || (inp.rearBrake && !inp.abs) || (car.rearSat ?? 0) > 0.95);
+          if ((car.frontSat ?? 0) > 1.15) frontLock = true;
+        } else {
+          // Bots run ABS: their wheels only mark when an axle actually locks
+          // or the rear breaks away in a slide.
+          frontLock = car.frontLocked === true;
+          rearLock = car.rearLocked === true || (Math.abs(car.laneVel) > 2.2 && absSpeed > 6);
+        }
+        const locking = [frontLock, frontLock, rearLock, rearLock];
+        if (locking.some(Boolean)) {
+          root.updateMatrixWorld(true);
+          const offsets: Array<[number, number]> = [
+            [-0.78, 1.3],
+            [0.78, 1.3],
+            [-0.78, -1.3],
+            [0.78, -1.3],
+          ];
+          for (let w = 0; w < 4; w++) {
+            if (!locking[w]) {
+              visual.skidPrev[w] = null;
+              continue;
+            }
+            const [ox, oz] = offsets[w]!;
+            const wp = new THREE.Vector3(ox, 0, oz);
+            root.localToWorld(wp);
+            const prev = visual.skidPrev[w];
+            if (prev && wp.distanceTo(prev) > 0.35) this.skidMarks.addSegment(prev, wp);
+            visual.skidPrev[w] = wp;
+          }
+        } else {
+          visual.skidPrev = [null, null, null, null];
+        }
+      }
     }
 
     this.updateParticles(dt);
@@ -664,6 +1073,32 @@ export class Game {
             -fz * 1.6,
             0.09 + Math.random() * 0.06,
             0.42,
+            0,
+          );
+        }
+
+        // Driven-wheel smoke: only the wheels that are actually spinning up.
+        const slip = Math.max(
+          car.wheelSlip ?? 0,
+          (car.rearSat ?? 0) > 0.95 ? 0.85 : 0,
+          Math.abs(car.laneVel) > 1.5 && car.speed > 4 ? 0.7 : 0,
+        );
+        if (slip > 0.45 && Math.abs(car.speed) > 2 && Math.random() < 0.75) {
+          const driven: Array<[number, number]> = [];
+          if (visual.drive !== 'f') driven.push([-0.8, -1.35], [0.8, -1.35]);
+          if (visual.drive !== 'r') driven.push([-0.8, 1.35], [0.8, 1.35]);
+          const pick = driven[Math.floor(Math.random() * driven.length)]!;
+          const wp = new THREE.Vector3(pick[0], 0.25, pick[1]);
+          root.localToWorld(wp);
+          this.particles.spawn(
+            wp.x,
+            wp.y,
+            wp.z,
+            (Math.random() - 0.5) * 1.5,
+            1.2 + Math.random(),
+            (Math.random() - 0.5) * 1.5,
+            0.3 + Math.random() * 0.25,
+            0.55,
             0,
           );
         }
@@ -734,14 +1169,36 @@ export class Game {
       draft: p.drafting,
       offroad: p.zone === 'offroad',
       inPit: p.zone === 'pit',
+      wrongWay: this.session.wrongWay?.() ?? false,
+      gearText: p.gear < 0 ? 'R' : String(p.gear),
+      rpm01: p.rpm01 ?? 0.12,
+      // Sim revs are normalised (0.12 = idle, 1 = redline); map onto this
+      // car's real idle/redline for the tachometer dial.
+      rpmValue:
+        stats.idleRpm +
+        Math.max(0, Math.min(1, ((p.rpm01 ?? 0.12) - 0.12) / 0.88)) * (stats.redlineRpm - stats.idleRpm),
+      redline01: stats.redlineRpm / 8000,
+      drift: (() => {
+        const latMps = this.session.free
+          ? Math.abs(p.laneVel)
+          : Math.abs(p.laneVel) * this.profile.def.halfWidth;
+        const beta = Math.atan2(latMps, Math.max(Math.abs(p.speed), 0.001));
+        return Math.abs(p.speed) > 8 && beta > 0.32;
+      })(),
     });
+    this.hud.drawMinimap(
+      this.session.cars.map((c) => {
+        const pose = carPose(this.profile, c.s, c.laneX);
+        return { x: pose.x, z: pose.z, you: c.id === this.session!.playerId };
+      }),
+    );
   }
 
   private updateAudio(): void {
     if (!this.session) return;
     const p = this.session.player;
     const stats = carStats(p.carIndex);
-    const rpm = Math.min(1, p.speed / stats.topSpeed);
+    const rpm = Math.max(0, Math.min(1, p.rpm01 ?? Math.min(1, p.speed / stats.topSpeed)));
     const load = this.input.read(0).throttle;
     this.audio.setEngine(rpm, load, this.phase === 'racing' || this.phase === 'finished');
   }
@@ -775,11 +1232,15 @@ export class Game {
         isYou: car.id === this.session!.playerId,
         isBot: car.isBot,
       }));
-    this.screens.showResults(
-      rows,
-      () => this.startRace(),
-      () => this.showGarage(),
-    );
+    const payout = racePayout(result);
+    this.screens.showResults(rows, {
+      onRestart: () => this.startRace(),
+      onMenu: () => this.showGarage(),
+      payout,
+      // The same rule the server applies, so the number on screen is the number
+      // that lands in the wallet a moment later.
+      balance: (this.driver?.money ?? 0) + payout,
+    });
   }
 
   private reportPerf(dt: number): void {
@@ -818,8 +1279,10 @@ export class Game {
     window.removeEventListener('resize', this.onResize);
     this.input.detach();
     this.audio.dispose();
+    this.disposeHubPreview();
     this.clearRace();
     this.particles.dispose();
+    this.skidMarks.dispose();
     this.stage.post.dispose();
     this.stage.renderer.dispose();
   }

@@ -11,9 +11,29 @@ export interface DriveInput {
   throttle: number;
   brake: number;
   nitro: boolean;
+  /** Handbrake (H / Ctrl / gamepad X). Rear lock: stops fast, slides wide. */
+  handbrake: boolean;
+  /** Rear brake pedal (Space / gamepad B). `brake` above is the FRONT pedal (S). */
+  rearBrake: boolean;
+  /** Manual shift edge this tick: -1 down (Q), +1 up (E), 0 none. */
+  shift: number;
+  /** Anti-lock braking enabled (B toggles). Off lets axles lock under hard pedal. */
+  abs: boolean;
+  /** True when the driver took manual gear control (T toggles). */
+  manualGears: boolean;
 }
 
-export const IDLE_DRIVE: DriveInput = { steer: 0, throttle: 0, brake: 0, nitro: false };
+export const IDLE_DRIVE: DriveInput = {
+  steer: 0,
+  throttle: 0,
+  brake: 0,
+  nitro: false,
+  handbrake: false,
+  rearBrake: false,
+  shift: 0,
+  manualGears: false,
+  abs: true,
+};
 
 export class InputController {
   private readonly held = new Set<string>();
@@ -26,6 +46,16 @@ export class InputController {
   onRestart?: () => void;
   onPause?: () => void;
   onMute?: () => void;
+  onGearMode?: (manual: boolean) => void;
+  onAbsMode?: (on: boolean) => void;
+  private absOn = true;
+  private manualGears = false;
+  private prevShiftUp = false;
+  private prevShiftDown = false;
+
+  get isManualGears(): boolean {
+    return this.manualGears;
+  }
 
   private readonly keyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
@@ -36,6 +66,14 @@ export class InputController {
     if (e.code === 'KeyR') this.onRestart?.();
     if (e.code === 'KeyP' || e.code === 'Escape') this.onPause?.();
     if (e.code === 'KeyM') this.onMute?.();
+    if (e.code === 'KeyT') {
+      this.manualGears = !this.manualGears;
+      this.onGearMode?.(this.manualGears);
+    }
+    if (e.code === 'KeyB') {
+      this.absOn = !this.absOn;
+      this.onAbsMode?.(this.absOn);
+    }
   };
 
   private readonly keyUp = (e: KeyboardEvent) => {
@@ -85,11 +123,9 @@ export class InputController {
 
     const keyThrottle = this.held.has('ArrowUp') || this.held.has('KeyW') ? 1 : 0;
     const keyBrake = this.held.has('ArrowDown') || this.held.has('KeyS') ? 1 : 0;
+    // Space is the rear brake pedal now; nitro lives on Shift (and N).
     const keyNitro =
-      this.held.has('Space') ||
-      this.held.has('ShiftLeft') ||
-      this.held.has('ShiftRight') ||
-      this.held.has('KeyN');
+      this.held.has('ShiftLeft') || this.held.has('ShiftRight') || this.held.has('KeyN');
 
     // Touch steering eases toward the target so the car does not twitch.
     const ease = 1 - Math.exp(-14 * dt);
@@ -97,11 +133,30 @@ export class InputController {
 
     const pad = this.readGamepad();
 
+    const shiftUp = this.held.has('KeyE');
+    const shiftDown = this.held.has('KeyQ');
+    const shift = (shiftUp && !this.prevShiftUp ? 1 : 0) + (shiftDown && !this.prevShiftDown ? -1 : 0);
+    this.prevShiftUp = shiftUp;
+    this.prevShiftDown = shiftDown;
+
+    // Lane space is inverted on screen: laneX+ follows the track right-vector
+    // (cos h, -sin h), which appears on the LEFT in the chase view (camera
+    // looking along forward with Y up). Human steering is negated here so
+    // pressing right drives screen-right; bots/server keep lane-space signs.
     return {
-      steer: clamp(steer + this.touchSteer + pad.steer),
+      steer: -clamp(steer + this.touchSteer + pad.steer),
       throttle: Math.max(keyThrottle, this.touchThrottle, pad.throttle),
       brake: Math.max(keyBrake, this.touchBrake, pad.brake),
       nitro: keyNitro || this.touchNitro || pad.nitro,
+      handbrake:
+        this.held.has('KeyH') ||
+        this.held.has('ControlLeft') ||
+        this.held.has('ControlRight') ||
+        pad.handbrake,
+      rearBrake: this.held.has('Space') || pad.rearBrake,
+      shift,
+      manualGears: this.manualGears,
+      abs: this.absOn,
     };
   }
 
@@ -115,6 +170,11 @@ export class InputController {
       throttle: pad.buttons[7]?.value ?? 0,
       brake: pad.buttons[6]?.value ?? 0,
       nitro: (pad.buttons[0]?.pressed ?? false) || (pad.buttons[5]?.pressed ?? false),
+      handbrake: pad.buttons[2]?.pressed ?? false,
+      rearBrake: pad.buttons[1]?.pressed ?? false,
+      shift: 0,
+      manualGears: false,
+      abs: true,
     };
   }
 }

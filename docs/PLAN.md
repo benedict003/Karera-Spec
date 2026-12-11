@@ -1,11 +1,11 @@
-# Clay Circuit - development plan
+# Karera Spec - development plan
 
 A 3D claymation-style arcade racing game for the browser, with a lobby, up to 20 cars
 per race and a Colyseus authoritative server. The reference feel is a 16-bit top-down
 racer rebuilt as a stop-motion diorama: nitro, fuel, pit stops, rival cars, and a world
 that curls away over the horizon like a slab of modelling clay on a table.
 
-Working name: **Clay Circuit**. All names, cars, tracks, copy, models, textures, music
+Working name: **Karera Spec**. All names, cars, tracks, copy, models, textures, music
 and sound are original. Nothing is taken from the property that inspired the feel.
 
 ---
@@ -540,7 +540,7 @@ Rollback is a redeploy of the previous image tag. Rooms drain, they are not kill
 
 These are judgement calls, not blockers. Defaults are set and everything proceeds.
 
-1. Game name. Using **Clay Circuit** until told otherwise.
+1. Game name. Using **Karera Spec** until told otherwise.
 2. Whether the pit stop is a lane the player must reach, or a button prompt in a zone.
    Default: a lane, because the brief asks for the risk of hitting barriers.
 3. Whether 20-car races ship at launch or stay behind a room option. Default: behind an
