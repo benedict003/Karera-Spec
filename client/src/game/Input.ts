@@ -19,6 +19,10 @@ export interface DriveInput {
   shift: number;
   /** Anti-lock braking enabled (B toggles). Off lets axles lock under hard pedal. */
   abs: boolean;
+  /** Traction control enabled (C toggles). Cuts drive torque at high wheel slip. */
+  tcs: boolean;
+  /** Stability assist enabled (V toggles). ESC-lite yaw/sideslip damping. */
+  stability: boolean;
   /** True when the driver took manual gear control (T toggles). */
   manualGears: boolean;
 }
@@ -33,6 +37,8 @@ export const IDLE_DRIVE: DriveInput = {
   shift: 0,
   manualGears: false,
   abs: true,
+  tcs: true,
+  stability: true,
 };
 
 export class InputController {
@@ -48,7 +54,11 @@ export class InputController {
   onMute?: () => void;
   onGearMode?: (manual: boolean) => void;
   onAbsMode?: (on: boolean) => void;
+  onTcsMode?: (on: boolean) => void;
+  onStabilityMode?: (on: boolean) => void;
   private absOn = true;
+  private tcsOn = true;
+  private stabilityOn = true;
   private manualGears = false;
   private prevShiftUp = false;
   private prevShiftDown = false;
@@ -73,6 +83,14 @@ export class InputController {
     if (e.code === 'KeyB') {
       this.absOn = !this.absOn;
       this.onAbsMode?.(this.absOn);
+    }
+    if (e.code === 'KeyC') {
+      this.tcsOn = !this.tcsOn;
+      this.onTcsMode?.(this.tcsOn);
+    }
+    if (e.code === 'KeyV') {
+      this.stabilityOn = !this.stabilityOn;
+      this.onStabilityMode?.(this.stabilityOn);
     }
   };
 
@@ -157,6 +175,8 @@ export class InputController {
       shift,
       manualGears: this.manualGears,
       abs: this.absOn,
+      tcs: this.tcsOn,
+      stability: this.stabilityOn,
     };
   }
 
@@ -175,6 +195,8 @@ export class InputController {
       shift: 0,
       manualGears: false,
       abs: true,
+      tcs: this.tcsOn,
+      stability: this.stabilityOn,
     };
   }
 }

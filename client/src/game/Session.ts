@@ -54,6 +54,7 @@ export interface RaceSession {
   readonly player: CarState;
   readonly free?: boolean;
   freePose?(): PlayerPoseLike | undefined;
+  freeState?(): FreeCarState | null;
   wrongWay?(): boolean;
   setInput(input: DriveInput): void;
   step(dt: number, raceTime: number): RaceEvent[];
@@ -76,6 +77,8 @@ export class SoloSession implements RaceSession {
     shift: 0,
     manualGears: false,
     abs: true,
+    tcs: true,
+    stability: true,
   };
   private readonly profile: TrackProfile;
   private readonly laps: number;
@@ -106,6 +109,11 @@ export class SoloSession implements RaceSession {
 
   setInput(input: DriveInput): void {
     this.input = input;
+  }
+
+  /** Full free-car state for telemetry/debug overlays (player car only). */
+  freeState(): FreeCarState | null {
+    return this.freeCar;
   }
 
   freePose(): PlayerPoseLike | undefined {

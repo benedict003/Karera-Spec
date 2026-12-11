@@ -22,6 +22,7 @@ import {
   formatCredits,
   formatLap,
   normaliseName,
+  trackSummaries,
   validateName,
   type PlayerProfile,
 } from '@clay/shared';
@@ -32,6 +33,9 @@ export interface TitleState {
   mode: StoreMode;
   quality: string;
   muted: boolean;
+  /** Race setup lives on the hub now (the garage is for cars, not tracks). */
+  selectedTrackId: string;
+  selectedMode: 'race' | 'free';
 }
 
 export interface TitleHandlers {
@@ -45,6 +49,8 @@ export interface TitleHandlers {
   onMute: (muted: boolean) => void;
   onLogout: () => void;
   onSetPassword: (password: string) => Promise<string | null>;
+  onTrack: (trackId: string) => void;
+  onMode: (mode: 'race' | 'free') => void;
   /** Handed the empty stage so the game can draw the current car on it. */
   onCarCanvas: (canvas: HTMLCanvasElement) => void;
 }
@@ -178,6 +184,28 @@ export class MainMenu {
           }
         </section>
 
+        <div class="hub__setup">
+          <div class="track-pick" role="group" aria-label="Track">
+            ${trackSummaries()
+              .map(
+                (t) => `
+              <button class="track-chip${t.id === state.selectedTrackId ? ' is-picked' : ''}" data-track="${t.id}">
+                <b>${escapeHtml(t.name)}</b>
+                <span>${t.length} m · ${'●'.repeat(t.difficulty)}${'○'.repeat(3 - t.difficulty)}</span>
+              </button>`,
+              )
+              .join('')}
+          </div>
+          <div class="track-pick" role="group" aria-label="Mode">
+            <button class="track-chip${state.selectedMode === 'race' ? ' is-picked' : ''}" data-mode="race">
+              <b>Race</b><span>3 laps · against 4 rivals</span>
+            </button>
+            <button class="track-chip${state.selectedMode === 'free' ? ' is-picked' : ''}" data-mode="free">
+              <b>Free Roam</b><span>drive anywhere · wrong-way warnings</span>
+            </button>
+          </div>
+        </div>
+
         <nav class="hub__nav" aria-label="Main">
           <button class="btn btn--ghost" data-garage>Garage</button>
           <button class="btn btn--ghost" data-shop>Shop</button>
@@ -205,6 +233,12 @@ export class MainMenu {
     el.querySelector('[data-play]')?.addEventListener('click', h.onPlay);
     el.querySelector('[data-garage]')?.addEventListener('click', h.onGarage);
     el.querySelector('[data-shop]')?.addEventListener('click', h.onShop);
+    el.querySelectorAll<HTMLButtonElement>('[data-track]').forEach((chip) =>
+      chip.addEventListener('click', () => h.onTrack(chip.dataset.track!)),
+    );
+    el.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((chip) =>
+      chip.addEventListener('click', () => h.onMode(chip.dataset.mode as 'race' | 'free')),
+    );
     el.querySelector('[data-mute]')?.addEventListener('click', (event) => {
       // Toggle in place: re-rendering the hub would close the settings sheet.
       state.muted = !state.muted;

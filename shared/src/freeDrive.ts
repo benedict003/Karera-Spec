@@ -11,7 +11,7 @@
 
 import { carStats, type CarStats } from './cars.js';
 import { frameAt, isInPit, isRefuelZone, wrapDistance, type TrackProfile } from './track.js';
-import { brakeAxleForce, brakeFadeFactor, stepGearbox, type CarInput } from './race.js';
+import { brakeFadeFactor, stepGearbox, type CarInput } from './race.js';
 
 export const FREE_TUNING = {
   /** Lateral velocity decay on tarmac, 1/s. */
@@ -21,7 +21,7 @@ export const FREE_TUNING = {
   /** Lateral decay while the handbrake is held (locked rear axle, ~kinetic). */
   handbrakeLatGrip: 1.15,
   /** m/s^2 of reverse acceleration when braking from a standstill. */
-  reverseAccel: 4.5,
+  reverseAccel: 5.5,
   /** Reverse speed cap, m/s. */
   reverseMax: 12,
   /**
@@ -60,6 +60,35 @@ export function steeredAngle(steer: number, speed: number): number {
   return Math.sign(s) * Math.pow(Math.abs(s), 1.2) * roadWheelLock(speed);
 }
 
+/**
+ * Surface database (per-axle sampling): effective grip mu, rolling
+ * resistance and drive efficiency per ground type. Offroad ground differs
+ * per circuit — canyon sand, coast gravel, peaks grass.
+ */
+export interface SurfaceProps {
+  id: 'road' | 'pit' | 'gravel' | 'grass' | 'sand';
+  /** Friction coefficient multiplier on the car's grip stat. */
+  mu: number;
+  /** Rolling-resistance multiplier vs tarmac. */
+  rolling: number;
+  /** Fraction of drive force the surface lets through. */
+  driveEff: number;
+  /** Lateral velocity decay base (cornering-stiffness stand-in), 1/s. */
+  latGrip: number;
+}
+
+export const SURFACES: Record<SurfaceProps['id'], SurfaceProps> = {
+  road: { id: 'road', mu: 1, rolling: 1, driveEff: 1, latGrip: FREE_TUNING.roadLatGrip },
+  pit: { id: 'pit', mu: 1, rolling: 1, driveEff: 1, latGrip: FREE_TUNING.roadLatGrip },
+  gravel: { id: 'gravel', mu: 0.62, rolling: 1.5, driveEff: 0.85, latGrip: 5.2 },
+  grass: { id: 'grass', mu: 0.48, rolling: 1.9, driveEff: 0.78, latGrip: 4.4 },
+  sand: { id: 'sand', mu: 0.38, rolling: 2.3, driveEff: 0.68, latGrip: 3.6 },
+};
+
+function offroadSurface(trackId: string): SurfaceProps {
+  return trackId === 'canyon' ? SURFACES.sand : trackId === 'peaks' ? SURFACES.grass : SURFACES.gravel;
+}
+
 export interface FreeCarState {
   /** World position on the ground plane. */
   x: number;
@@ -88,6 +117,11 @@ export interface FreeCarState {
   /** Per-axle friction-circle saturation 0..1.4 (visuals + tests). */
   frontSat: number;
   rearSat: number;
+  /** Surface grip sampled under each axle this tick (telemetry + tests). */
+  frontMu: number;
+  rearMu: number;
+  frontSurface: string;
+  rearSurface: string;
   /** Driven-wheel slip intensity 0..1.4 (wheelspin visuals/smoke). */
   wheelSlip: number;
   /** Gearbox: -1 reverse, 1..6 forward. */
@@ -98,6 +132,9 @@ export interface FreeCarState {
   brakeTemp: number;
   frontLocked: boolean;
   rearLocked: boolean;
+  /** Sustained-lock timers (ABS cycling must not trip the lock flags). */
+  lockTimeF: number;
+  lockTimeR: number;
   /** Current yaw rate (inertia-smoothed), rad/s. */
   yawRate: number;
   /** Body sideslip angle: velocity direction vs heading, radians. */
@@ -110,6 +147,18 @@ export interface FreeCarState {
   assistSuppress: number;
   /** Previous tick's front brake demand (pedal edge detection). */
   prevFrontBrake: number;
+  /** Per-wheel spin (rad/s) FL/FR/RL/RR and suspension compression (m). */
+  wheelSpin: number[];
+  wheelComp: number[];
+  /** Chassis vertical state driving suspension loads. */
+  chassisY: number;
+  chassisVy: number;
+  /** Chassis pitch (nose-up positive) from suspension moments. */
+  chassisPitch: number;
+  chassisPitchVel: number;
+  /** Previous tick chassis accelerations (heading frame) for load transfer. */
+  prevLongA: number;
+  prevLatA: number;
   bumpFlash: number;
   /** Nearest track sample (float index) the projection is anchored to. */
   idxFloat: number;
@@ -152,6 +201,10 @@ export function createFreeCar(
     wrongWay: false,
     frontSat: 0,
     rearSat: 0,
+    frontMu: 1,
+    rearMu: 1,
+    frontSurface: 'road',
+    rearSurface: 'road',
     wheelSlip: 0,
     gear: 1,
     rpm01: 0.12,
@@ -159,12 +212,25 @@ export function createFreeCar(
     brakeTemp: 0,
     frontLocked: false,
     rearLocked: false,
+    lockTimeF: 0,
+    lockTimeR: 0,
     yawRate: 0,
     slipAngle: 0,
     rearSlipAngle: 0,
     reverseEngaged: false,
     assistSuppress: 0,
     prevFrontBrake: 0,
+    wheelSpin: [0, 0, 0, 0],
+    wheelComp: [0.09, 0.09, 0.09, 0.09],
+    chassisY: f.y + 0.51,
+    chassisVy: 0,
+    chassisPitch: Math.atan(
+      (frameAt(profile, s0 + profile.ds).y - frameAt(profile, s0 - profile.ds).y) /
+        (2 * profile.ds),
+    ),
+    chassisPitchVel: 0,
+    prevLongA: 0,
+    prevLatA: 0,
     bumpFlash: 0,
     idxFloat: ((wrapDistance(s0, profile.length) / profile.ds) % profile.count + profile.count) % profile.count,
   };
@@ -201,6 +267,18 @@ function nearestIndex(p: TrackProfile, x: number, z: number, last: number): numb
     }
   }
   return best;
+}
+
+/** Surface under a point, sampled per axle so straddling the edge splits grip. */
+function surfaceAt(profile: TrackProfile, x: number, z: number, hint: number): SurfaceProps {
+  const idx = nearestIndex(profile, x, z, hint);
+  const f = frameAt(profile, idx * profile.ds);
+  const lat = ((x - f.x) * f.rx + (z - f.z) * f.rz) / Math.max(1, f.halfWidth);
+  const along = (x - f.x) * f.fx + (z - f.z) * f.fz;
+  const pit = isInPit(profile, idx * profile.ds + along);
+  if (pit && lat * pit.side >= 0.95 && lat * pit.side <= 1.55) return SURFACES.pit;
+  if (Math.abs(lat) <= 1.02) return SURFACES.road;
+  return offroadSurface(profile.def.id);
 }
 
 /**
@@ -259,7 +337,18 @@ export function stepFreeCar(
     zone = 'offroad';
   }
   car.zone = zone;
-  const dirt = zone === 'offroad';
+
+  // Per-axle surface sampling: front and rear tyres each see the ground
+  // under them (plan Phase 5 — split-friction surfaces split the grip).
+  const hsx = Math.sin(car.heading);
+  const hsz = Math.cos(car.heading);
+  const frontSurf = surfaceAt(profile, car.x + hsx * 1.3, car.z + hsz * 1.3, idx);
+  const rearSurf = surfaceAt(profile, car.x - hsx * 1.3, car.z - hsz * 1.3, idx);
+  car.frontMu = frontSurf.mu;
+  car.rearMu = rearSurf.mu;
+  car.frontSurface = frontSurf.id;
+  car.rearSurface = rearSurf.id;
+  const muSurfAvg = (frontSurf.mu + rearSurf.mu) / 2;
 
   const slope =
     (frameAt(profile, car.s + profile.ds).y - frameAt(profile, car.s - profile.ds).y) /
@@ -296,6 +385,8 @@ export function stepFreeCar(
   const rearBrake01 = clamp(input.rearBrake ?? input.brake, 0, 1); // Space pedal
   const top = stats.topSpeed * (car.nitroActive ? 1 + stats.nitroBoost / stats.topSpeed : 1);
   const r = clamp(Math.abs(vf) / Math.max(top, 0.001), 0, 1);
+  // Downforce grows with speed^2 up to the car's profile strength.
+  const dfMul = 1 + stats.downforce * clamp((Math.abs(vf) / Math.max(top, 1)) ** 2, 0, 1) * 0.3;
 
   // Gearbox: reverse is its own gear; forward gears shift automatically
   // unless the driver took manual control (input.manualGears).
@@ -307,9 +398,6 @@ export function stepFreeCar(
     gearTorque = stepGearbox(car, vf, top, input.manualGears === true, input.shift ?? 0, dt, throttle);
   }
 
-  let accel = 0;
-  if (throttle > 0) accel = stats.accel * throttle * (1 - r * r) * gearTorque;
-  if (car.nitroActive) accel += 7;
   // Reverse engages only on a fresh front-pedal press at a standstill.
   // Holding S down through a stop must simply stop (the old behaviour
   // creeped into reverse the moment speed fell below the crawl threshold).
@@ -319,29 +407,45 @@ export function stepFreeCar(
   }
   car.prevFrontBrake = brake;
 
-  // Per-axle braking against grip caps, with fade. Load estimate comes from
-  // the pedals this tick; ABS clamps demand to each axle's cap, without it
-  // an over-demanded axle locks (force falls to ~65% of cap, steering/slide
-  // consequences follow through frontSat/rearSat below).
+  // --- wheel torque requests (per-wheel motor/brake torque, N at contact) ---
+  const mass = stats.mass;
+  const drive = stats.drive;
+  const frontShare = drive === 'f' ? 1 : drive === 'a' ? 0.6 : 0;
+  const rearShare = drive === 'r' ? 1 : drive === 'a' ? 0.4 : 0;
+  // Total drive force demand from the engine/gearbox curve; the wheel model
+  // below turns it into per-wheel torque and lets tyre grip arbitrate.
+  let driveForceN = 0;
+  if (throttle > 0) driveForceN = stats.accel * mass * throttle * (1 - r * r) * gearTorque;
+  if (car.nitroActive) driveForceN += 7 * mass;
+  if (car.reverseEngaged && brake > 0) driveForceN -= FREE_TUNING.reverseAccel * mass * brake;
+  if (driveForceN > 0) {
+    // Surface drive efficiency, then launch shaping by drivetrain (AWD puts
+    // power down best; FWD bogs as load transfers rearward).
+    driveForceN *= (frontSurf.driveEff + rearSurf.driveEff) / 2;
+    if (vf < 18) {
+      const launch =
+        muSurfAvg < 0.99
+          ? drive === 'a'
+            ? 0.95
+            : drive === 'r'
+              ? 0.72
+              : 0.58
+          : drive === 'a'
+            ? 1
+            : drive === 'r'
+              ? 0.92
+              : 0.85;
+      driveForceN *= launch;
+    }
+  }
   const brakeHeatEff = brakeFadeFactor(car.brakeTemp);
   const absOnB = input.abs !== false;
   const rearShareB = brake > 0.05 ? 0.38 : 0.55;
-  const estDecel = stats.brake * (0.62 * brake + rearShareB * rearBrake01) * brakeHeatEff;
-  const estAccelForLoad = throttle * stats.accel * (1 - r * r) - estDecel;
-  const frontLoadB = clamp(0.5 - clamp(estAccelForLoad / 9.81, -0.4, 0.4) * 0.45, 0.25, 0.75);
-  const muB = dirt ? 0.55 : 1;
-  const fBrakeRes = brakeAxleForce(
-    stats.brake * 0.62 * brake * brakeHeatEff,
-    stats.brake * stats.grip * muB * frontLoadB * 1.24,
-    absOnB,
-  );
-  const rBrakeRes = brakeAxleForce(
-    stats.brake * rearShareB * rearBrake01 * brakeHeatEff,
-    stats.brake * stats.grip * muB * (1 - frontLoadB) * 1.24,
-    absOnB,
-  );
-  car.frontLocked = fBrakeRes.locked;
-  car.rearLocked = rBrakeRes.locked || (handbrake && Math.abs(vf) > 3);
+  const brakeForceFN = stats.brake * 0.62 * brake * brakeHeatEff * mass;
+  // In reverse the front pedal is the reverse request: only an explicit
+  // Space press still brakes the rear axle then.
+  const rearBrakeEff = car.reverseEngaged ? clamp(input.rearBrake ?? 0, 0, 1) : rearBrake01;
+  const brakeForceRN = stats.brake * rearShareB * rearBrakeEff * brakeHeatEff * mass;
   car.brakeTemp = clamp(
     car.brakeTemp +
       (0.62 * brake + rearShareB * rearBrake01) * clamp(Math.abs(vf) / 40, 0, 1) * 0.55 * dt -
@@ -349,235 +453,302 @@ export function stepFreeCar(
     0,
     1,
   );
+  const engineBraking = throttle < 0.05 && brake < 0.05 && rearBrake01 < 0.05 && !handbrake && vf > 0;
 
-  if (brake > 0) {
-    if (car.reverseEngaged) {
-      accel -= FREE_TUNING.reverseAccel * brake;
-    } else if (vf > 0.6) {
-      accel -= fBrakeRes.force + rBrakeRes.force;
-    }
-    // else: front brake at a standstill holds the car; no creep into reverse.
-  } else if (rearBrake01 > 0 && vf > 0.6) {
-    // Rear pedal alone: gentle rear-only decel, rear axle unloads and rotates.
-    accel -= rBrakeRes.force;
-  } else if (throttle < 0.05 && vf > 0) {
-    accel -= 2.6;
-  }
-  if (dirt) accel *= 0.75;
-  // Launch traction by drivetrain: AWD puts power down best, FWD bogs as
-  // load transfers rearward, RWD sits in between (better on dirt than FWD).
-  if (accel > 0 && vf < 18) {
-    const launch = dirt
-      ? stats.drive === 'a'
-        ? 0.95
-        : stats.drive === 'r'
-          ? 0.72
-          : 0.58
-      : stats.drive === 'a'
-        ? 1
-        : stats.drive === 'r'
-          ? 0.92
-          : 0.85;
-    accel *= launch;
-  }
-  accel -= vf * 0.018;
-  accel -= slope * 9.81 * FREE_TUNING.slopeGravity;
-  vf += accel * dt;
-  if (handbrake) {
-    const drop = FREE_TUNING.handbrakeDecel * dt;
-    vf = Math.abs(vf) <= drop ? 0 : vf - Math.sign(vf) * drop;
-  }
-  if (vf > top) vf += (top - vf) * Math.min(1, 3 * dt);
-  vf = clamp(vf, -FREE_TUNING.reverseMax, Math.max(top, 0) * 1.05);
-  // Static friction: with no pedals pressed the car stays parked instead of
-  // creeping downhill forever (and rolling out of the world on an empty tank).
-  if (throttle < 0.05 && brake < 0.05 && !handbrake && Math.abs(vf) < 0.8) {
-    vf = 0;
-  }
+  // === 4-wheel vehicle model (WheelCollider-style) ===========================
+  // Each wheel: suspension raycast against the ground (spring-damper normal
+  // load), slip ratio from wheel spin, slip angle from wheel heading,
+  // Unity-style friction curves (extremum -> asymptote), combined-slip
+  // circle, motor/brake torque with spin dynamics. Forces apply at the
+  // contact patches; chassis linear + yaw motion integrate from them.
+  // Load transfer moves normal load between wheels, so grip follows weight.
+  const WHEEL_R = 0.32;
+  const SUSP_REST = 0.6;
+  const SUSP_TRAVEL = 0.42;
+  const SUSP_K = 32000;
+  const SUSP_C = 5200;
+  const HCG = 0.45;
+  const TRACK_HALF = 0.8;
+  const AXLE_HALF = FREE_TUNING.wheelbase / 2;
+  const WHEEL_GEAR_RATIOS = [3.4, 2.2, 1.65, 1.3, 1.05, 0.9];
+  const Iz = mass * ((FREE_TUNING.wheelbase ** 2 + (TRACK_HALF * 2) ** 2) / 12) * 1.05;
 
-  // --- drivetrain: per-axle friction circle ----------------------------------
-  // Longitudinal load transfer (accel → rear load up) plus drive force at
-  // the driven axle spends that axle's lateral capacity. Front saturation
-  // kills yaw (FWD-style push on power); rear saturation frees it (RWD-style
-  // rotation and slide). AWD splits drive force across both axles.
-  const drive = stats.drive;
-  const frontFrac = clamp(0.5 - clamp(accel / 9.81, -0.4, 0.4) * 0.45, 0.25, 0.75);
-  const rearFrac = 1 - frontFrac;
-  const mu = dirt ? 0.55 : 1;
-  const power01 = throttle * (1 - r * r) * (car.nitroActive ? 1.3 : 1);
-  const frontShare = drive === 'f' ? 1 : drive === 'a' ? 0.45 : 0;
-  const rearShare = drive === 'r' ? 1 : drive === 'a' ? 0.55 : 0;
-  // Steady-state bicycle model with an understeer gradient: yaw gain
-  // r/δ = v / (L + K·v²). K>0 (front-heavy FWD) needs ever more lock as
-  // speed rises and is directionally stable; K≈0 RWD stays responsive to
-  // high speed; AWD sits between. Characteristic speeds √(L/K): ~27 m/s
-  // FWD, ~38 AWD, ~66 RWD. The shaped road-wheel angle carries its own
-  // speed-sensitive lock, so turn-in stays progressive at every speed.
-  const kUs = drive === 'f' ? 0.0035 : drive === 'a' ? 0.0018 : 0.0006;
-  let yawRate =
-    (vf * Math.tan(steeredAngle(car.steer, vf))) /
-    (FREE_TUNING.wheelbase + kUs * vf * vf);
-  yawRate *= dirt ? 0.85 : 1;
-  if (handbrake) yawRate *= 2.1;
-  yawRate = clamp(yawRate, -2.4, 2.4);
-  // Saturation must be judged against the yaw the tyres can actually
-  // deliver (the lateral-accel cap at balance=1), not the raw kinematic
-  // demand: at full lock the kinematic yaw asks for 2-3x the tyre cap, so
-  // uncapped demand reads every axle as saturated, collapses lateral grip,
-  // and the car slides sideways instead of turning. Capping first keeps
-  // normal full-lock cornering grippy (~10° slip) while genuine saturation
-  // (drive force, locked wheels, low mu) still trips the drift regime.
-  const cap0 = Math.min(
-    2.6,
-    (mu * 9.81 * stats.grip * 1.15) / Math.max(Math.hypot(vf, vl), 4),
-  );
-  const latDemand = Math.abs(vf * clamp(yawRate, -cap0, cap0));
-  // Demand is scaled (0.22) because the kinematic bicycle yaw asks for more
-  // lateral accel than tyres can ever deliver at full lock; what matters for
-  // balance is how close each axle is to its share of the remaining capacity
-  // after drive force has taken its cut (friction circle).
-  let frontSat = clamp(
-    (latDemand * 0.22 * frontFrac + frontShare * power01 * 4.4 + brake * 1.2) /
-      Math.max(mu * 9.81 * frontFrac * stats.grip, 0.5),
-    0,
-    1.4,
-  );
-  let rearSat = clamp(
-    (latDemand * 0.22 * rearFrac + rearShare * power01 * 4.4 + rearBrake01 * 2.0) /
-      Math.max(mu * 9.81 * rearFrac * stats.grip, 0.5),
-    0,
-    1.4,
-  );
-  // Balance factor: rear saturation frees rotation, front saturation kills
-  // it. The tyre lateral-accel cap itself moves with the balance — a loose
-  // rear axle lets the car yaw past the nominal cap, a saturated front
-  // axle caps yaw below it (push-wide).
-  if (car.frontLocked) frontSat = Math.max(frontSat, 1.25);
-  if (car.rearLocked) rearSat = Math.max(rearSat, 1.3);
+  const groundAt = (x: number, z: number, hint: number) => {
+    const gi = nearestIndex(profile, x, z, hint);
+    const gf = frameAt(profile, gi * profile.ds);
+    const glat = ((x - gf.x) * gf.rx + (z - gf.z) * gf.rz) / Math.max(1, gf.halfWidth);
+    const alongG = (x - gf.x) * gf.fx + (z - gf.z) * gf.fz;
+    const pitG = isInPit(profile, gi * profile.ds + alongG);
+    const surf =
+      pitG && glat * pitG.side >= 0.95 && glat * pitG.side <= 1.55
+        ? SURFACES.pit
+        : Math.abs(glat) <= 1.02
+          ? SURFACES.road
+          : offroadSurface(profile.def.id);
+    const lane = Math.abs(glat);
+    const drop = lane <= 1.16 ? 0 : 1.6 * Math.min(1, (lane - 1.16) / (14 - 1.16));
+    // Interpolate road height at the exact sample (not the nearest index's
+    // height): nearest-sample heights step discretely and would make the
+    // suspension damper explode on every sample crossing.
+    const roadY = frameAt(profile, gi * profile.ds + alongG).y;
+    return { y: lane <= 1.16 ? roadY : roadY - 0.04 - drop, surf };
+  };
 
-  // Drift initiation assists (real techniques, emergent from load transfer):
-  // power-over (RWD throttle saturates the rear) and lift-off (throttle cut
-  // at speed loads the front and lightens the rear).
-  if (drive === 'r') rearSat += power01 * 0.22;
-  if (throttle < 0.05 && Math.abs(vf) > 10 && Math.abs(car.steer) > 0.3) rearSat += 0.18;
-  rearSat = clamp(rearSat, 0, 1.6);
+  const frictionCurve = (s: number, exSlip: number, exVal: number, asSlip: number, asVal: number) => {
+    const a = Math.abs(s);
+    if (a >= asSlip) return Math.sign(s) * asVal;
+    if (a <= exSlip) return (Math.sign(s) * exVal * a) / exSlip;
+    return Math.sign(s) * (exVal + (asVal - exVal) * ((a - exSlip) / (asSlip - exSlip)));
+  };
 
-  // Slip angles (Pacejka-lite): lateral force peaks at ~10-12° of slip angle
-  // and falls off toward kinetic friction (~60-65% of peak) past it. The
-  // rear axle past its peak is what makes a drift sustainable instead of
-  // self-correcting: less rear force → the tail keeps swinging.
-  car.slipAngle = Math.atan2(vl, Math.max(Math.abs(vf), 0.001));
-  const rearSlip = Math.atan2(Math.abs(vl) + Math.abs(car.yawRate) * 1.3, Math.max(Math.abs(vf), 1));
-  car.rearSlipAngle = rearSlip;
-  const rearGripFactor = 1 - 0.68 * clamp((rearSlip - 0.24) / 0.38, 0, 1);
-  const balance =
-    (1 + 0.9 * Math.max(0, rearSat - 0.55)) / (1 + 0.8 * Math.max(0, frontSat - 0.55));
-  yawRate *= balance;
-  // Trail-braking on the rear pedal rotates the car (rear axle lightening).
-  if (Math.abs(vf) > 3) yawRate *= 1 + 0.15 * rearBrake01;
-  // Stability assist (the arcade "normal steering" behaviour): when the car
-  // is sliding big angles WITHOUT an intentional drift (rear axle not
-  // saturated, no handbrake), bleed off yaw demand so the slide is caught
-  // early instead of winding into a spin. Saturated-rear drifts and
-  // counter-steer recoveries are untouched — assist never fights the driver
-  // out of a drift they are powering or catching.
-  if (!handbrake && rearSat < 1.15 && car.assistSuppress <= 0) {
-    yawRate *= clamp(1 - 0.45 * clamp((Math.abs(car.slipAngle) - 0.3) / 0.45, 0, 1), 0.55, 1);
+  const baseSteer = steeredAngle(car.steer, vf);
+  const ackermann = (side: number) => {
+    if (Math.abs(baseSteer) < 0.01) return baseSteer;
+    const radius = FREE_TUNING.wheelbase / Math.tan(Math.abs(baseSteer));
+    const inner = Math.atan(FREE_TUNING.wheelbase / Math.max(radius - TRACK_HALF, 0.5));
+    const outer = Math.atan(FREE_TUNING.wheelbase / (radius + TRACK_HALF));
+    return Math.sign(baseSteer) * (Math.sign(baseSteer) * side > 0 ? inner : outer);
+  };
+
+  interface WheelDef {
+    right: number;
+    fwd: number;
+    steerable: boolean;
+    driveShare: number;
   }
-  // Lateral-accel cap on yaw: turn rate ≤ latAccel / speed, using total
-  // velocity magnitude — dividing by the forward component alone lets the
-  // cap explode as slip angle grows (vf collapses) and the car spins.
-  const speedMag = Math.hypot(vf, vl);
-  const maxLatYaw = Math.min(
-    2.6,
-    ((mu * 9.81 * stats.grip * 1.15) / Math.max(speedMag, 4)) *
-      clamp(balance, 0.75, handbrake ? 2.2 : 1.3),
-  );
-  yawRate = clamp(yawRate, -maxLatYaw, maxLatYaw);
-  // Yaw inertia: rotation approaches its target through a lag that stretches
-  // while the rear is loose — the pendulum keeps the car rotating through
-  // the slide until counter-steer (negative target) catches it.
-  const yawResponse = rearGripFactor < 0.7 ? 4.5 : 13;
-  car.yawRate += (yawRate - car.yawRate) * Math.min(1, yawResponse * dt);
-  car.frontSat = frontSat;
-  car.rearSat = rearSat;
-  car.wheelSlip = clamp(
-    Math.max(frontShare, rearShare) * power01 * (Math.abs(vf) < 8 ? 1.25 : 0.75) * (dirt ? 1.3 : 1),
-    0,
-    1.4,
-  );
+  const wheelDefs: WheelDef[] = [
+    { right: TRACK_HALF, fwd: AXLE_HALF, steerable: true, driveShare: frontShare / 2 },
+    { right: -TRACK_HALF, fwd: AXLE_HALF, steerable: true, driveShare: frontShare / 2 },
+    { right: TRACK_HALF, fwd: -AXLE_HALF, steerable: false, driveShare: rearShare / 2 },
+    { right: -TRACK_HALF, fwd: -AXLE_HALF, steerable: false, driveShare: rearShare / 2 },
+  ];
 
-  // --- lateral grip: velocity sideways decays, slower on dirt / handbrake ----
-  // The decay rate is the cornering-stiffness stand-in. It collapses as the
-  // REAR axle saturates (friction circle spent on drive/brake force, or
-  // locked): past ~100% rear saturation the rear tyres can no longer pull
-  // the velocity vector around, only the front axle steers it — slip angle
-  // then holds at 25-40° while the driver counter-steers (the drift
-  // equilibrium from the vehicle-dynamics literature: countersteer + large
-  // sideslip + rear wheelspin). Cars with a loose `drift` stat lose the
-  // rear a little sooner.
-  const rearSatFactor = clamp(1.38 - rearSat * 1.15, 0.1, 1);
-  // ESC-lite sideslip damping: big slip angles without drift intent (rear
-  // not saturated, no handbrake) get extra yaw/slip damping — the real
-  // bicycle model's rear-tyre restoring moment, and what keeps panic
-  // swerves/slaloms bounded without a spin. Power/handbrake drifts exempt.
-  const escFactor =
-    !handbrake && rearSat < 1.15 && car.assistSuppress <= 0
-      ? 1 + 1.6 * clamp((Math.abs(car.slipAngle) - 0.35) / 0.5, 0, 1)
-      : 1;
-  const latBase =
-    (handbrake
-      ? FREE_TUNING.handbrakeLatGrip
-      : dirt
-        ? FREE_TUNING.dirtLatGrip
-        : FREE_TUNING.roadLatGrip) *
-    (0.8 + 0.2 * stats.grip);
-  let latGrip =
-    latBase *
-    (1.15 - stats.drift * 0.5) *
-    rearSatFactor *
-    escFactor *
-    clamp(1 - 0.45 * rearBrake01 * clamp(Math.abs(vf) / 20, 0, 1), 0.4, 1) *
-    (0.38 + 0.62 * rearGripFactor);
-  // Front-axle floor: the front tyres still steer the velocity vector even
-  // when the rear is saturated/locked (rear brake, power slide). Without
-  // this floor the velocity barely rotates while the heading spins under
-  // it and the car ends up travelling sideways at a crawl (the classic
-  // W+D+Space trap). The floor scales with front load share and how much
-  // of the front friction circle is still free, so FWD power-push and
-  // RWD power drifts (light front, ~0.35-0.45 share) keep their character.
-  if (!handbrake) {
-    // Front saturation for the floor uses the CAPPED yaw demand: the raw
-    // kinematic yaw at full lock looks like it saturates the front axle,
-    // but the cap already limited what the tyres are asked for.
-    const frontSatCapped = clamp(
-      (Math.abs(vf * yawRate) * 0.22 * frontFrac +
-        frontShare * power01 * 4.4 +
-        brake * 1.2) /
-        Math.max(mu * 9.81 * frontFrac * stats.grip, 0.5),
-      0,
-      1.4,
+  // Suspension: each wheel raycasts to its ground point; spring-damper load.
+  const wheelData = wheelDefs.map((def, i) => {
+    const px = car.x + rx * def.right + fx * def.fwd;
+    const pz = car.z + rz * def.right + fz * def.fwd;
+    const g = groundAt(px, pz, idx);
+    const mountY = car.chassisY + Math.sin(car.chassisPitch) * def.fwd;
+    const compRaw = SUSP_REST - (mountY - g.y);
+    const comp = clamp(compRaw, 0, SUSP_TRAVEL);
+    const compVel = dt > 0 ? clamp((comp - car.wheelComp[i]!) / dt, -3, 3) : 0;
+    car.wheelComp[i] = comp;
+    let fzN = comp > 0 ? SUSP_K * comp + SUSP_C * compVel : 0;
+    if (compRaw > SUSP_TRAVEL) fzN += (compRaw - SUSP_TRAVEL) * SUSP_K * 3;
+    return { def, px, pz, ground: g, comp, fzN: Math.max(0, fzN) };
+  });
+  let sumFz = 0;
+  for (const wd of wheelData) sumFz += wd.fzN;
+  car.chassisVy += (sumFz / mass - 9.81) * dt;
+  car.chassisY += car.chassisVy * dt;
+  const minGroundY = Math.min(...wheelData.map((w) => w.ground.y)) + 0.18;
+  if (car.chassisY < minGroundY) {
+    car.chassisY = minGroundY;
+    car.chassisVy = Math.max(0, car.chassisVy);
+  }
+  // Lateral load transfer from last tick's acceleration (longitudinal
+  // transfer emerges from the pitch dynamics below), then clamp at zero.
+  const transferLat = (mass * car.prevLatA * HCG) / (TRACK_HALF * 2);
+  for (const wd of wheelData) {
+    wd.fzN = Math.max(0, wd.fzN + (wd.def.right > 0 ? -transferLat : transferLat));
+  }
+  // Static weight distribution by layout: FWD carries the nose, RWD the
+  // tail. This is what makes FWD push and RWD rotate at the limit (the
+  // loaded axle saturates first, amplified by tire load sensitivity).
+  const biasF = drive === 'f' ? 1.18 : drive === 'a' ? 1.08 : 0.97;
+  for (const wd of wheelData) wd.fzN *= wd.def.fwd > 0 ? biasF : 2 - biasF;
+
+  // Tire forces, wheel spin dynamics, chassis integration.
+  let totalFx = 0;
+  let totalFz = 0;
+  let yawTorque = 0;
+  let pitchTorque = 0;
+  let longForceSum = 0;
+  let frontSatSum = 0;
+  let rearSatSum = 0;
+  let rearAlphaSum = 0;
+  let maxDrivenKappa = 0;
+  let anyFrontLocked = false;
+  let anyRearLocked = false;
+  for (let i = 0; i < 4; i++) {
+    const wd = wheelData[i]!;
+    const w = wd.def;
+    const pvx = car.vx + car.yawRate * (w.fwd * rx - w.right * fx);
+    const pvz = car.vz + car.yawRate * (w.fwd * rz - w.right * fz);
+    const delta = w.steerable ? ackermann(w.right) : 0;
+    const cosD = Math.cos(delta);
+    const sinD = Math.sin(delta);
+    const wfx = cosD * fx + sinD * rx;
+    const wfz = cosD * fz + sinD * rz;
+    const wrx = cosD * rx - sinD * fx;
+    const wrz = cosD * rz - sinD * fz;
+    const vLong = pvx * wfx + pvz * wfz;
+    const vLat = pvx * wrx + pvz * wrz;
+    const omega = car.wheelSpin[i]!;
+    const spinSpeed = omega * WHEEL_R;
+    const kappa = clamp(
+      (spinSpeed - vLong) / Math.max(Math.abs(vLong), Math.abs(spinSpeed), 3.0),
+      -1,
+      1,
     );
-    const frontFloor =
-      latBase *
-      frontFrac *
-      clamp(1.15 - frontSatCapped, 0.1, 1) *
-      (0.2 + 0.18 * rearBrake01);
-    latGrip = Math.max(latGrip, frontFloor);
+    const alpha = Math.atan2(vLat, Math.max(Math.abs(vLong), 1));
+    // Tire load sensitivity: peak force grows slower than normal load, so a
+    // heavily loaded axle is less effective per newton — the physical root
+    // of FWD push under power and of speed-sensitive balance shifts.
+    const loadFactor = clamp(Math.pow(2200 / Math.max(wd.fzN, 50), 0.25), 0.75, 1.25);
+    const muW = wd.ground.surf.mu * stats.grip * dfMul * loadFactor;
+    const grounded = wd.comp > 0 && wd.fzN > 0;
+    // A locked wheel (brake torque held it at ~0 spin while moving) behaves
+    // as kinetic friction along the slip-velocity direction: mostly
+    // longitudinal at small slip angles, which is what frees the tail under
+    // the handbrake/rear brake instead of the lateral curve's asymptote.
+    const wheelLocked = Math.abs(omega) < 0.6 && Math.abs(vLong) > 3;
+    const capF = muW * wd.fzN;
+    let Fx = 0;
+    let Fy = 0;
+    if (grounded && wheelLocked) {
+      const svLong = vLong - spinSpeed;
+      const svMag = Math.hypot(svLong, vLat);
+      if (svMag > 0.01) {
+        Fx = (-0.62 * capF * svLong) / svMag;
+        Fy = (-0.62 * capF * vLat) / svMag;
+      }
+    } else if (grounded) {
+      Fx = wd.fzN * muW * frictionCurve(kappa, 0.15, 1.0, 0.5, 0.7);
+      Fy =
+        -wd.fzN *
+        muW *
+        frictionCurve(alpha, stats.peakSlip, 1.0, stats.peakSlip + 0.45, 0.62) *
+        stats.cornerStiffness;
+    }
+    const mag = Math.hypot(Fx, Fy);
+    if (mag > capF && mag > 0) {
+      const s = capF / mag;
+      Fx *= s;
+      Fy *= s;
+    }
+    const Fwx = wfx * Fx + wrx * Fy;
+    const Fwz = wfz * Fx + wrz * Fy;
+    totalFx += Fwx;
+    totalFz += Fwz;
+    yawTorque += (wd.pz - car.z) * Fwx - (wd.px - car.x) * Fwz;
+    pitchTorque += w.fwd * wd.fzN;
+    longForceSum += Fx;
+    const util = grounded && capF > 1 ? clamp(Math.hypot(Fx, Fy) / capF, 0, 1.4) : 0;
+    if (w.fwd > 0) frontSatSum += util;
+    else {
+      rearSatSum += util;
+      rearAlphaSum += Math.abs(alpha);
+    }
+    if (w.driveShare > 0 && grounded) maxDrivenKappa = Math.max(maxDrivenKappa, Math.abs(kappa));
+    // Brake torque (front pedal / rear pedal / handbrake). In reverse the
+    // front pedal is the reverse request, not a brake. The handbrake acts
+    // directly on the rear axle and bypasses ABS modulation below.
+    const pedalBrakeT =
+      (w.fwd > 0 ? (car.reverseEngaged ? 0 : brakeForceFN) : brakeForceRN) * WHEEL_R * 0.5;
+    const handbrakeT = handbrake && w.fwd < 0 ? 2200 * (mass / 1200) : 0;
+    let brakeT = pedalBrakeT + handbrakeT;
+    // Wheel spin dynamics, substepped for stability at low speed. Driven
+    // wheels carry reflected driveline inertia (engine inertia × gear²),
+    // which is what keeps launch wheelspin bounded in low gears.
+    const gearRatio = WHEEL_GEAR_RATIOS[clamp(car.gear, 1, 6) - 1]!;
+    const wheelI = w.driveShare > 0 ? 1.1 + 2.2 * gearRatio * gearRatio : 2.0;
+    const rollDamp = w.driveShare > 0 ? 4 : 1.5;
+    let om = omega;
+    const subDt = dt / 4;
+    for (let s = 0; s < 4; s++) {
+      const ss = om * WHEEL_R;
+      const kap = clamp((ss - vLong) / Math.max(Math.abs(vLong), Math.abs(ss), 3.0), -1, 1);
+      const fxSub = grounded ? wd.fzN * muW * frictionCurve(kap, 0.15, 1.0, 0.5, 0.7) : 0;
+      let driveTs = driveForceN * WHEEL_R * w.driveShare;
+      if (input.tcs !== false && driveTs > 0 && kap > 0.28 && grounded) {
+        driveTs *= clamp(1 - (kap - 0.28) * 1.8, 0.3, 1);
+      }
+      let brakeTs = pedalBrakeT;
+      // Proportional ABS on the pedal torque only: release progressively
+      // past the slip peak so the wheel rides the peak instead of locking.
+      if (absOnB && brakeTs > 0 && kap < -0.15) {
+        brakeTs *= clamp(1 - (-0.15 - kap) * 4.5, 0.02, 1);
+      }
+      brakeTs += handbrakeT;
+      const bSign = om > 0.01 ? 1 : om < -0.01 ? -1 : 0;
+      om += ((driveTs - brakeTs * bSign - fxSub * WHEEL_R - om * rollDamp) / wheelI) * subDt;
+      om = clamp(om, -35, 70);
+    }
+    if (brakeT > 0 && Math.abs(om) < 0.4 && Math.abs(vLong) < 0.6) om = 0;
+    car.wheelSpin[i] = om;
+    const locked = brakeT > 0 && Math.abs(car.wheelSpin[i]!) < 0.6 && Math.abs(vLong) > 3;
+    if (w.fwd > 0) anyFrontLocked ||= locked;
+    else anyRearLocked ||= locked;
   }
-  vl *= Math.exp(-latGrip * dt);
+  // Pitch dynamics: suspension moments plus the longitudinal-force moment
+  // about the CG (accel squats, braking dives) — this is what moves normal
+  // load longitudinally, replacing the old explicit transfer term.
+  const Ipitch = (mass * FREE_TUNING.wheelbase ** 2 * 1.15) / 12;
+  pitchTorque += longForceSum * HCG;
+  car.chassisPitchVel += (pitchTorque / Ipitch) * dt;
+  car.chassisPitch = clamp(car.chassisPitch + car.chassisPitchVel * dt, -0.4, 0.4);
+  car.frontSat = clamp(frontSatSum / 2, 0, 1.4);
+  car.rearSat = clamp(rearSatSum / 2, 0, 1.6);
+  car.wheelSlip = clamp(maxDrivenKappa * 1.25, 0, 1.4);
+  car.lockTimeF = anyFrontLocked ? car.lockTimeF + dt : Math.max(0, car.lockTimeF - dt);
+  car.lockTimeR = anyRearLocked ? car.lockTimeR + dt : Math.max(0, car.lockTimeR - dt);
+  car.frontLocked = car.lockTimeF > 0.25;
+  car.rearLocked = car.lockTimeR > 0.25 || (handbrake && Math.abs(vf) > 3);
+  car.rearSlipAngle = rearAlphaSum / 2;
 
-  // Recompose in the pre-yaw frame; the yaw below then turns the car under
-  // its own velocity, which is exactly what produces drift angles.
-  car.vx = fx * vf + rx * vl;
-  car.vz = fz * vf + rz * vl;
+  let ax = totalFx / mass;
+  let az = totalFz / mass;
+  const speedMag0 = Math.hypot(car.vx, car.vz);
+  ax -= stats.aeroDrag * speedMag0 * car.vx;
+  az -= stats.aeroDrag * speedMag0 * car.vz;
+  const rollAvg = (frontSurf.rolling + rearSurf.rolling) / 2;
+  ax -= car.vx * 0.018 * rollAvg;
+  az -= car.vz * 0.018 * rollAvg;
+  ax -= f.fx * slope * 9.81 * FREE_TUNING.slopeGravity;
+  az -= f.fz * slope * 9.81 * FREE_TUNING.slopeGravity;
+  if (engineBraking) {
+    ax -= fx * 2.6;
+    az -= fz * 2.6;
+  }
+  // Stability assist: corrective yaw damping when sliding big angles
+  // without drift intent (saturated-rear drifts and handbrake slides are
+  // exempt, and a post-handbrake grace window protects flicks).
+  const assistFactor =
+    !handbrake && car.rearSat < 1.15 && car.assistSuppress <= 0 && input.stability !== false
+      ? clamp((Math.abs(car.slipAngle) - 0.3) / 0.45, 0, 1)
+      : 0;
+  car.vx += ax * dt;
+  car.vz += az * dt;
+  car.yawRate = clamp(
+    car.yawRate + ((yawTorque - Iz * 5.0 * car.yawRate * assistFactor) / Iz) * dt,
+    -2.6,
+    2.6,
+  );
+  car.prevLongA = ax * fx + az * fz;
+  car.prevLatA = ax * rx + az * rz;
 
-  // --- apply bicycle yaw (computed with the friction-circle balance above) ----
+  // Top-speed / reverse clamp + static friction in the pre-yaw frame.
+  let vfNow = car.vx * fx + car.vz * fz;
+  let vlNow = car.vx * rx + car.vz * rz;
+  if (vfNow > top) vfNow += (top - vfNow) * Math.min(1, 3 * dt);
+  vfNow = clamp(vfNow, -FREE_TUNING.reverseMax, Math.max(top, 0) * 1.05);
+  if (throttle < 0.05 && brake < 0.05 && !handbrake && Math.abs(vfNow) < 0.8) vfNow = 0;
+  // A held brake pedal also holds the car at a standstill on a slope
+  // (unless it just engaged reverse) instead of creeping backward.
+  if ((brake > 0.05 || rearBrake01 > 0.05) && !car.reverseEngaged && Math.abs(vfNow) < 0.8) {
+    vfNow = 0;
+  }
+  car.vx = fx * vfNow + rx * vlNow;
+  car.vz = fz * vfNow + rz * vlNow;
+  vf = vfNow;
+  vl = vlNow;
   car.heading = wrapAngle(car.heading + car.yawRate * dt);
-
-  // --- integrate ----------------------------------------------------------------
   car.x += car.vx * dt;
   car.z += car.vz * dt;
+  car.slipAngle = Math.atan2(vl, Math.max(Math.abs(vf), 0.001));
+
+  // (heading/position already integrated in the wheel model above.)
 
   // --- world boundary ------------------------------------------------------------
   // The modelled world is the circuit corridor; beyond it the apron ends and

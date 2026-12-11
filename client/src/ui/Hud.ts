@@ -152,7 +152,7 @@ export class Hud {
       <canvas class="minimap" data-minimap width="300" height="300" aria-hidden="true"></canvas>
       <div class="hud__hint">
         <kbd>W</kbd> throttle &nbsp; <kbd>A</kbd><kbd>D</kbd> steer &nbsp; <kbd>S</kbd> brake &nbsp;
-        <kbd>S</kbd> front brake &nbsp; <kbd>Space</kbd> rear brake &nbsp; <kbd>Shift</kbd> nitro &nbsp; <kbd>E</kbd><kbd>Q</kbd> shift &nbsp; <kbd>T</kbd> auto/manual &nbsp; <kbd>B</kbd> ABS &nbsp; <kbd>H</kbd> handbrake &nbsp; <kbd>R</kbd> restart
+        <kbd>S</kbd> front brake &nbsp; <kbd>Space</kbd> rear brake &nbsp; <kbd>Shift</kbd> nitro &nbsp; <kbd>E</kbd><kbd>Q</kbd> shift &nbsp; <kbd>T</kbd> auto/manual &nbsp; <kbd>B</kbd> ABS &nbsp; <kbd>C</kbd> TCS &nbsp; <kbd>V</kbd> stability &nbsp; <kbd>H</kbd> handbrake &nbsp; <kbd>R</kbd> restart &nbsp; <kbd>~</kbd> telemetry
       </div>
       <div class="perf" data-perf></div>
     `;

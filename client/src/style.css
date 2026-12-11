@@ -800,32 +800,361 @@ body {
   color: rgba(43, 26, 18, 0.75);
 }
 
-.tune-panel {
-  background: var(--cream);
-  border-radius: var(--r-panel);
+/* ---------- garage: Forza-style upgrade shop (market UI) ---------- */
+
+.upg-panel {
+  background: rgba(12, 9, 8, 0.92);
+  border-radius: 12px;
   box-shadow: var(--lift);
-  padding: 14px 18px;
+  padding: 14px;
   display: grid;
+  gap: 12px;
+  color: var(--cream);
+}
+
+.upg-main {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.upg-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.upg-tile {
+  position: relative;
+  background: #f5f1ea;
+  border: 3px solid transparent;
+  border-radius: 10px;
+  padding: 18px 10px 12px;
+  display: grid;
+  justify-items: center;
   gap: 8px;
   color: var(--ink);
+  cursor: pointer;
+  font: inherit;
 }
 
-.tune-panel h3 {
-  margin: 0;
+.upg-tile svg {
+  width: 44px;
+  height: 44px;
+}
+
+.upg-tile.is-picked {
+  border-color: #b8e62e;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.upg-tile__label {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.upg-tile__lvl {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: #b8e62e;
+  color: var(--ink);
+  font-family: var(--font-num);
+  font-weight: 800;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.upg-detail {
+  background: linear-gradient(180deg, #2c1e33, #171019);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.upg-block {
+  display: none;
+  gap: 10px;
+}
+
+.upg-block.is-open {
+  display: grid;
+}
+
+.upg-banner {
+  background: #b8e62e;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 800;
   font-size: 15px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 7px 12px;
+  border-radius: 6px;
 }
 
-.tune-row {
+.upg-art {
+  display: block;
+}
+
+.upg-art svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.upg-blurb {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(253, 245, 230, 0.85);
+}
+
+.upg-effects {
+  display: grid;
+  gap: 3px;
+}
+
+.upg-level {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-num);
+  font-size: 12px;
+}
+
+.upg-current {
+  margin: 0;
+  font-size: 12px;
+  font-family: var(--font-num);
+  color: rgba(253, 245, 230, 0.7);
+}
+
+.upg-block .paint-swatch {
+  width: 32px;
+  height: 32px;
+}
+
+.upg-block .tune-note {
+  color: rgba(253, 245, 230, 0.75);
+}
+
+.upg-panel .form-error {
+  color: #ff8a7a;
+}
+
+/* ---------- garage: tabs (All Cars / Upgrade / Customize) + podium ---------- */
+
+.garage-main {
+  display: grid;
+  grid-template-columns: minmax(340px, 470px) 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.garage-left {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.garage-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.garage-tab {
+  background: rgba(32, 24, 20, 0.9);
+  color: rgba(253, 245, 230, 0.75);
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 8px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.garage-tab.is-picked {
+  background: #d6336c;
+  color: #fff;
+}
+
+.garage-pane {
+  display: none;
+}
+
+.garage-pane.is-open {
+  display: grid;
+  gap: 10px;
+}
+
+.garage-carlist {
+  display: grid;
+  gap: 8px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.garage-car {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  width: 100%;
+  background: #f5f1ea;
+  border: 3px solid transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
 }
 
-.tune-row__label {
-  width: 64px;
-  text-transform: capitalize;
-  font-weight: 700;
+.garage-car.is-picked {
+  border-color: #d6336c;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.garage-car__swatch {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid rgba(43, 26, 18, 0.35);
+}
+
+.garage-car__main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.garage-car__name {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 14px;
+  line-height: 1.15;
+}
+
+.garage-car__meta {
+  font-size: 11px;
+  color: #8a7a68;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.garage-car__current {
+  flex: 0 0 auto;
+  background: #3f9e4d;
+  color: #fff;
+  font-family: var(--font-num);
+  font-weight: 800;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+
+.garage-podium {
+  position: sticky;
+  top: 8px;
+  background: linear-gradient(180deg, #2c1e33, #171019);
+  border-radius: 12px;
+  box-shadow: var(--lift);
+  padding: 18px 18px 16px;
+  display: grid;
+  gap: 8px;
+  color: var(--cream);
+}
+
+.garage-canvas {
+  width: 100%;
+  height: 290px;
+  display: block;
+}
+
+.garage-podium__base {
+  width: 82%;
+  height: 24px;
+  margin: -16px auto 0;
+  background: linear-gradient(180deg, #4a3826, #171019);
+  clip-path: polygon(5% 0, 95% 0, 100% 100%, 0 100%);
+  border-radius: 4px;
+}
+
+.garage-podium__name {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 22px;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.garage-podium__badges {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.garage-podium__rarity {
+  font-family: var(--font-num);
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #fff;
+  padding: 3px 9px;
+  border-radius: 4px;
+}
+
+.garage-podium__current {
+  text-align: center;
+  color: #7dd87d;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   font-size: 13px;
+}
+
+.garage-left .form-error {
+  color: #ff8a7a;
+}
+
+.hub__setup {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 0 14px;
+}
+
+@media (max-width: 860px) {
+  .garage-main {
+    grid-template-columns: 1fr;
+  }
+
+  .garage-podium {
+    position: static;
+  }
+}
+
+@media (max-width: 860px) {
+  .upg-main {
+    grid-template-columns: 1fr;
+  }
 }
 
 .tune-pips {

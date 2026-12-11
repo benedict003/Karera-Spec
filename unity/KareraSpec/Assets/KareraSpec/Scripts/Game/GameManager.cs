@@ -1,0 +1,667 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace KareraSpec
+{
+    /// <summary>
+    /// Karera Spec game flow in a single scene: menu/garage on the podium
+    /// (track hidden, like the web hub), countdown, spline race with bots,
+    /// laps, fuel/pit lane, positions and economy payouts, pause and results.
+    /// Local profile (PlayerPrefs) with the web economy rules.
+    /// </summary>
+    public class GameManager : MonoBehaviour
+    {
+        enum State { Menu, Garage, Countdown, Racing, Paused, Finished }
+
+        static readonly string[] BotNames = { "Mika", "Ren", "Sora", "Vale", "Noa" };
+        static readonly Vector3 PodiumPos = new Vector3(500f, 0f, 500f);
+        const float PodiumTopY = 0.80f;
+
+        public ProfileData Profile { get; private set; }
+        public int SelectedTrackIndex { get; private set; }
+        public bool IsRaceMode { get; private set; } = true;
+        public string GarageCarId { get; private set; } = "coupe";
+
+        public VehicleController PlayerCtrl => _playerBuilt != null ? _playerBuilt.Controller : null;
+        public Transform PlayerRoot => _playerBuilt != null && _playerBuilt.Root != null ? _playerBuilt.Root.transform : null;
+        public readonly List<BotDriver> Bots = new List<BotDriver>();
+        public TrackProfile CurrentProfile { get; private set; }
+
+        public int PlayerPlace = 1;
+        public int TotalRacers = 1;
+        public int CurrentLap = 1;
+        public int TotalLaps = 3;
+        public float RaceTimeSec;
+        public float LastLapSec;
+        public float BestLapSecSession;
+
+        TrackBuilder _trackBuilder;
+        KareraUI _ui;
+        EngineAudio _engine;
+        ChaseCamera _chaseCam;
+        Camera _cam;
+
+        State _state = State.Menu;
+        State _stateBeforePause = State.Racing;
+        GameObject _podiumGroup;
+        BuiltCar _playerBuilt;
+
+        readonly Dictionary<string, float> _trackLengths = new Dictionary<string, float>();
+
+        // Race session tracking.
+        float _playerDistance;
+        float _lastClosestS;
+        float _nextLapBoundary;
+        float _lapStartTime;
+        float _countdownTimer;
+        float _goFlashTimer;
+        float _finishDist;
+        int _finishedCount;
+        int _finalPlace = 1;
+        bool _playerFinished;
+        bool _paidOut;
+        bool _inPitZone;
+        readonly List<bool> _botFinished = new List<bool>();
+
+        void Awake()
+        {
+            GameData.Load();
+            Profile = ProfileStore.Load();
+            GarageCarId = Profile.CarId;
+            _trackBuilder = GetComponent<TrackBuilder>() ?? gameObject.AddComponent<TrackBuilder>();
+            _ui = GetComponent<KareraUI>() ?? gameObject.AddComponent<KareraUI>();
+            _engine = GetComponent<EngineAudio>() ?? gameObject.AddComponent<EngineAudio>();
+        }
+
+        void Start()
+        {
+            _cam = Camera.main;
+            if (_cam != null)
+            {
+                _chaseCam = _cam.GetComponent<ChaseCamera>() ?? _cam.gameObject.AddComponent<ChaseCamera>();
+            }
+            _ui.Manager = this;
+            BuildPodium();
+            GoMenu();
+        }
+
+        // ---------- environment / podium ----------
+
+        void SetSky(Color skyColor)
+        {
+            if (_cam == null) _cam = Camera.main;
+            if (_cam != null) _cam.backgroundColor = skyColor;
+        }
+
+        void BuildPodium()
+        {
+            _podiumGroup = new GameObject("Podium");
+            var groundMat = MatUtil.Create(new Color(0.16f, 0.17f, 0.16f));
+            var platMat = MatUtil.Create(new Color(0.23f, 0.24f, 0.27f), 0.1f, 0.4f);
+            var trimMat = MatUtil.Create(new Color(0.95f, 0.45f, 0.14f), 0.1f, 0.5f);
+            var poleMat = MatUtil.Create(new Color(0.3f, 0.31f, 0.34f), 0.6f, 0.4f);
+            var lampMat = MatUtil.Create(new Color(0.95f, 0.9f, 0.7f));
+
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            ground.name = "PodiumGround";
+            ground.transform.SetParent(_podiumGroup.transform, false);
+            ground.transform.position = PodiumPos + new Vector3(0f, -0.02f, 0f);
+            ground.transform.localScale = new Vector3(22f, 1f, 22f);
+            ground.GetComponent<MeshRenderer>().sharedMaterial = groundMat;
+
+            var platform = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            platform.name = "Platform";
+            platform.transform.SetParent(_podiumGroup.transform, false);
+            platform.transform.position = PodiumPos + new Vector3(0f, 0.40f, 0f);
+            platform.transform.localScale = new Vector3(17f, 0.40f, 17f);
+            platform.GetComponent<MeshRenderer>().sharedMaterial = platMat;
+
+            // Orange trim band tucked just below the platform top (protrudes sideways,
+            // never coplanar with the top face -> no z-fighting wedges).
+            var trim = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            trim.name = "PlatformTrim";
+            trim.transform.SetParent(_podiumGroup.transform, false);
+            trim.transform.position = PodiumPos + new Vector3(0f, 0.72f, 0f);
+            trim.transform.localScale = new Vector3(17.35f, 0.06f, 17.35f);
+            trim.GetComponent<MeshRenderer>().sharedMaterial = trimMat;
+
+            foreach (var (dx, dz) in new[] { (-9f, -9f), (9f, -9f), (-9f, 9f), (9f, 9f) })
+            {
+                var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                pole.name = "FloodPole";
+                pole.transform.SetParent(_podiumGroup.transform, false);
+                pole.transform.position = PodiumPos + new Vector3(dx, 3f, dz);
+                pole.transform.localScale = new Vector3(0.28f, 3f, 0.28f);
+                pole.GetComponent<MeshRenderer>().sharedMaterial = poleMat;
+                var head = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                head.name = "FloodHead";
+                head.transform.SetParent(_podiumGroup.transform, false);
+                head.transform.position = PodiumPos + new Vector3(dx, 6.1f, dz);
+                head.transform.localScale = new Vector3(1.4f, 0.5f, 0.5f);
+                head.transform.LookAt(PodiumPos + new Vector3(0f, 6.1f, 0f));
+                head.GetComponent<MeshRenderer>().sharedMaterial = lampMat;
+                var hc = head.GetComponent<Collider>(); if (hc != null) Destroy(hc);
+                var pc = pole.GetComponent<Collider>(); if (pc != null) Destroy(pc);
+            }
+        }
+
+        // ---------- player car ----------
+
+        void RebuildPlayerAtPodium(CarDef def)
+        {
+            if (_playerBuilt != null) { _playerBuilt.Dispose(); _playerBuilt = null; }
+            var tuning = Profile.TuningFor(def.id);
+            _playerBuilt = CarVisualFactory.Build(def, tuning.paint, true, tuning);
+            _playerBuilt.Root.transform.position = PodiumPos + new Vector3(0f, PodiumTopY, 0f);
+            _playerBuilt.Root.transform.rotation = Quaternion.Euler(0f, 35f, 0f);
+            if (_playerBuilt.Controller != null)
+            {
+                _playerBuilt.Controller.ControlsEnabled = false;
+                var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+                if (rb != null) rb.isKinematic = true;
+            }
+            if (_chaseCam != null)
+            {
+                _chaseCam.mode = ChaseCamera.CamMode.PodiumOrbit;
+                _chaseCam.SetTarget(_playerBuilt.Root.transform);
+                _chaseCam.transform.position = PodiumPos + new Vector3(0f, 3f, -9f);
+            }
+            if (_engine != null) _engine.controller = _playerBuilt.Controller;
+        }
+
+        void CleanupBots()
+        {
+            foreach (var b in Bots)
+            {
+                if (b != null && b.Built != null) b.Built.Dispose();
+            }
+            Bots.Clear();
+            _botFinished.Clear();
+        }
+
+        // ---------- public UI actions ----------
+
+        public float TrackLengthOf(string trackId)
+        {
+            if (_trackLengths.TryGetValue(trackId, out var len)) return len;
+            len = TrackProfile.Build(GameData.TrackById(trackId)).Length;
+            _trackLengths[trackId] = len;
+            return len;
+        }
+
+        public CarDef GarageDef() => GameData.ById(GarageCarId);
+
+        public void SelectTrack(int idx)
+        {
+            if (idx < 0 || idx >= GameData.Tracks.Length) return;
+            SelectedTrackIndex = idx;
+            _ui.RefreshMenu(this);
+        }
+
+        public void SelectMode(bool race)
+        {
+            IsRaceMode = race;
+            _ui.RefreshMenu(this);
+        }
+
+        public void GoMenu()
+        {
+            Time.timeScale = 1f;
+            _state = State.Menu;
+            CleanupBots();
+            if (_trackBuilder != null) _trackBuilder.SetVisible(false);
+            if (_podiumGroup != null) _podiumGroup.SetActive(true);
+            RenderSettings.fog = false;
+            SetSky(new Color(0.32f, 0.45f, 0.58f));
+            _ui.ShowPause(false);
+            _ui.HideResults();
+            _ui.SetCountdown("");
+            GarageCarId = Profile.CarId;
+            RebuildPlayerAtPodium(Profile.CurrentDef());
+            _ui.ShowMenu(this);
+        }
+
+        public void GoGarage()
+        {
+            Time.timeScale = 1f;
+            _state = State.Garage;
+            CleanupBots();
+            if (_trackBuilder != null) _trackBuilder.SetVisible(false);
+            if (_podiumGroup != null) _podiumGroup.SetActive(true);
+            RenderSettings.fog = false;
+            SetSky(new Color(0.32f, 0.45f, 0.58f));
+            _ui.ShowPause(false);
+            _ui.HideResults();
+            _ui.SetCountdown("");
+            RebuildPlayerAtPodium(GarageDef());
+            _ui.ShowGarage(this);
+        }
+
+        public void BrowseGarage(int dir)
+        {
+            int idx = 0;
+            for (int i = 0; i < GameData.Cars.Length; i++) if (GameData.Cars[i].id == GarageCarId) idx = i;
+            int n = GameData.Cars.Length;
+            idx = ((idx + dir) % n + n) % n;
+            GarageCarId = GameData.Cars[idx].id;
+            RebuildPlayerAtPodium(GarageDef());
+            _ui.RefreshGarage(this);
+        }
+
+        public void GaragePrimaryAction()
+        {
+            var def = GarageDef();
+            if (Profile.Owns(def.id))
+            {
+                if (Profile.CarId == def.id) return;
+                Profile.CarId = def.id;
+                ProfileStore.Save(Profile);
+                RebuildPlayerAtPodium(def);
+                _ui.Notify($"{def.name} is now your current car");
+            }
+            else
+            {
+                if (Profile.Money < def.price)
+                {
+                    _ui.Notify($"Need {Economy.FormatCredits(def.price - Profile.Money)} more credits");
+                    return;
+                }
+                Profile.Money -= def.price;
+                var owned = new List<string>();
+                foreach (var c in GameData.Cars) if (Profile.Owns(c.id) || c.id == def.id) owned.Add(c.id);
+                Profile.Owned = owned;
+                Profile.CarId = def.id;
+                ProfileStore.Save(Profile);
+                RebuildPlayerAtPodium(def);
+                _ui.Notify($"Bought the {def.name}!");
+            }
+            _ui.RefreshGarage(this);
+            _ui.RefreshMenu(this);
+        }
+
+        public void BuyUpgrade(string kind)
+        {
+            var def = GarageDef();
+            if (!Profile.Owns(def.id)) { _ui.Notify($"You do not own the {def.name}"); return; }
+            var tuning = Profile.TuningFor(def.id);
+            int lvl = tuning.Level(kind);
+            if (lvl >= Economy.UpgradeMax) { _ui.Notify("Already fully upgraded"); return; }
+            int cost = Economy.UpgradeCost(kind, lvl);
+            if (Profile.Money < cost) { _ui.Notify($"Need {Economy.FormatCredits(cost - Profile.Money)} more credits"); return; }
+            Profile.Money -= cost;
+            tuning.SetLevel(kind, lvl + 1);
+            ProfileStore.Save(Profile);
+            _ui.Notify($"{kind} upgraded to Lv {lvl + 1}");
+            _ui.RefreshGarage(this);
+            _ui.RefreshMenu(this);
+        }
+
+        public void SetGaragePaint(string hex)
+        {
+            var def = GarageDef();
+            if (!Profile.Owns(def.id)) { _ui.Notify($"You do not own the {def.name}"); return; }
+            Profile.TuningFor(def.id).paint = hex ?? "";
+            ProfileStore.Save(Profile);
+            RebuildPlayerAtPodium(def);
+            _ui.Notify(hex == "" ? "Factory paint restored" : "Paint applied");
+        }
+
+        public void DebugGrant()
+        {
+            ProfileStore.GrantDebug(Profile);
+            _ui.RefreshMenu(this);
+            if (_state == State.Garage) _ui.RefreshGarage(this);
+            _ui.Notify("+500,000 cr · all cars owned (dev grant)");
+        }
+
+        public void ResetSave()
+        {
+            ProfileStore.ResetAll();
+            Profile = ProfileStore.Load();
+            GarageCarId = Profile.CarId;
+            SelectedTrackIndex = 0;
+            _ui.Notify("Save reset — fresh driver");
+            if (_state == State.Garage)
+            {
+                RebuildPlayerAtPodium(GarageDef());
+                _ui.ShowGarage(this);
+            }
+            else if (_state == State.Menu)
+            {
+                RebuildPlayerAtPodium(Profile.CurrentDef());
+                _ui.ShowMenu(this);
+            }
+        }
+
+        public void StartRaceFromUI() => StartRace(IsRaceMode);
+
+        public void ResumePause()
+        {
+            if (_state != State.Paused) return;
+            Time.timeScale = 1f;
+            _state = _stateBeforePause;
+            _ui.ShowPause(false);
+        }
+
+        public void RestartRace()
+        {
+            if (_state == State.Menu || _state == State.Garage) return;
+            Time.timeScale = 1f;
+            _ui.ShowPause(false);
+            StartRace(IsRaceMode);
+        }
+
+        public void QuitToMenu()
+        {
+            bool inRace = _state == State.Racing || _state == State.Countdown || _state == State.Paused;
+            if (inRace && IsRaceMode && !_playerFinished && !_paidOut)
+            {
+                _paidOut = true;
+                Profile.Money += Economy.DnfReward;
+                if (BestLapSecSession > 0f && (Profile.BestLapSec <= 0f || BestLapSecSession < Profile.BestLapSec))
+                    Profile.BestLapSec = BestLapSecSession;
+                ProfileStore.Save(Profile);
+                _ui.Notify($"+{Economy.DnfReward} cr (DNF)");
+            }
+            GoMenu();
+        }
+
+        // ---------- race ----------
+
+        void PositionOnTrack(Transform root, TrackProfile profile, float distance, float lane)
+        {
+            var fr = profile.FrameAt(distance);
+            root.position = fr.Position + fr.Right * lane + Vector3.up * 0.02f;
+            root.rotation = Quaternion.LookRotation(fr.Forward, Vector3.up);
+        }
+
+        public void StartRace(bool isRace)
+        {
+            IsRaceMode = isRace;
+            Time.timeScale = 1f;
+            CleanupBots();
+            if (_playerBuilt != null) { _playerBuilt.Dispose(); _playerBuilt = null; }
+
+            var def = GameData.Tracks[Mathf.Clamp(SelectedTrackIndex, 0, GameData.Tracks.Length - 1)];
+            CurrentProfile = _trackBuilder.BuildTrack(def);
+            _trackBuilder.SetVisible(true);
+            if (_podiumGroup != null) _podiumGroup.SetActive(false);
+
+            var pal = def.palette;
+            if (pal != null)
+            {
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.Linear;
+                RenderSettings.fogColor = pal.Fog();
+                RenderSettings.fogStartDistance = 220f;
+                RenderSettings.fogEndDistance = 950f;
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = Color.Lerp(pal.Sky(), Color.white, 0.35f);
+                SetSky(pal.Sky());
+            }
+
+            TotalLaps = def.laps;
+            _finishDist = TotalLaps * CurrentProfile.Length;
+            TotalRacers = isRace ? 6 : 1;
+
+            var playerDef = Profile.CurrentDef();
+            var tuning = Profile.TuningFor(playerDef.id);
+            float hw0 = CurrentProfile.FrameAt(0f).HalfWidth;
+
+            _playerBuilt = CarVisualFactory.Build(playerDef, tuning.paint, true, tuning);
+            const float playerBehind = 30f;
+            PositionOnTrack(_playerBuilt.Root.transform, CurrentProfile, -playerBehind, hw0 * 0.35f);
+            if (_playerBuilt.Controller != null)
+            {
+                _playerBuilt.Controller.ControlsEnabled = false;
+                _playerBuilt.Controller.FuelEnabled = isRace;
+                _playerBuilt.Controller.ResetRaceState();
+                var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+                if (rb != null) rb.isKinematic = true;
+            }
+
+            if (isRace)
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    int ci = (System.Array.IndexOf(GameData.Cars, playerDef) + 1 + i * 3) % GameData.Cars.Length;
+                    var botDef = GameData.Cars[ci];
+                    var built = CarVisualFactory.Build(botDef, "", false, null);
+                    var botGo = built.Root;
+                    var bot = botGo.AddComponent<BotDriver>();
+                    float behind = 8f + i * 6f;
+                    float lane = (i % 2 == 0 ? -0.35f : 0.35f) * hw0;
+                    PositionOnTrack(botGo.transform, CurrentProfile, -behind, lane);
+                    bot.Init(CurrentProfile, built, botDef, BotNames[i % BotNames.Length], -behind, 0.86f + i * 0.022f, i * 1.7f);
+                    Bots.Add(bot);
+                    _botFinished.Add(false);
+                }
+            }
+
+            _playerDistance = -playerBehind;
+            _lastClosestS = CurrentProfile.Wrap(-playerBehind);
+            _nextLapBoundary = 0f;
+            _lapStartTime = 0f;
+            _finishedCount = 0;
+            _finalPlace = TotalRacers;
+            _playerFinished = false;
+            _paidOut = false;
+            _inPitZone = false;
+            RaceTimeSec = 0f;
+            LastLapSec = 0f;
+            BestLapSecSession = 0f;
+            CurrentLap = 1;
+            PlayerPlace = TotalRacers;
+
+            if (_chaseCam != null)
+            {
+                _chaseCam.mode = ChaseCamera.CamMode.Chase;
+                _chaseCam.SetTarget(_playerBuilt.Root.transform);
+            }
+            if (_engine != null) _engine.controller = _playerBuilt.Controller;
+
+            _ui.BuildMinimap(CurrentProfile);
+            _ui.HideResults();
+            _ui.ShowPause(false);
+            _ui.ShowMenuPanelOff();
+            _ui.ShowGaragePanelOff();
+            _ui.ShowHud(true);
+            _state = State.Countdown;
+            _countdownTimer = 3.4f;
+            _ui.SetCountdown("3");
+        }
+
+        void FinishRace()
+        {
+            if (_playerFinished) return;
+            _playerFinished = true;
+            _finishedCount++;
+            _finalPlace = _finishedCount;
+            PlayerPlace = _finalPlace;
+            int payout = 0;
+            if (IsRaceMode)
+            {
+                payout = Economy.RacePayout(_finalPlace, true);
+                _paidOut = true;
+                Profile.Money += payout;
+                Profile.Races++;
+                if (_finalPlace == 1) Profile.Wins++;
+                if (BestLapSecSession > 0f && (Profile.BestLapSec <= 0f || BestLapSecSession < Profile.BestLapSec))
+                    Profile.BestLapSec = BestLapSecSession;
+                Profile.CarId = Profile.CurrentDef().id;
+                ProfileStore.Save(Profile);
+            }
+            if (_playerBuilt != null && _playerBuilt.Controller != null)
+                _playerBuilt.Controller.ControlsEnabled = false;
+            _state = State.Finished;
+            string text = IsRaceMode
+                ? $"YOU FINISHED P{_finalPlace} OF {TotalRacers}\n\nRace time   {KareraUI.FormatTime(RaceTimeSec)}\nBest lap     {KareraUI.FormatTime(BestLapSecSession)}\nPayout       +{Economy.FormatCredits(payout)} cr\nBalance      {Economy.FormatCredits(Profile.Money)} cr"
+                : $"Free drive complete\n\nTime {KareraUI.FormatTime(RaceTimeSec)}";
+            _ui.SetCountdown("");
+            _ui.ShowResultsPanel(text);
+        }
+
+        void RespawnPlayer()
+        {
+            if (_playerBuilt == null || _playerBuilt.Root == null || CurrentProfile == null) return;
+            CurrentProfile.ClosestS(_playerBuilt.Root.transform.position, _lastClosestS, out float s, out float _);
+            var fr = CurrentProfile.FrameAt(s);
+            _playerBuilt.Root.transform.position = fr.Position + Vector3.up * 0.6f;
+            _playerBuilt.Root.transform.rotation = Quaternion.LookRotation(fr.Forward, Vector3.up);
+            var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+            if (rb != null) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+            _lastClosestS = s;
+            _ui.Notify("Reset to track centre");
+        }
+
+        float WrapDelta(float d, float len)
+        {
+            while (d > len * 0.5f) d -= len;
+            while (d < -len * 0.5f) d += len;
+            return d;
+        }
+
+        void UpdateRaceProgress(float dt)
+        {
+            if (_playerBuilt == null || _playerBuilt.Root == null || PlayerCtrl == null || CurrentProfile == null) return;
+            RaceTimeSec += dt;
+            var pos = _playerBuilt.Root.transform.position;
+            if (pos.y < CurrentProfile.MinY - 30f) { RespawnPlayer(); return; }
+
+            CurrentProfile.ClosestS(pos, _lastClosestS, out float s, out float lateral);
+            float delta = WrapDelta(s - _lastClosestS, CurrentProfile.Length);
+            _lastClosestS = s;
+            _playerDistance += delta;
+
+            // Lap boundaries at 0, L, 2L ... finish at laps*L (spawn was behind the line).
+            while (_playerDistance >= _nextLapBoundary)
+            {
+                float boundary = _nextLapBoundary;
+                _nextLapBoundary += CurrentProfile.Length;
+                if (boundary <= 0f)
+                {
+                    _lapStartTime = RaceTimeSec;
+                }
+                else
+                {
+                    LastLapSec = RaceTimeSec - _lapStartTime;
+                    if (BestLapSecSession <= 0f || LastLapSec < BestLapSecSession) BestLapSecSession = LastLapSec;
+                    _lapStartTime = RaceTimeSec;
+                    if (IsRaceMode && boundary >= _finishDist - 0.5f)
+                    {
+                        FinishRace();
+                        return;
+                    }
+                }
+            }
+            CurrentLap = Mathf.Clamp(Mathf.FloorToInt(Mathf.Max(_playerDistance, 0f) / CurrentProfile.Length) + 1, 1, TotalLaps);
+
+            // Ranking by unwrapped distance.
+            int place = 1;
+            for (int i = 0; i < Bots.Count; i++)
+            {
+                var b = Bots[i];
+                if (b == null) continue;
+                if (b.Distance > _playerDistance) place++;
+                if (i < _botFinished.Count && !_botFinished[i] && b.Distance >= _finishDist)
+                {
+                    _botFinished[i] = true;
+                    _finishedCount++;
+                }
+            }
+            PlayerPlace = Mathf.Clamp(place, 1, TotalRacers);
+
+            // Pit lane refuel (simplified: right-edge lane zone inside the pit distance window).
+            var ctrl = PlayerCtrl;
+            if (ctrl.FuelEnabled && CurrentProfile.Def.pits != null && CurrentProfile.Def.pits.Length > 0)
+            {
+                var pit = CurrentProfile.Def.pits[0];
+                var fr = CurrentProfile.FrameAt(s);
+                bool inZone = s >= pit.start && s <= pit.end && Mathf.Abs(lateral) > fr.HalfWidth * 0.95f;
+                if (inZone && !(ctrl.SpeedMs > pit.speedLimit + 8f))
+                {
+                    ctrl.Refuel(dt * 0.22f);
+                    if (!_inPitZone) _ui.Notify("Refuelling…");
+                    _inPitZone = true;
+                }
+                else _inPitZone = false;
+            }
+        }
+
+        void PauseGame()
+        {
+            if (_state != State.Racing && _state != State.Countdown) return;
+            _stateBeforePause = _state;
+            _state = State.Paused;
+            Time.timeScale = 0f;
+            _ui.ShowPause(true);
+        }
+
+        void Update()
+        {
+            if (_engine != null)
+            {
+                _engine.controller = PlayerCtrl;
+                _engine.active = _state == State.Racing || _state == State.Countdown || _state == State.Finished;
+            }
+
+            if (Input.GetKeyDown(KeyCode.M))
+            {
+                AudioListener.pause = !AudioListener.pause;
+                _ui.Notify(AudioListener.pause ? "Muted (M)" : "Sound on (M)");
+            }
+
+            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P))
+            {
+                if (_state == State.Paused) ResumePause();
+                else if (_state == State.Racing || _state == State.Countdown) PauseGame();
+                else if (_state == State.Garage) GoMenu();
+                else if (_state == State.Finished) GoMenu();
+                return;
+            }
+
+            if (Input.GetKeyDown(KeyCode.R) && (_state == State.Racing || _state == State.Countdown || _state == State.Finished || _state == State.Paused))
+            {
+                RestartRace();
+                return;
+            }
+
+            if (Input.GetKeyDown(KeyCode.F) && _state == State.Racing)
+            {
+                RespawnPlayer();
+                return;
+            }
+
+            if (_state == State.Countdown)
+            {
+                _countdownTimer -= Time.deltaTime;
+                if (_countdownTimer > 2.4f) _ui.SetCountdown("3");
+                else if (_countdownTimer > 1.4f) _ui.SetCountdown("2");
+                else if (_countdownTimer > 0.4f) _ui.SetCountdown("1");
+                else if (_countdownTimer > 0f) _ui.SetCountdown("GO!");
+                else
+                {
+                    _ui.SetCountdown("");
+                    _state = State.Racing;
+                    RaceTimeSec = 0f;
+                    _lapStartTime = 0f;
+                    if (_playerBuilt != null)
+                    {
+                        var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+                        if (rb != null) rb.isKinematic = false;
+                        if (_playerBuilt.Controller != null) _playerBuilt.Controller.ControlsEnabled = true;
+                    }
+                    _ui.Notify(IsRaceMode ? "Race on — 3 laps" : "Free drive — no laps, no fuel stops");
+                }
+            }
+            else if (_state == State.Racing)
+            {
+                UpdateRaceProgress(Time.deltaTime);
+            }
+            else if (_state == State.Finished)
+            {
+                PlayerPlace = _finalPlace;
+            }
+        }
+    }
+}

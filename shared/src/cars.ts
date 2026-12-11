@@ -30,6 +30,12 @@ export type Rarity = 'Common' | 'Rare' | 'Epic' | 'Legendary' | 'Icon';
 /** Driven wheels: front, rear, or all. Drives launch traction and power-on balance. */
 export type Drivetrain = 'f' | 'r' | 'a';
 
+/**
+ * Handling family (Forza-style vehicle profiles): tunes the tire curve,
+ * aero and steering character around the car's drivetrain basics.
+ */
+export type HandlingProfile = 'road' | 'drift' | 'rally' | 'muscle' | 'everyday';
+
 export interface CarStats {
   id: CarId;
   name: string;
@@ -69,6 +75,18 @@ export interface CarStats {
   idleRpm: number;
   /** Engine redline, rpm (tachometer red zone and shift light). */
   redlineRpm: number;
+  /** Handling family this car is tuned as (tire curve, aero, steering). */
+  profile: HandlingProfile;
+  /** Quadratic aero drag: accel -= aeroDrag * v^2 (m/s^2 with v in m/s). */
+  aeroDrag: number;
+  /** 0..1 downforce strength: adds grip with speed^2 (supercars pitch in). */
+  downforce: number;
+  /** Cornering-stiffness scale on lateral tire force (~0.9 loose .. 1.1 sharp). */
+  cornerStiffness: number;
+  /** Slip angle (rad) where lateral force peaks before falling off. */
+  peakSlip: number;
+  /** Understeer gradient K (s^2/m): yaw gain = v / (L + K v^2). */
+  understeerK: number;
 }
 
 export const CARS: CarStats[] = [
@@ -93,6 +111,12 @@ export const CARS: CarStats[] = [
     drift: 0.35,
     idleRpm: 900,
     redlineRpm: 6500,
+    profile: 'everyday',
+    aeroDrag: 0.00032,
+    downforce: 0.15,
+    cornerStiffness: 1,
+    peakSlip: 0.16,
+    understeerK: 0.0012,
   },
   {
     id: 'eco',
@@ -115,6 +139,12 @@ export const CARS: CarStats[] = [
     drift: 0.4,
     idleRpm: 750,
     redlineRpm: 5500,
+    profile: 'everyday',
+    aeroDrag: 0.00028,
+    downforce: 0.05,
+    cornerStiffness: 0.95,
+    peakSlip: 0.15,
+    understeerK: 0.0038,
   },
   {
     id: 'civic',
@@ -137,6 +167,12 @@ export const CARS: CarStats[] = [
     drift: 0.35,
     idleRpm: 900,
     redlineRpm: 7800,
+    profile: 'road',
+    aeroDrag: 0.00034,
+    downforce: 0.35,
+    cornerStiffness: 1.05,
+    peakSlip: 0.14,
+    understeerK: 0.0033,
   },
   {
     id: 'speedster',
@@ -159,6 +195,12 @@ export const CARS: CarStats[] = [
     drift: 0.55,
     idleRpm: 950,
     redlineRpm: 7000,
+    profile: 'road',
+    aeroDrag: 0.0003,
+    downforce: 0.3,
+    cornerStiffness: 1,
+    peakSlip: 0.15,
+    understeerK: 0.0009,
   },
   {
     id: 'silvia',
@@ -181,6 +223,12 @@ export const CARS: CarStats[] = [
     drift: 0.75,
     idleRpm: 850,
     redlineRpm: 7400,
+    profile: 'drift',
+    aeroDrag: 0.00036,
+    downforce: 0.4,
+    cornerStiffness: 0.92,
+    peakSlip: 0.2,
+    understeerK: 0.0004,
   },
   {
     id: 'turbo',
@@ -203,6 +251,12 @@ export const CARS: CarStats[] = [
     drift: 0.7,
     idleRpm: 900,
     redlineRpm: 7200,
+    profile: 'muscle',
+    aeroDrag: 0.00038,
+    downforce: 0.25,
+    cornerStiffness: 0.98,
+    peakSlip: 0.16,
+    understeerK: 0.001,
   },
   {
     id: 'trueno',
@@ -225,6 +279,12 @@ export const CARS: CarStats[] = [
     drift: 0.62,
     idleRpm: 800,
     redlineRpm: 7400,
+    profile: 'drift',
+    aeroDrag: 0.00034,
+    downforce: 0.2,
+    cornerStiffness: 1.05,
+    peakSlip: 0.16,
+    understeerK: 0.0006,
   },
   {
     id: 'wrx',
@@ -247,6 +307,12 @@ export const CARS: CarStats[] = [
     drift: 0.3,
     idleRpm: 800,
     redlineRpm: 7000,
+    profile: 'rally',
+    aeroDrag: 0.00038,
+    downforce: 0.45,
+    cornerStiffness: 1,
+    peakSlip: 0.18,
+    understeerK: 0.0018,
   },
   {
     id: 'm3',
@@ -269,6 +335,12 @@ export const CARS: CarStats[] = [
     drift: 0.5,
     idleRpm: 900,
     redlineRpm: 7400,
+    profile: 'road',
+    aeroDrag: 0.00033,
+    downforce: 0.35,
+    cornerStiffness: 1.05,
+    peakSlip: 0.15,
+    understeerK: 0.001,
   },
   {
     id: 'mustang',
@@ -291,6 +363,12 @@ export const CARS: CarStats[] = [
     drift: 0.65,
     idleRpm: 750,
     redlineRpm: 7500,
+    profile: 'muscle',
+    aeroDrag: 0.00042,
+    downforce: 0.3,
+    cornerStiffness: 0.95,
+    peakSlip: 0.16,
+    understeerK: 0.0012,
   },
   {
     id: 'rx7',
@@ -313,6 +391,12 @@ export const CARS: CarStats[] = [
     drift: 0.6,
     idleRpm: 900,
     redlineRpm: 8000,
+    profile: 'drift',
+    aeroDrag: 0.00032,
+    downforce: 0.5,
+    cornerStiffness: 1.02,
+    peakSlip: 0.18,
+    understeerK: 0.0007,
   },
   {
     id: 'supra',
@@ -335,6 +419,12 @@ export const CARS: CarStats[] = [
     drift: 0.55,
     idleRpm: 800,
     redlineRpm: 7000,
+    profile: 'muscle',
+    aeroDrag: 0.00034,
+    downforce: 0.45,
+    cornerStiffness: 1.03,
+    peakSlip: 0.16,
+    understeerK: 0.0011,
   },
   {
     id: 'quattro',
@@ -357,6 +447,12 @@ export const CARS: CarStats[] = [
     drift: 0.25,
     idleRpm: 900,
     redlineRpm: 7000,
+    profile: 'rally',
+    aeroDrag: 0.0004,
+    downforce: 0.55,
+    cornerStiffness: 1.02,
+    peakSlip: 0.17,
+    understeerK: 0.0019,
   },
   {
     id: 'porsche',
@@ -379,6 +475,12 @@ export const CARS: CarStats[] = [
     drift: 0.45,
     idleRpm: 900,
     redlineRpm: 7800,
+    profile: 'road',
+    aeroDrag: 0.0003,
+    downforce: 0.6,
+    cornerStiffness: 1.1,
+    peakSlip: 0.14,
+    understeerK: 0.0008,
   },
   {
     id: 'gtr',
@@ -401,6 +503,12 @@ export const CARS: CarStats[] = [
     drift: 0.3,
     idleRpm: 900,
     redlineRpm: 7100,
+    profile: 'road',
+    aeroDrag: 0.00036,
+    downforce: 0.7,
+    cornerStiffness: 1.08,
+    peakSlip: 0.14,
+    understeerK: 0.0016,
   },
 ];
 

@@ -22,7 +22,6 @@ import {
   ownedCarIds,
   racePayout,
   steeredAngle,
-  trackSummaries,
   tunedMultipliers,
   tuningFor,
   updatePlaces,
@@ -145,6 +144,9 @@ export class Game {
   private readonly visuals = new Map<string, CarVisual>();
   /** The car on the hub screen, drawn with the racing mesh on its own canvas. */
   private hubPreview: CarPreview | null = null;
+  private garagePreview: CarPreview | null = null;
+  private readonly telemetry: Array<Record<string, number | string>> = [];
+  private showTelemetry = false;
   /** Cached Blender car models by id, cloned for the hub and the grid. */
   private carModels = new Map<string, THREE.Object3D>();
 
@@ -228,6 +230,36 @@ export class Game {
     this.input.onAbsMode = (on) => {
       this.hud.message(on ? 'ABS on' : 'ABS off', on ? 'wheels will not lock' : 'axles can lock — brake gently', 1.4);
     };
+    this.input.onTcsMode = (on) => {
+      this.hud.message(on ? 'TCS on' : 'TCS off', on ? 'wheelspin limited' : 'driven wheels free to spin', 1.4);
+    };
+    this.input.onStabilityMode = (on) => {
+      this.hud.message(on ? 'Stability on' : 'Stability off', on ? 'ESC yaw assist armed' : 'slides are yours alone', 1.4);
+    };
+
+    // Telemetry (plan Phase 9): every frame's physics state is recorded to a
+    // ring buffer, exposed for CSV export in the console as
+    // window.__kareraTelemetry, and overlaid with the ` key when wanted.
+    const telemetryWindow = window as unknown as { __kareraTelemetry?: unknown };
+    telemetryWindow.__kareraTelemetry = {
+      samples: this.telemetry,
+      csv: () => {
+        const rows = this.telemetry;
+        if (rows.length === 0) return '';
+        const keys = Object.keys(rows[0]!);
+        return [keys.join(','), ...rows.map((r) => keys.map((k) => String(r[k] ?? '')).join(','))].join('\n');
+      },
+      clear: () => {
+        this.telemetry.length = 0;
+      },
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'Backquote' || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+      this.showTelemetry = !this.showTelemetry;
+      if (!this.showTelemetry) this.hud.setPerf(null);
+    });
 
     this.stage.onTierDrop = (preset) => {
       this.hud.setPerf(`quality dropped to ${preset.tier}`);
@@ -333,6 +365,9 @@ export class Game {
     this.stage.scene.fog = new THREE.Fog(skyLow.getHex(), 90, 380);
     this.track = buildTrack(this.stage, this.profile, this.tex);
     this.stage.scene.add(this.track.group);
+    // A rebuilt world follows the current phase: menus never show the track
+    // (e.g. switching track from the hub must not put the circuit behind it).
+    this.setWorldVisible(this.isRacePhase());
   }
 
   private hideScreens(): void {
@@ -351,8 +386,23 @@ export class Game {
         mode: this.profiles.mode,
         quality: this.qualityChoice,
         muted: this.audio.isMuted,
+        selectedTrackId: this.config.trackId,
+        selectedMode: this.config.mode,
       },
       {
+        onTrack: (id) => {
+          this.setTrack(id);
+          this.showTitle();
+        },
+        onMode: (mode) => {
+          this.config = { ...this.config, mode };
+          try {
+            localStorage.setItem('clay.mode', mode);
+          } catch {
+            // Storage blocked. The choice holds for this session.
+          }
+          this.showTitle();
+        },
         onPlay: () => this.playFromMenu(),
         onGarage: () => this.startFromMenu(),
         onShop: () => this.showShop(),
@@ -396,9 +446,36 @@ export class Game {
     }
   }
 
+  /**
+   * Draws the garage-focused car on the podium canvas: same builders as the
+   * hub and the grid, with the car's fitted tuning and custom paint applied
+   * (Blender GLB cars keep their factory finish, like the race rigs).
+   */
+  private mountGaragePreview(canvas: HTMLCanvasElement, carIndex: number): void {
+    this.disposeHubPreview();
+    const base = carStats(carIndex);
+    const entry = this.driver ? tuningFor(this.driver, base.id) : undefined;
+    const mult = entry ? tunedMultipliers(entry) : undefined;
+    const stats = {
+      ...base,
+      topSpeed: base.topSpeed * (mult?.topSpeed ?? 1),
+      accel: base.accel * (mult?.accel ?? 1),
+      grip: base.grip * (mult?.grip ?? 1),
+      bodyColor: entry?.paint && !this.carModels.has(base.id) ? entry.paint : base.bodyColor,
+    };
+    try {
+      this.garagePreview = new CarPreview(canvas, this.tex, stats, this.carModels.get(base.id));
+    } catch (err) {
+      console.warn('[garage] car preview unavailable:', (err as Error).message);
+      this.garagePreview = null;
+    }
+  }
+
   private disposeHubPreview(): void {
     this.hubPreview?.dispose();
     this.hubPreview = null;
+    this.garagePreview?.dispose();
+    this.garagePreview = null;
   }
 
   /** Race and Garage both need a driver, so both funnel through here. */
@@ -504,26 +581,34 @@ export class Game {
     this.screens.showGarage(this.meta, this.profile.length, {
       driver,
       selectedCar: focus,
-      tracks: trackSummaries(),
-      selectedTrackId: this.config.trackId,
-      onTrack: (id) => {
-        this.setTrack(id);
-        this.showGarage();
-      },
-      selectedMode: this.config.mode,
-      onMode: (mode) => {
-        this.config = { ...this.config, mode };
-        try {
-          localStorage.setItem('clay.mode', mode);
-        } catch {
-          // Storage blocked. The choice holds for this session.
-        }
-        this.showGarage();
-      },
+      // Picking a car in All Cars makes it the CURRENT car: persisted on the
+      // profile, so the main-menu hub (and every race) uses it from now on.
       onPick: (idx) => {
         this.garageFocus = idx;
-        this.showGarage();
+        const carId = CARS[idx]!.id;
+        void this.profiles
+          .setCar(carId)
+          .then((updated) => {
+            this.driver = updated;
+            this.config = { ...this.config, carIndex: idx };
+            this.showGarage();
+          })
+          .catch((err: unknown) => {
+            const status = (err as { status?: number })?.status;
+            if (status === 401) {
+              // Login session expired (e.g. server restarted): the car did
+              // NOT change — send the driver back to log in, then they can
+              // pick again with a live session.
+              this.driver = null;
+              void this.showProfiles();
+              return;
+            }
+            this.showGarage();
+            const el = document.querySelector('[data-tune-error]');
+            if (el) el.textContent = 'Could not make that your current car — try again.';
+          });
       },
+      onGarageCanvas: (canvas) => this.mountGaragePreview(canvas, focus),
       onUpgrade: async (carId, kind) => {
         try {
           this.driver = await this.profiles.upgrade(carId, kind);
@@ -615,7 +700,7 @@ export class Game {
 
     // Remember the car for the next session. Fire and forget: a race must start
     // even when the profile server has gone quiet.
-    void this.profiles.setCar(CARS[this.config.carIndex]!.id);
+    void this.profiles.setCar(CARS[this.config.carIndex]!.id).catch(() => undefined);
 
     this.session = new SoloSession({
       profile: this.profile,
@@ -704,7 +789,33 @@ export class Game {
       visual.rig.dispose();
     }
     this.visuals.clear();
+    this.particles.clear();
+    this.skidMarks.clear();
     this.session = null;
+  }
+
+  private isRacePhase(): boolean {
+    return (
+      this.phase === 'countdown' ||
+      this.phase === 'racing' ||
+      this.phase === 'paused' ||
+      this.phase === 'finished' ||
+      this.phase === 'results'
+    );
+  }
+
+  /**
+   * The race world (track, sky, effects) is only visible during a race.
+   * Menus sit over a clean backdrop instead of the live circuit — most
+   * visibly after Esc → Main Menu, where the chase camera used to leave
+   * the track staring through the hub.
+   */
+  private setWorldVisible(visible: boolean): void {
+    if (this.track) this.track.group.visible = visible;
+    if (this.sky) this.sky.visible = visible;
+    this.particles.object.visible = visible;
+    this.skidMarks.object.visible = visible;
+    this.stage.renderer.setClearColor(visible ? 0x140f0c : 0x241610, 1);
   }
 
   private togglePause(): void {
@@ -729,6 +840,7 @@ export class Game {
 
   private setPhase(phase: Phase): void {
     this.phase = phase;
+    this.setWorldVisible(this.isRacePhase());
     if (phase === 'countdown') {
       this.hud.message('3', 'lights out in a moment', 0.9);
       this.audio.blip(420, 0.1, 0.1);
@@ -763,8 +875,18 @@ export class Game {
     // The hub car has its own canvas above the game; only one of them draws at a
     // time because the preview exists only while the hub is open.
     this.hubPreview?.render();
+    this.garagePreview?.render();
 
-    if (this.showPerf) this.reportPerf(dt);
+    this.sampleTelemetry();
+    if (this.showTelemetry && this.session) {
+      const fc = this.session.freeState?.();
+      const p = this.session.player;
+      this.hud.setPerf(
+        fc
+          ? `tel ${Math.round(Math.abs(p.speed) * 3.6)} km/h · latG ${((p.speed * fc.yawRate) / 9.81).toFixed(2)} · yaw ${fc.yawRate.toFixed(2)} · slip ${((fc.slipAngle * 180) / Math.PI).toFixed(0)}° · F ${fc.frontSurface} μ${fc.frontMu.toFixed(2)} · R ${fc.rearSurface} μ${fc.rearMu.toFixed(2)} · sat ${fc.frontSat.toFixed(2)}/${fc.rearSat.toFixed(2)}`
+          : '',
+      );
+    } else if (this.showPerf) this.reportPerf(dt);
   };
 
   private tick(dt: number): void {
@@ -810,6 +932,8 @@ export class Game {
           shift: 0,
           manualGears: false,
           abs: true,
+          tcs: true,
+          stability: true,
         };
     if (driving && this.autodrive) {
       const bot = botInput(
@@ -1146,6 +1270,31 @@ export class Game {
     // Nitro flares the post pass a little.
     const boost = this.session.player.nitroActive ? 1 : 0;
     this.stage.post.setBoost(boost);
+  }
+
+  /** Records one telemetry sample per frame (plan Phase 9 ring buffer). */
+  private sampleTelemetry(): void {
+    const fc = this.session?.freeState?.();
+    if (!fc) return;
+    this.telemetry.push({
+      t: this.raceTime.toFixed(3),
+      speed: fc.speed.toFixed(2),
+      latG: ((fc.speed * fc.yawRate) / 9.81).toFixed(3),
+      yawRate: fc.yawRate.toFixed(3),
+      slipDeg: ((fc.slipAngle * 180) / Math.PI).toFixed(1),
+      rpm01: fc.rpm01.toFixed(3),
+      gear: fc.gear,
+      frontSat: fc.frontSat.toFixed(3),
+      rearSat: fc.rearSat.toFixed(3),
+      wheelSlip: fc.wheelSlip.toFixed(3),
+      brakeTemp: fc.brakeTemp.toFixed(3),
+      frontSurface: fc.frontSurface,
+      rearSurface: fc.rearSurface,
+      frontMu: fc.frontMu.toFixed(2),
+      rearMu: fc.rearMu.toFixed(2),
+      zone: fc.zone,
+    });
+    if (this.telemetry.length > 3600) this.telemetry.splice(0, this.telemetry.length - 3600);
   }
 
   private updateHud(dt: number): void {

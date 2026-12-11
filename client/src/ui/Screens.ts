@@ -9,6 +9,7 @@ import {
   formatCredits,
   racesToAfford,
   ownedCarIds,
+  tunedMultipliers,
   tuningFor,
   upgradeCost,
   type CarId,
@@ -30,18 +31,9 @@ export interface ResultsRow {
 export interface GarageOptions {
   driver: PlayerProfile;
   selectedCar: number;
-  tracks: Array<{
-    id: string;
-    name: string;
-    theme: string;
-    difficulty: number;
-    length: number;
-  }>;
-  selectedTrackId: string;
-  onTrack: (trackId: string) => void;
-  selectedMode: 'race' | 'free';
-  onMode: (mode: 'race' | 'free') => void;
   onPick?: (carIndex: number) => void;
+  /** Handed the podium canvas so the game can draw the focused car on it. */
+  onGarageCanvas?: (canvas: HTMLCanvasElement) => void;
   onUpgrade: (carId: CarId, kind: UpgradeKind) => Promise<string | null>;
   onPaint: (carId: CarId, color: string) => Promise<string | null>;
   onStart: (carIndex: number) => void;
@@ -71,11 +63,6 @@ function fmt(t: number): string {
   const s = Math.floor(t % 60);
   const cs = Math.floor((t % 1) * 100);
   return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
-}
-
-function statBar(label: string, value: number, max: number): string {
-  const pct = Math.max(6, Math.min(100, (value / max) * 100));
-  return `<div class="stat"><span>${label}</span><div class="stat__bar"><i style="width:${pct.toFixed(0)}%"></i></div></div>`;
 }
 
 function credits(amount: number): string {
@@ -109,6 +96,41 @@ function shortName(car: (typeof CARS)[number]): string {
   return car.name.startsWith(`${car.brand} `) ? car.name.slice(car.brand.length + 1) : car.name;
 }
 
+type GarageTab = 'engine' | 'tires' | 'weight' | 'paint';
+
+/** Category icons for the upgrade-shop tiles: stroke SVGs in currentColor. */
+function upgIcon(kind: GarageTab): string {
+  const common = `viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"`;
+  if (kind === 'engine') {
+    return `<svg ${common}><path d="M26 6v10M18 16h16v8l5 7v7H25l-4-6H9a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3h9z"/><circle cx="15" cy="38" r="4"/><path d="M25 32v6"/></svg>`;
+  }
+  if (kind === 'tires') {
+    return `<svg ${common}><circle cx="24" cy="24" r="17"/><circle cx="24" cy="24" r="6"/><path d="M24 7v11M24 30v11M7 24h11M30 24h11M12 12l8 8M28 28l8 8M36 12l-8 8M20 28l-8 8"/></svg>`;
+  }
+  if (kind === 'weight') {
+    return `<svg ${common}><path d="M24 5a9 9 0 0 1 9 9v29H15V14a9 9 0 0 1 9-9z"/><path d="M15 24h18M24 14v10M18 38l3-8M30 38l-3-8"/></svg>`;
+  }
+  return `<svg ${common}><rect x="17" y="10" width="14" height="28" rx="3"/><path d="M21 10V6h6v4M21 20h6"/><path d="M35 14h5M37 21h4M34 28h5" stroke-dasharray="0.1 4"/></svg>`;
+}
+
+const UPGRADE_COPY: Record<Exclude<GarageTab, 'paint'>, { title: string; blurb: string }> = {
+  engine: {
+    title: 'Engine & Power',
+    blurb:
+      'Forged internals and a freer-breathing exhaust. More pace everywhere — but power you cannot put down is just noise, so balance it against grip and weight.',
+  },
+  tires: {
+    title: 'Tires & Braking',
+    blurb:
+      'A stickier compound and a wider contact patch. Cornering speed and braking both rise; straight-line punch stays the same.',
+  },
+  weight: {
+    title: 'Weight Reduction',
+    blurb:
+      'Carbon panels and a stripped interior. Less mass means quicker everywhere and a sharper change of direction — a lightweight car that is short on power or grip still will not win races.',
+  },
+};
+
 /** Stylized side-profile silhouette tinted in the car's colour. */
 function carSilhouette(color: string): string {
   return `<svg viewBox="0 0 220 84" class="shop-card2__svg" aria-hidden="true">
@@ -123,6 +145,8 @@ export class Screens {
   private readonly host: HTMLElement;
   private current: HTMLElement | null = null;
   private selectedCar = 0;
+  private garagePane: 'cars' | 'upgrade' | 'customize' = 'cars';
+  private garageTab: GarageTab = 'engine';
   private shopManufacturer = 'All';
   private shopSelectedId: CarId | null = null;
   private shopKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -168,96 +192,190 @@ export class Screens {
    * The garage. Cars in the profile's garage can be picked; the rest show their
    * price and lead to the shop, so "what next" is never a dead end.
    */
-  showGarage(track: TrackDef, _trackLength: number, opts: GarageOptions): void {
+  showGarage(_track: TrackDef, _trackLength: number, opts: GarageOptions): void {
     const { driver } = opts;
     const owned = ownedCarIds(driver);
+    // The paint category graduated to its own Customize pane.
+    if (this.garageTab === 'paint') this.garageTab = 'engine';
 
-    const cards = CARS.map((car) => {
-      const idx = CARS.indexOf(car);
-      const isOwned = owned.includes(car.id);
-      const picked = isOwned && idx === opts.selectedCar;
-      return `
-        <button class="car-card${picked ? ' is-picked' : ''}${isOwned ? '' : ' is-locked'}"
-                data-car="${idx}" ${isOwned ? '' : 'data-goto-shop'}>
-          <div class="car-card__swatch" style="background:${car.bodyColor}"></div>
-          <h3 class="car-card__name">${car.name} <span class="rarity rarity--${car.rarity.toLowerCase()}">${car.rarity}</span></h3>
-          <p class="car-card__tag">${car.tagline}</p>
-          <div class="stats">
-            ${statBar('Speed', car.topSpeed - 52, 16)}
-            ${statBar('Accel', car.accel - 6, 6)}
-            ${statBar('Grip', car.grip - 0.7, 0.5)}
-            ${statBar('Economy', 1.0 - car.fuelBurn + 0.35, 0.7)}
-          </div>
-          ${
-            isOwned
-              ? car.id === owned[0] && owned.length === 1
-                ? '<span class="badge">Starter car</span>'
-                : '<span class="badge badge--owned">Owned</span>'
-              : `<div class="lock"><span class="lock__icon" aria-hidden="true"></span>
-                   ${credits(carPrice(car.id))} in the shop</div>`
-          }
+    // All Cars: only what the driver owns. Picking one makes it the current
+    // car (persisted by the game), so it is the car on the main menu too.
+    const carRows = CARS.filter((car) => owned.includes(car.id))
+      .map((car) => {
+        const idx = CARS.indexOf(car);
+        const isCurrent = car.id === driver.carId;
+        const isPicked = idx === opts.selectedCar;
+        const { cls, pi } = carClass(car);
+        const tint = tuningFor(driver, car.id).paint || car.bodyColor;
+        return `
+        <button class="garage-car${isPicked ? ' is-picked' : ''}" data-car="${idx}">
+          <span class="garage-car__swatch" style="background:${tint}"></span>
+          <span class="garage-car__main">
+            <span class="garage-car__name">${escapeHtml(shortName(car))} <span class="rarity rarity--${car.rarity.toLowerCase()}">${car.rarity}</span></span>
+            <span class="garage-car__meta">${escapeHtml(car.brand)} · ${car.drive === 'a' ? 'AWD' : car.drive === 'f' ? 'FWD' : 'RWD'} · ${escapeHtml(car.tagline)}</span>
+          </span>
+          ${isCurrent ? '<span class="garage-car__current">Current</span>' : ''}
+          <span class="cls-badge cls--${cls.toLowerCase()}">${cls} ${pi}</span>
         </button>`;
-    }).join('');
+      })
+      .join('');
 
     const pickedCar = CARS[opts.selectedCar]!;
     const tuning = tuningFor(driver, pickedCar.id);
     const paintChoices = ['#d3402f', '#2456a8', '#2e9e5b', '#e3b505', '#7b4bb5', '#8a5a2b', '#1c1c1e', '#e8e8e6', '#e86aa8'];
+    const fixedPaint = pickedCar.id === 'trueno' || pickedCar.id === 'civic';
+    const paintTint = fixedPaint ? pickedCar.bodyColor : tuning.paint || pickedCar.bodyColor;
+    const curMult = tunedMultipliers(tuning);
+    const pct = (m: number) => `+${Math.round((m - 1) * 100)}%`;
+    const upgTile = (kind: GarageTab, label: string, badge: string) => `
+          <button class="upg-tile${this.garageTab === kind ? ' is-picked' : ''}" data-upg-tab="${kind}" role="tab" aria-selected="${this.garageTab === kind}">
+            ${upgIcon(kind)}
+            <span class="upg-tile__label">${label}</span>
+            <span class="upg-tile__lvl">${badge}</span>
+          </button>`;
+    const upgBlock = (kind: Exclude<GarageTab, 'paint'>) => {
+      const lvl = tuning[kind];
+      const maxed = lvl >= UPGRADE_MAX;
+      const cost = upgradeCost(kind, lvl);
+      const short = Math.max(0, cost - driver.money);
+      const nextMult = tunedMultipliers({ ...tuning, [kind]: Math.min(UPGRADE_MAX, lvl + 1) });
+      const gain = (key: 'topSpeed' | 'accel' | 'grip' | 'mass', label: string) =>
+        `<div class="shop-stat"><span>${label}</span><b>${key === 'mass' ? `${Math.round((1 - curMult.mass) * 100)}% lighter` : pct(curMult[key])}${maxed ? '' : ` → ${key === 'mass' ? `${Math.round((1 - nextMult.mass) * 100)}%` : pct(nextMult[key])}`}</b></div>`;
+      const rows =
+        kind === 'engine'
+          ? gain('topSpeed', 'Top speed') + gain('accel', 'Acceleration')
+          : kind === 'tires'
+            ? gain('grip', 'Grip (cornering & braking)')
+            : gain('mass', 'Mass') + gain('accel', 'Acceleration');
+      return `
+        <div class="upg-block${this.garageTab === kind ? ' is-open' : ''}" data-upg-block="${kind}">
+          <div class="upg-banner">${UPGRADE_COPY[kind].title}</div>
+          <span class="upg-art">${carSilhouette(paintTint)}</span>
+          <p class="upg-blurb">${UPGRADE_COPY[kind].blurb}</p>
+          <div class="upg-effects">${rows}</div>
+          <div class="upg-level">
+            <span class="tune-pips" aria-label="level ${lvl} of ${UPGRADE_MAX}">${'●'.repeat(lvl)}${'○'.repeat(UPGRADE_MAX - lvl)}</span>
+            <span>Level ${lvl}/${UPGRADE_MAX}</span>
+          </div>
+          <div class="shop-detail__price">${maxed ? 'MAX LEVEL' : `${formatCredits(cost)} CR`}</div>
+          <button class="btn shop-buy upg-buy" data-upgrade="${kind}" ${maxed || short > 0 ? 'disabled' : ''}>${
+            maxed ? 'Fully upgraded' : short > 0 ? `Need ${credits(short)} more` : `Upgrade to level ${lvl + 1}`
+          }</button>
+        </div>`;
+    };
     const tunePanel = `
-        <div class="tune-panel">
-          <h3>Tune &amp; design — ${escapeHtml(pickedCar.name)}</h3>
-          ${(['engine', 'tires', 'weight'] as UpgradeKind[])
-            .map((kind) => {
-              const lvl = tuning[kind];
-              const maxed = lvl >= UPGRADE_MAX;
-              const cost = upgradeCost(kind, lvl);
-              return `<div class="tune-row">
-                <span class="tune-row__label">${kind}</span>
-                <span class="tune-pips" aria-label="level ${lvl} of ${UPGRADE_MAX}">${'●'.repeat(lvl)}${'○'.repeat(UPGRADE_MAX - lvl)}</span>
-                <button class="btn btn--small" data-upgrade="${kind}" ${maxed || driver.money < cost ? 'disabled' : ''}>${maxed ? 'MAX' : credits(cost)}</button>
-              </div>`;
-            })
-            .join('')}
-          ${
-            pickedCar.id === 'trueno' || pickedCar.id === 'civic'
-              ? '<p class="tune-note">This Blender-built car wears fixed factory paint.</p>'
-              : `<div class="paint-row">
-                  ${paintChoices.map((c) => `<button class="paint-swatch${tuning.paint === c ? ' is-picked' : ''}" data-paint="${c}" style="background:${c}" aria-label="Paint ${c}"></button>`).join('')}
-                  <button class="btn btn--small btn--ghost" data-paint="">Factory</button>
-                  <input type="color" data-paint-custom value="${tuning.paint || '#d3402f'}" aria-label="Custom paint colour">
-                </div>`
-          }
-          <p class="form-error" role="alert" data-tune-error></p>
+        <section class="upg-panel" aria-label="Upgrade shop for ${escapeHtml(pickedCar.name)}">
+          <div class="shop-title-row">
+            <span class="shop-title">Upgrade Shop</span>
+            <span class="shop-title-hint">${escapeHtml(pickedCar.name)} — balance power, grip and weight; a car short on any one will not win races.</span>
+          </div>
+          <div class="upg-main">
+            <div class="upg-tiles" role="tablist" aria-label="Upgrade categories">
+              ${upgTile('engine', 'Engine', `Lv ${tuning.engine}`)}
+              ${upgTile('tires', 'Tires', `Lv ${tuning.tires}`)}
+              ${upgTile('weight', 'Weight', `Lv ${tuning.weight}`)}
+            </div>
+            <div class="upg-detail">
+              ${upgBlock('engine')}
+              ${upgBlock('tires')}
+              ${upgBlock('weight')}
+            </div>
+          </div>
+        </section>`;
+    const customizePanel = `
+        <div class="upg-detail">
+          <div class="upg-block is-open">
+            <div class="upg-banner">Paint &amp; Design</div>
+            <p class="upg-blurb">Respray the car your colour — it applies everywhere, from the garage podium to the grid. Factory-finish Blender cars keep their launch livery.</p>
+            ${
+              fixedPaint
+                ? '<p class="tune-note">This Blender-built car wears fixed factory paint.</p>'
+                : `<div class="paint-row">
+                    ${paintChoices.map((c) => `<button class="paint-swatch${tuning.paint === c ? ' is-picked' : ''}" data-paint="${c}" style="background:${c}" aria-label="Paint ${c}"></button>`).join('')}
+                    <button class="btn btn--small btn--ghost" data-paint="">Factory</button>
+                    <input type="color" data-paint-custom value="${tuning.paint || '#d3402f'}" aria-label="Custom paint colour">
+                  </div>
+                  <p class="upg-current">Current: ${tuning.paint ? escapeHtml(tuning.paint.toUpperCase()) : `${escapeHtml(pickedCar.name)} factory colour`}</p>`
+            }
+          </div>
         </div>`;
 
+    const pickedClass = carClass(pickedCar);
+    // Podium stats reflect the tuning actually fitted to this car.
+    const displayCar = {
+      ...pickedCar,
+      topSpeed: pickedCar.topSpeed * curMult.topSpeed,
+      accel: pickedCar.accel * curMult.accel,
+      grip: pickedCar.grip * curMult.grip,
+    };
+    const displayClass = carClass(displayCar);
+    const isCurrentCar = pickedCar.id === driver.carId;
+    const paneOpen = (pane: 'cars' | 'upgrade' | 'customize') =>
+      this.garagePane === pane ? ' is-open' : '';
+    const tabPicked = (pane: 'cars' | 'upgrade' | 'customize') =>
+      this.garagePane === pane ? ' is-picked' : '';
     const el = this.mount(`
-      <div class="screen__inner">
-        <div class="brand">
-          <h1>Garage</h1>
-          <p>${escapeHtml(driver.name)} · <b>${credits(driver.money)}</b> · ${driver.races} ${
-            driver.races === 1 ? 'race' : 'races'
-          } finished. ${owned.length} of ${CARS.length} cars owned.</p>
+      <div class="shop-shell">
+        <div class="shop-topbar">
+          <span class="avatar avatar--small" aria-hidden="true">${escapeHtml(driver.name.slice(0, 1).toUpperCase())}</span>
+          <span class="shop-topbar__name">${escapeHtml(driver.name)}</span>
+          <span class="shop-topbar__car"><span class="cls-badge cls--${pickedClass.cls.toLowerCase()}">${pickedClass.cls} ${pickedClass.pi}</span> ${escapeHtml(pickedCar.name)}</span>
+          <span class="shop-topbar__credits"><span class="shop-cr">CR</span> ${formatCredits(driver.money)}</span>
         </div>
-        <div class="track-pick" role="group" aria-label="Track">
-          ${opts.tracks
-            .map(
-              (t) => `
-            <button class="track-chip${t.id === opts.selectedTrackId ? ' is-picked' : ''}" data-track="${t.id}">
-              <b>${escapeHtml(t.name)}</b>
-              <span>${t.length} m · ${'●'.repeat(t.difficulty)}${'○'.repeat(3 - t.difficulty)} · ${track.laps} laps</span>
-            </button>`,
-            )
-            .join('')}
+
+        <div class="shop-title-row">
+          <span class="shop-title">Garage</span>
+          <span class="shop-title-hint">${driver.races} ${driver.races === 1 ? 'race' : 'races'} finished · ${owned.length} of ${CARS.length} cars owned · pick a car, tune it below</span>
         </div>
-        <div class="track-pick" role="group" aria-label="Mode">
-          <button class="track-chip${opts.selectedMode === 'race' ? ' is-picked' : ''}" data-mode="race">
-            <b>Race</b><span>3 laps · against 4 rivals</span>
-          </button>
-          <button class="track-chip${opts.selectedMode === 'free' ? ' is-picked' : ''}" data-mode="free">
-            <b>Free Roam</b><span>drive anywhere · wrong-way warnings</span>
-          </button>
+        <div class="garage-main">
+          <div class="garage-left">
+            <nav class="garage-tabs" role="tablist" aria-label="Garage sections">
+              <button class="garage-tab${tabPicked('cars')}" data-garage-tab="cars" role="tab" aria-selected="${this.garagePane === 'cars'}">All Cars</button>
+              <button class="garage-tab${tabPicked('upgrade')}" data-garage-tab="upgrade" role="tab" aria-selected="${this.garagePane === 'upgrade'}">Upgrade</button>
+              <button class="garage-tab${tabPicked('customize')}" data-garage-tab="customize" role="tab" aria-selected="${this.garagePane === 'customize'}">Customize</button>
+            </nav>
+
+            <section class="garage-pane${paneOpen('cars')}" data-garage-pane="cars" aria-label="All cars">
+              <div class="garage-carlist">${carRows}</div>
+              ${
+                owned.length < CARS.length
+                  ? `<button class="btn btn--ghost" data-shop-link>Shop · ${CARS.length - owned.length} more to collect</button>`
+                  : '<p class="tune-note">Full collection — every car in the game is yours.</p>'
+              }
+            </section>
+
+            <section class="garage-pane${paneOpen('upgrade')}" data-garage-pane="upgrade" aria-label="Upgrades">
+              ${tunePanel}
+            </section>
+
+            <section class="garage-pane${paneOpen('customize')}" data-garage-pane="customize" aria-label="Customize">
+              ${customizePanel}
+            </section>
+
+            <p class="form-error" role="alert" data-tune-error></p>
+          </div>
+
+          <aside class="garage-podium" aria-label="Current car">
+            <canvas class="garage-canvas" data-garage-canvas role="img" aria-label="${escapeHtml(pickedCar.name)}"></canvas>
+            <div class="garage-podium__base" aria-hidden="true"></div>
+            <div class="garage-podium__name">${escapeHtml(pickedCar.name)}</div>
+            <div class="garage-podium__badges">
+              <span class="cls-badge cls--${displayClass.cls.toLowerCase()}">${displayClass.cls} ${displayClass.pi}</span>
+              <span class="drive-badge">${pickedCar.drive === 'a' ? 'AWD' : pickedCar.drive === 'f' ? 'FWD' : 'RWD'}</span>
+              <span class="raritybar--${pickedCar.rarity.toLowerCase()} garage-podium__rarity">${pickedCar.rarity}</span>
+            </div>
+            <div class="shop-detail__stats">
+              ${stat10(displayCar)
+                .map(([label, v]) => `<div class="shop-stat"><span>${label}</span><b>${v}</b></div>`)
+                .join('')}
+            </div>
+            ${
+              isCurrentCar
+                ? '<div class="garage-podium__current">Current car · shows on the main menu</div>'
+                : '<button class="btn shop-buy" data-set-current>Make current car</button>'
+            }
+          </aside>
         </div>
-        <div class="card-grid">${cards}</div>
-        ${tunePanel}
         <div class="actions">
           <button class="btn" data-start>Start race</button>
           <button class="btn btn--ghost" data-shop>Shop</button>
@@ -266,17 +384,31 @@ export class Screens {
       </div>
     `);
 
-    el.querySelectorAll<HTMLButtonElement>('[data-car]').forEach((card) => {
-      card.addEventListener('click', () => {
-        const idx = Number(card.dataset.car);
-        if (!owned.includes(CARS[idx]!.id)) {
-          opts.onShop();
-          return;
-        }
+    // All Cars rows: picking one makes it the current car (the game
+    // persists that, redraws, and the podium + main menu follow).
+    el.querySelectorAll<HTMLButtonElement>('[data-car]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const idx = Number(row.dataset.car);
         this.selectedCar = idx;
-        el.querySelectorAll('[data-car]').forEach((c) => c.classList.remove('is-picked'));
-        card.classList.add('is-picked');
-        if (idx !== opts.selectedCar) opts.onPick?.(idx);
+        opts.onPick?.(idx);
+      });
+    });
+    el.querySelector<HTMLButtonElement>('[data-set-current]')?.addEventListener('click', () => {
+      this.selectedCar = opts.selectedCar;
+      opts.onPick?.(opts.selectedCar);
+    });
+    // Garage section tabs: All Cars / Upgrade / Customize.
+    el.querySelectorAll<HTMLButtonElement>('[data-garage-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.garagePane = tab.dataset.garageTab as 'cars' | 'upgrade' | 'customize';
+        el.querySelectorAll<HTMLButtonElement>('[data-garage-tab]').forEach((t) => {
+          const on = t.dataset.garageTab === this.garagePane;
+          t.classList.toggle('is-picked', on);
+          t.setAttribute('aria-selected', String(on));
+        });
+        el.querySelectorAll<HTMLElement>('[data-garage-pane]').forEach((p) => {
+          p.classList.toggle('is-open', p.dataset.garagePane === this.garagePane);
+        });
       });
     });
 
@@ -284,6 +416,20 @@ export class Screens {
     const tuneFailed = (problem: string | null) => {
       if (problem && tuneError) tuneError.textContent = problem;
     };
+    // Upgrade-shop category tiles: pick a category, its detail block opens.
+    el.querySelectorAll<HTMLButtonElement>('[data-upg-tab]').forEach((tile) => {
+      tile.addEventListener('click', () => {
+        this.garageTab = tile.dataset.upgTab as GarageTab;
+        el.querySelectorAll<HTMLButtonElement>('[data-upg-tab]').forEach((t) => {
+          const on = t.dataset.upgTab === this.garageTab;
+          t.classList.toggle('is-picked', on);
+          t.setAttribute('aria-selected', String(on));
+        });
+        el.querySelectorAll<HTMLElement>('[data-upg-block]').forEach((b) => {
+          b.classList.toggle('is-open', b.dataset.upgBlock === this.garageTab);
+        });
+      });
+    });
     el.querySelectorAll<HTMLButtonElement>('[data-upgrade]').forEach((button) => {
       button.addEventListener('click', () => {
         button.disabled = true;
@@ -299,12 +445,10 @@ export class Screens {
       void opts.onPaint(pickedCar.id, (e.target as HTMLInputElement).value).then(tuneFailed);
     });
 
-    el.querySelectorAll<HTMLButtonElement>('[data-track]').forEach((chip) => {
-      chip.addEventListener('click', () => opts.onTrack(chip.dataset.track!));
-    });
-    el.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((chip) => {
-      chip.addEventListener('click', () => opts.onMode(chip.dataset.mode as 'race' | 'free'));
-    });
+    el.querySelector<HTMLButtonElement>('[data-shop-link]')?.addEventListener('click', opts.onShop);
+    // Hand the podium canvas to the game so it can draw the focused car.
+    const podiumCanvas = el.querySelector<HTMLCanvasElement>('[data-garage-canvas]');
+    if (podiumCanvas) opts.onGarageCanvas?.(podiumCanvas);
     el.querySelector('[data-start]')!.addEventListener('click', () => {
       opts.onStart(this.selectedCar);
     });

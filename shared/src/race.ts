@@ -108,6 +108,10 @@ export interface CarInput {
   rearBrake?: number;
   /** Anti-lock braking. Absent = on. Off lets axles lock past their grip cap. */
   abs?: boolean;
+  /** Traction control. Absent = on. Cuts drive torque at high wheel slip. */
+  tcs?: boolean;
+  /** Stability assist (ESC-lite yaw/sideslip damping). Absent = on. */
+  stability?: boolean;
   nitro: boolean;
   /** Rear-axle handbrake: hard decel toward stop, looser settling. */
   handbrake?: boolean;

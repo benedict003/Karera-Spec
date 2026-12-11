@@ -1,0 +1,282 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace KareraSpec
+{
+    public class BuiltCar
+    {
+        public GameObject Root;
+        public VehicleController Controller;
+        public Transform[] SteerPivots;
+        public Transform[] SpinPivots;
+        public Vector3[] WheelPositions;
+        public float WheelRadius = 0.32f;
+        public readonly List<Material> Materials = new List<Material>();
+
+        public void SetWheelVisual(int i, float steerDeg, float spinDeg)
+        {
+            if (SteerPivots != null && i < SteerPivots.Length && SteerPivots[i] != null)
+                SteerPivots[i].localRotation = Quaternion.Euler(0f, steerDeg, 0f);
+            if (SpinPivots != null && i < SpinPivots.Length && SpinPivots[i] != null)
+                SpinPivots[i].localRotation = Quaternion.Euler(spinDeg, 0f, 0f);
+        }
+
+        public void Dispose()
+        {
+            if (Root != null) Object.Destroy(Root);
+            foreach (var m in Materials) if (m != null) Object.Destroy(m);
+            Materials.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Builds a drivable (or visual-only) car for any catalogue def:
+    /// detailed FBX models for Trueno/Civic (Resources/Models/*.fbx, converted
+    /// from the web GLBs — separate named wheel nodes become steer/spin pivots),
+    /// procedural clay cars for the other thirteen.
+    /// Wheel order: 0 FL, 1 FR, 2 RL, 3 RR. Built at the origin, ground at y=0,
+    /// facing +Z; callers position/rotate the root.
+    /// </summary>
+    public static class CarVisualFactory
+    {
+        static readonly Dictionary<string, float> TargetLengths = new Dictionary<string, float>
+        {
+            { "trueno", 4.41f }, { "civic", 4.68f },
+        };
+
+        public static BuiltCar Build(CarDef def, string paintHex, bool drivable, Tuning tuning)
+        {
+            var built = new BuiltCar();
+            var root = new GameObject($"Car_{def.id}");
+            built.Root = root;
+            Color paint = !string.IsNullOrEmpty(paintHex) ? GameData.Hex(paintHex, def.BodyColor()) : def.BodyColor();
+
+            GameObject prefab = null;
+            if (def.id == "trueno" || def.id == "civic")
+                prefab = Resources.Load<GameObject>($"Models/{def.id}");
+            if (prefab != null) BuildFromModel(root, prefab, def, paint, built);
+            else BuildProcedural(root, def, paint, built);
+
+            // Strip every visual collider (WheelColliders are added below and kept).
+            foreach (var c in root.GetComponentsInChildren<Collider>(true))
+                if (!(c is WheelCollider)) Object.Destroy(c);
+
+            if (drivable)
+            {
+                var colliders = new WheelCollider[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    var go = new GameObject($"WheelCollider{i}");
+                    go.transform.SetParent(root.transform, false);
+                    go.transform.localPosition = built.WheelPositions[i];
+                    colliders[i] = go.AddComponent<WheelCollider>();
+                }
+                var ctrl = root.AddComponent<VehicleController>();
+                ctrl.wheels = colliders;
+                ctrl.steerPivots = built.SteerPivots;
+                ctrl.spinPivots = built.SpinPivots;
+                ctrl.wheelRadiusM = built.WheelRadius;
+                ctrl.ApplyDef(def, tuning ?? new Tuning());
+                ctrl.ConfigureWheels();
+                built.Controller = ctrl;
+            }
+            return built;
+        }
+
+        static void MakePivots(GameObject root, Vector3[] positions, BuiltCar built)
+        {
+            built.WheelPositions = positions;
+            built.SteerPivots = new Transform[4];
+            built.SpinPivots = new Transform[4];
+            for (int i = 0; i < 4; i++)
+            {
+                var steer = new GameObject($"SteerPivot{i}");
+                steer.transform.SetParent(root.transform, false);
+                steer.transform.localPosition = positions[i];
+                var spin = new GameObject($"SpinPivot{i}");
+                spin.transform.SetParent(steer.transform, false);
+                built.SteerPivots[i] = steer.transform;
+                built.SpinPivots[i] = spin.transform;
+            }
+        }
+
+        static bool IsWheelTransform(Transform t)
+        {
+            for (Transform c = t; c != null; c = c.parent)
+                if (c.name.Contains("Wheel")) return true;
+            return false;
+        }
+
+        static Bounds BoundsOf(IEnumerable<Renderer> renderers)
+        {
+            var b = new Bounds();
+            bool any = false;
+            foreach (var r in renderers)
+            {
+                if (!any) { b = r.bounds; any = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            return any ? b : new Bounds(Vector3.zero, Vector3.one);
+        }
+
+        static void BuildFromModel(GameObject root, GameObject prefab, CarDef def, Color paint, BuiltCar built)
+        {
+            var model = Object.Instantiate(prefab);
+            model.name = "Model";
+            model.transform.SetParent(root.transform, false);
+
+            var allTransforms = model.GetComponentsInChildren<Transform>(true);
+            var wheelNodes = allTransforms.Where(t => t.name.Contains("Wheel") && t.GetComponent<Renderer>() != null).ToList();
+            var bodyRenderers = model.GetComponentsInChildren<Renderer>(true).Where(r => !IsWheelTransform(r.transform)).ToList();
+
+            // Orient by the NAMED front wheels (robust to whatever axis the FBX importer chose):
+            // rotate the model so the FL/FR axle points along +Z.
+            var frontNode = wheelNodes.FirstOrDefault(t => t.name.Contains("_FL") || t.name.EndsWith("FL"));
+            var rearNode = wheelNodes.FirstOrDefault(t => t.name.Contains("_RL") || t.name.EndsWith("RL"));
+            if (frontNode != null && rearNode != null)
+            {
+                Vector3 facing = frontNode.position - rearNode.position;
+                facing.y = 0f;
+                if (facing.sqrMagnitude > 0.0001f)
+                {
+                    float yawDeg = -Mathf.Atan2(facing.x, facing.z) * Mathf.Rad2Deg;
+                    model.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                }
+            }
+
+            // Recenter (body centre XZ -> 0; overall min Y incl. wheels -> 0 so tyres touch the ground),
+            // then scale to catalogue length, then recenter again.
+            var allRenderers = model.GetComponentsInChildren<Renderer>(true).ToList();
+            void Recenter()
+            {
+                var bb = BoundsOf(bodyRenderers);
+                var ba = BoundsOf(allRenderers);
+                model.transform.position += new Vector3(-bb.center.x, -ba.min.y, -bb.center.z);
+            }
+            Recenter();
+            var bounds = BoundsOf(bodyRenderers);
+            float target = TargetLengths.TryGetValue(def.id, out var tl) ? tl : Mathf.Max(bounds.size.x, bounds.size.z);
+            float len = Mathf.Max(bounds.size.z, 0.01f);
+            float s = target / len;
+            if (Mathf.Abs(s - 1f) > 0.001f) model.transform.localScale = Vector3.one * s;
+            Recenter();
+
+            // Paint: replace Paint_* material slots on body renderers (two-tone models keep their dark paint;
+            // dominant light paint follows the custom colour).
+            var paintMat = MatUtil.Create(paint, 0.15f, 0.55f);
+            paintMat.name = "CustomPaint";
+            built.Materials.Add(paintMat);
+            foreach (var r in bodyRenderers)
+            {
+                var mats = r.sharedMaterials;
+                bool changed = false;
+                for (int j = 0; j < mats.Length; j++)
+                {
+                    var m = mats[j];
+                    if (m != null && m.name.Contains("Paint")) { mats[j] = paintMat; changed = true; }
+                }
+                if (changed) r.sharedMaterials = mats;
+            }
+
+            // Wheel corners from the normalized model positions.
+            var wheelData = wheelNodes.Select(t => new { Node = t, Pos = root.transform.InverseTransformPoint(t.position) }).ToList();
+            var front = wheelData.OrderByDescending(w => w.Pos.z).Take(2).ToList();
+            var rear = wheelData.Except(front).ToList();
+            var ordered = new[]
+            {
+                front.OrderBy(w => w.Pos.x).First(),  // FL (left = -X facing +Z)
+                front.OrderByDescending(w => w.Pos.x).First(), // FR
+                rear.OrderBy(w => w.Pos.x).First(),   // RL
+                rear.OrderByDescending(w => w.Pos.x).First(),  // RR
+            };
+            var positions = ordered.Select(w => w.Pos).ToArray();
+
+            // Wheel radius from the visual wheels' bounds.
+            float rSum = 0f; int rCount = 0;
+            foreach (var w in ordered)
+            {
+                var rend = w.Node.GetComponent<Renderer>();
+                if (rend != null) { rSum += Mathf.Max(rend.bounds.size.y, rend.bounds.size.z) * 0.5f; rCount++; }
+            }
+            built.WheelRadius = rCount > 0 ? Mathf.Clamp(rSum / rCount, 0.26f, 0.37f) : 0.32f;
+
+            MakePivots(root, positions, built);
+            for (int i = 0; i < 4; i++)
+                ordered[i].Node.SetParent(built.SpinPivots[i], true);
+        }
+
+        static GameObject Box(GameObject parent, string name, Vector3 size, Vector3 pos, Material mat)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(parent.transform, false);
+            go.transform.position = pos;
+            go.transform.localScale = size;
+            go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            return go;
+        }
+
+        static void BuildProcedural(GameObject root, CarDef def, Color paint, BuiltCar built)
+        {
+            float L = Mathf.Clamp(4.3f + (def.topSpeed - 60f) * 0.025f, 4.05f, 4.95f);
+            float W = 1.82f;
+            float wb = L * 0.62f;
+            float track = W * 0.90f;
+            float R = 0.32f;
+            built.WheelRadius = R;
+
+            var paintMat = MatUtil.Create(paint, 0.15f, 0.55f);
+            var accentMat = MatUtil.Create(def.AccentColor(), 0.2f, 0.5f);
+            var glassMat = MatUtil.Create(new Color(0.07f, 0.09f, 0.12f), 0.1f, 0.25f);
+            var darkMat = MatUtil.Create(new Color(0.12f, 0.12f, 0.13f), 0f, 0.4f);
+            var tyreMat = MatUtil.Create(new Color(0.06f, 0.06f, 0.06f), 0f, 0.25f);
+            var hubMat = MatUtil.Create(new Color(0.62f, 0.64f, 0.66f), 0.7f, 0.5f);
+            var lampMat = MatUtil.Create(new Color(0.95f, 0.92f, 0.72f), 0f, 0.4f);
+            var tailMat = MatUtil.Create(new Color(0.62f, 0.08f, 0.08f), 0f, 0.4f);
+            built.Materials.AddRange(new[] { paintMat, accentMat, glassMat, darkMat, tyreMat, hubMat, lampMat, tailMat });
+
+            Box(root, "Body", new Vector3(W, 0.52f, L * 0.92f), new Vector3(0f, 0.58f, 0f), paintMat);
+            Box(root, "Nose", new Vector3(W * 0.94f, 0.34f, L * 0.30f), new Vector3(0f, 0.46f, L * 0.36f), paintMat);
+            Box(root, "Cabin", new Vector3(W * 0.80f, 0.48f, L * 0.44f), new Vector3(0f, 1.02f, -L * 0.04f), glassMat);
+            Box(root, "Roof", new Vector3(W * 0.82f, 0.08f, L * 0.30f), new Vector3(0f, 1.28f, -L * 0.04f), paintMat);
+            Box(root, "BumperF", new Vector3(W, 0.22f, 0.18f), new Vector3(0f, 0.36f, L * 0.47f), darkMat);
+            Box(root, "BumperR", new Vector3(W, 0.22f, 0.18f), new Vector3(0f, 0.36f, -L * 0.47f), darkMat);
+            Box(root, "HeadL", new Vector3(0.34f, 0.12f, 0.06f), new Vector3(-W * 0.28f, 0.62f, L * 0.465f), lampMat);
+            Box(root, "HeadR", new Vector3(0.34f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.62f, L * 0.465f), lampMat);
+            Box(root, "TailL", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(-W * 0.28f, 0.64f, -L * 0.465f), tailMat);
+            Box(root, "TailR", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.64f, -L * 0.465f), tailMat);
+            if (def.profile == "muscle" || def.profile == "drift" || def.profile == "road" || def.rarity == "Legendary" || def.rarity == "Icon")
+            {
+                Box(root, "WingStrutL", new Vector3(0.08f, 0.35f, 0.08f), new Vector3(-W * 0.3f, 0.98f, -L * 0.42f), darkMat);
+                Box(root, "WingStrutR", new Vector3(0.08f, 0.35f, 0.08f), new Vector3(W * 0.3f, 0.98f, -L * 0.42f), darkMat);
+                Box(root, "Wing", new Vector3(W * 0.92f, 0.07f, 0.34f), new Vector3(0f, 1.18f, -L * 0.44f), accentMat);
+            }
+
+            var positions = new[]
+            {
+                new Vector3(-track / 2f, R, wb / 2f),
+                new Vector3(track / 2f, R, wb / 2f),
+                new Vector3(-track / 2f, R, -wb / 2f),
+                new Vector3(track / 2f, R, -wb / 2f),
+            };
+            MakePivots(root, positions, built);
+            for (int i = 0; i < 4; i++)
+            {
+                var spin = built.SpinPivots[i];
+                var tyre = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                tyre.name = "Tyre";
+                tyre.transform.SetParent(spin, false);
+                tyre.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                tyre.transform.localScale = new Vector3(R * 2f, 0.12f, R * 2f);
+                tyre.GetComponent<MeshRenderer>().sharedMaterial = tyreMat;
+                var hub = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                hub.name = "Hub";
+                hub.transform.SetParent(spin, false);
+                hub.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                hub.transform.localScale = new Vector3(R * 1.05f, 0.13f, R * 1.05f);
+                hub.GetComponent<MeshRenderer>().sharedMaterial = hubMat;
+            }
+        }
+    }
+}

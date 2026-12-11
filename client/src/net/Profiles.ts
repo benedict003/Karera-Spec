@@ -250,27 +250,30 @@ export class ProfileService {
   }
 
   /**
-   * Remembers the car the driver is using. Best effort: a failure here costs a
-   * default selection on the next visit, never a race.
+   * Remembers the car the driver is using and returns the updated profile.
+   * Throws on failure (e.g. an expired login session) so callers that make
+   * this a user-facing choice — the garage's "make current car" — can react
+   * instead of silently leaving the old car current. Race-start callers
+   * catch and ignore: a race must start even when the server has gone quiet.
    */
-  async setCar(rawCarId: string): Promise<void> {
+  async setCar(rawCarId: string): Promise<PlayerProfile> {
     const current = this.selected;
-    if (!current || current.carId === rawCarId) return;
+    if (!current) throw new Error('Pick a driver first.');
+    if (current.carId === rawCarId) return current;
 
     if (this.modeValue === 'local') {
-      this.replaceLocal({ ...current, carId: rawCarId as PlayerProfile['carId'] });
-      return;
+      const updated = { ...current, carId: rawCarId as PlayerProfile['carId'] };
+      this.replaceLocal(updated);
+      return updated;
     }
-    try {
-      const data = await request<{ profile: PlayerProfile }>(
-        `${this.apiBase}/profiles/${current.id}/car`,
-        { method: 'POST', body: { carId: rawCarId } },
-      );
-      const profile = repairProfile(data.profile);
-      if (profile) this.replace(profile);
-    } catch {
-      // Not worth interrupting a race start over.
-    }
+    const data = await request<{ profile: PlayerProfile }>(
+      `${this.apiBase}/profiles/${current.id}/car`,
+      { method: 'POST', body: { carId: rawCarId } },
+    );
+    const profile = repairProfile(data.profile);
+    if (!profile) throw new ApiError('The server sent a profile that cannot be read.', 500);
+    this.replace(profile);
+    return profile;
   }
 
   /** Levels one upgrade track on a car. Throws a player-facing Error on refusal. */
