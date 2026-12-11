@@ -84,9 +84,44 @@ namespace KareraSpec.Editor
             Debug.Log("Karera Spec test scene ready: open KareraSpecTest and press Play. W/S/Space/H drive like the web game.");
         }
 
+        /// <summary>
+        /// Creates the smoke material + soft-circle texture assets under Resources/Materials
+        /// so the particle shader is included in player builds (runtime Shader.Find gets stripped).
+        /// </summary>
+        static void EnsureSmokeAssets()
+        {
+            const string matPath = "Assets/KareraSpec/Resources/Materials/Smoke.mat";
+            if (AssetDatabase.LoadAssetAtPath<Material>(matPath) != null) return;
+            System.IO.Directory.CreateDirectory("Assets/KareraSpec/Resources/Materials");
+            string texPath = "Assets/KareraSpec/Resources/Materials/SoftCircle.asset";
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+            if (tex == null)
+            {
+                tex = new Texture2D(64, 64, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+                var px = new Color32[64 * 64];
+                for (int y = 0; y < 64; y++)
+                    for (int x = 0; x < 64; x++)
+                    {
+                        float dx = x - 31.5f, dy = y - 31.5f;
+                        float d = Mathf.Sqrt(dx * dx + dy * dy) / 31.5f;
+                        float a = Mathf.Clamp01(1f - d);
+                        px[y * 64 + x] = new Color32(255, 255, 255, (byte)(a * a * 255f));
+                    }
+                tex.SetPixels32(px);
+                tex.Apply();
+                AssetDatabase.CreateAsset(tex, texPath);
+            }
+            var sh = Shader.Find("Unlit/Transparent") ?? Shader.Find("Particles/Standard Unlit") ?? Shader.Find("Sprites/Default");
+            var mat = new Material(sh) { mainTexture = tex };
+            AssetDatabase.CreateAsset(mat, matPath);
+            AssetDatabase.SaveAssets();
+            Debug.Log($"Smoke assets created: {matPath} (shader: {sh.name})");
+        }
+
         [MenuItem("Karera Spec/Build Windows Player")]
         public static void BuildWindowsPlayer()
         {
+            EnsureSmokeAssets();
             const string scenePath = "Assets/Scenes/KareraSpec.unity";
             string outDir = System.IO.Path.Combine(Application.dataPath, "..", "Builds", "KareraSpec");
             System.IO.Directory.CreateDirectory(outDir);

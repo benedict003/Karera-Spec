@@ -21,8 +21,8 @@ namespace KareraSpec
         [Header("Suspension (per wheel)")]
         public float suspensionDistance = 0.34f; // total travel, m (Unity default 0.3)
         public float springTargetPosition = 0.5f; // 0.3-0.7 typical (Unity docs)
-        public float springCompressionM = 0.07f;  // static compression beyond target at rest
-        public float damperRatio = 0.55f;         // fraction of critical damping
+        public float springCompressionM = 0.10f;  // static compression beyond target at rest
+        public float damperRatio = 0.90f;         // fraction of critical damping (near-critical: no bounce)
         public float wheelDampingRate = 0.25f;    // Unity default
         public float forceAppPointDistance = 0f;
         public float frontWeightBias = 0.52f;     // static load fraction on front axle

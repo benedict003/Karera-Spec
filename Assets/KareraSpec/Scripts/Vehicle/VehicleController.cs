@@ -68,12 +68,18 @@ namespace KareraSpec
         readonly float[] _baseForward = { 1f, 1f, 1f, 1f };
         readonly float[] _baseSide = { 1f, 1f, 1f, 1f };
         readonly float[] _compression = new float[4];
+        readonly float[] _visualTravel = new float[4];
+        readonly float[] _lastTravel = new float[4];
+        float _betaFactor;
+        float _handbrakeTimer;
 
         void EnsureComponents()
         {
             if (_input == null) _input = GetComponent<VehicleInput>() ?? gameObject.AddComponent<VehicleInput>();
             if (_powertrain == null) _powertrain = GetComponent<VehiclePowertrain>() ?? gameObject.AddComponent<VehiclePowertrain>();
             if (GetComponent<VehicleTelemetry>() == null) gameObject.AddComponent<VehicleTelemetry>();
+            if (GetComponent<VehicleSmoke>() == null) gameObject.AddComponent<VehicleSmoke>();
+            if (GetComponent<VehicleSkidMarks>() == null) gameObject.AddComponent<VehicleSkidMarks>();
         }
 
         void Awake()
@@ -175,6 +181,7 @@ namespace KareraSpec
                 float sideBase = config.cornerStiffness * _grip * config.sidewaysGripScale * sideMult;
                 _baseForward[i] = fwdBase;
                 _baseSide[i] = sideBase;
+                _visualTravel[i] = _lastTravel[i] = config.suspensionDistance * 0.5f;
                 wc.forwardFriction = new WheelFrictionCurve
                 {
                     extremumSlip = 0.15f, extremumValue = fwdBase,
@@ -241,15 +248,8 @@ namespace KareraSpec
             _throttle = throttle;
 
             float speed = rb.linearVelocity.magnitude;
-            // Speed-sensitive steering lock (falls off fast) + Ackermann split.
-            float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + speed * 0.14f));
-            float steerAngle = inp.Steer * lockDeg;
-            SetSteer(wheels[0], steerAngle * (1f + config.ackermann));
-            SetSteer(wheels[1], steerAngle * (1f - config.ackermann));
-            SetSteer(wheels[2], 0f);
-            SetSteer(wheels[3], 0f);
 
-            // Slide angle (beta) for stability assist + ESC cuts, computed before torque.
+            // Slide angle (beta) for stability assist + ESC cuts, computed before steering.
             float betaFactor = 0f;
             if (stabilityOn && !handbrake)
             {
@@ -257,6 +257,21 @@ namespace KareraSpec
                 float betaEarly = Mathf.Atan2(localVelEarly.x, Mathf.Max(Mathf.Abs(localVelEarly.z), 1f));
                 betaFactor = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
             }
+            _betaFactor = betaFactor;
+            // ESC grace window just after handbrake release so countersteering can recover the slide.
+            if (handbrake) _handbrakeTimer = 1.2f;
+            else _handbrakeTimer = Mathf.Max(0f, _handbrakeTimer - Time.fixedDeltaTime);
+            float escFactor = _handbrakeTimer > 0f ? betaFactor * 0.35f : betaFactor;
+
+            // Speed-sensitive steering lock (falls off fast) + Ackermann split.
+            // Extra lock while sliding gives countersteer room to catch the car.
+            float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + speed * 0.14f));
+            if (betaFactor > 0.3f) lockDeg *= 1.25f;
+            float steerAngle = inp.Steer * lockDeg;
+            SetSteer(wheels[0], steerAngle * (1f + config.ackermann));
+            SetSteer(wheels[1], steerAngle * (1f - config.ackermann));
+            SetSteer(wheels[2], 0f);
+            SetSteer(wheels[3], 0f);
 
             // Powertrain: engine torque / gearbox / launch smoothing / engine braking.
             float avgRpm = 0f; int driven = 0;
@@ -281,8 +296,8 @@ namespace KareraSpec
                 float speedLimit = _topSpeedLimit + (NitroActive ? _nitroBoostSpeed : 0f);
                 if (speed > speedLimit * 1.03f) totalWheelTorque = 0f;
                 // ESC throttle cut while sliding.
-                if (stabilityOn && !handbrake && betaFactor > 0.45f)
-                    totalWheelTorque *= 1f - 0.65f * betaFactor;
+                if (stabilityOn && !handbrake && escFactor > 0.45f)
+                    totalWheelTorque *= 1f - 0.65f * escFactor;
                 // Longitudinal traction cap (see VehiclePowertrain docs).
                 float drivenBias = drive == Drivetrain.Rear ? 0.62f : drive == Drivetrain.Front ? 0.55f : 0.95f;
                 float gripForCap = _grip * Mathf.Clamp(1f + _downforce * (speed * speed) / 2500f, 1f, 1.8f);
@@ -344,12 +359,12 @@ namespace KareraSpec
 
                 float brakeForce = isFront ? frontBrakeForce : rearBrakeForce;
                 float brakeT = brakeForce * wheelRadiusM * 0.5f;
-                float handT = handbrake && !isFront ? 2200f * (massKg / 1200f) : 0f;
+                float handT = handbrake && !isFront ? 1600f * (massKg / 1200f) : 0f;
                 if (handbrake && !isFront) brakeT = Mathf.Max(brakeT, handT);
                 float pedalT = Mathf.Max(0f, brakeT - handT);
                 // ESC: while sliding, trim rear brake torque to restore rear lateral grip.
-                if (!isFront && stabilityOn && !handbrake && betaFactor > 0f)
-                    pedalT *= 1f - 0.55f * betaFactor;
+                if (!isFront && stabilityOn && !handbrake && escFactor > 0f)
+                    pedalT *= 1f - 0.55f * escFactor;
                 // ABS: release past the longitudinal slip peak (handbrake bypasses it, like a real lever).
                 if (AbsOn && pedalT > 0 && grounded && hit.forwardSlip < -0.22f)
                 {
@@ -372,9 +387,9 @@ namespace KareraSpec
             }
 
             // Stability assist: early, strong yaw damping when sliding without drift intent.
-            if (stabilityOn && !handbrake && betaFactor > 0f)
+            if (stabilityOn && !handbrake && escFactor > 0f)
             {
-                Vector3 damp = new Vector3(0f, -rb.angularVelocity.y * 3.2f * betaFactor, 0f);
+                Vector3 damp = new Vector3(0f, -rb.angularVelocity.y * 3.2f * escFactor, 0f);
                 rb.AddTorque(damp * rb.inertiaTensor.y, ForceMode.Force);
             }
         }
@@ -393,6 +408,11 @@ namespace KareraSpec
                 fc.asymptoteValue = 0.72f * fwdExt;
                 wc.forwardFriction = fc;
                 float sideExt = _baseSide[i] * sd.GripMult * df;
+                // Drift shaping: as slide angle builds, rear lateral grip falls off
+                // progressively so the car holds a controllable angle (and recovers
+                // smoothly as beta drops) instead of snapping grip on/off.
+                if (i >= 2 && drive == Drivetrain.Rear && _betaFactor > 0.3f && speed > 7f)
+                    sideExt *= 1f - 0.28f * _betaFactor;
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;
@@ -440,12 +460,22 @@ namespace KareraSpec
                 float steer = wc.steerAngle;
                 if (steerPivots != null && spinPivots != null && i < steerPivots.Length && steerPivots[i] != null && spinPivots[i] != null)
                 {
-                    // Visual suspension travel: grounded wheels sit on the contact patch,
-                    // airborne wheels droop to the collider origin.
+                    // Visual suspension travel, smoothed: grounded wheels sit on the
+                    // contact patch, airborne wheels droop slightly past last contact.
+                    // Smoothing (instead of snapping to each physics hit) kills judder/bounce.
+                    float targetTravel;
                     if (wc.GetGroundHit(out var hit))
-                        steerPivots[i].position = hit.point + transform.up * wc.radius;
+                    {
+                        _lastTravel[i] = SuspensionTravel[i];
+                        targetTravel = SuspensionTravel[i];
+                    }
                     else
-                        steerPivots[i].position = wc.transform.position;
+                    {
+                        targetTravel = _lastTravel[i] + 0.06f;
+                    }
+                    float blend = 1f - Mathf.Exp(-14f * Time.deltaTime);
+                    _visualTravel[i] = Mathf.Lerp(_visualTravel[i], targetTravel, blend);
+                    steerPivots[i].position = wc.transform.position - wc.transform.up * _visualTravel[i];
                     steerPivots[i].localRotation = Quaternion.Euler(0f, steer, 0f);
                     spinPivots[i].localRotation = Quaternion.Euler(_spinDeg[i], 0f, 0f);
                 }
