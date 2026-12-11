@@ -9,7 +9,7 @@ namespace KareraSpec
     public class CarDef
     {
         public string id, name, tagline, rarity, brand, drive, bodyColor, accentColor, profile;
-        public float topSpeed, accel, brake, grip, fuelBurn, fuelCapacity, nitroBoost, mass, drift;
+        public float topSpeed, accel, brake, grip, nitroBoost, mass, drift;
         public float aeroDrag, downforce, cornerStiffness, peakSlip, understeerK;
         public int nitroCharges, idleRpm, redlineRpm, price;
 
@@ -147,7 +147,7 @@ namespace KareraSpec
         {
             return new[]
             {
-                new CarDef { id = "coupe", name = "White Coupe", tagline = "Fallback.", rarity = "Common", brand = "Clay", drive = "r", bodyColor = "#e8e2d4", accentColor = "#3f4a5a", topSpeed = 61, accel = 8.7f, brake = 26, grip = 1.1f, fuelBurn = 0.6f, fuelCapacity = 70, nitroCharges = 3, nitroBoost = 9, mass = 940, drift = 0.35f, idleRpm = 900, redlineRpm = 6500, profile = "everyday", aeroDrag = 0.00032f, downforce = 0.15f, cornerStiffness = 1, peakSlip = 0.16f, understeerK = 0.0012f, price = 0 },
+                new CarDef { id = "coupe", name = "White Coupe", tagline = "Fallback.", rarity = "Common", brand = "Clay", drive = "r", bodyColor = "#e8e2d4", accentColor = "#3f4a5a", topSpeed = 61, accel = 8.7f, brake = 26, grip = 1.1f, nitroCharges = 3, nitroBoost = 9, mass = 940, drift = 0.35f, idleRpm = 900, redlineRpm = 6500, profile = "everyday", aeroDrag = 0.00032f, downforce = 0.15f, cornerStiffness = 1, peakSlip = 0.16f, understeerK = 0.0012f, price = 0 },
             };
         }
 

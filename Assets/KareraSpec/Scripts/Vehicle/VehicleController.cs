@@ -9,7 +9,7 @@ namespace KareraSpec
     /// (extremum -> asymptote), motor/brake torque per wheel, per-wheel
     /// ABS/TCS modulation, split front/rear brake pedals
     /// (S = front, Space = rear, H = handbrake), aero drag + downforce,
-    /// nitro charges, fuel burn, and assists (B ABS, C TCS, V stability).
+    /// nitro charges, and assists (B ABS, C TCS, V stability).
     ///
     /// Wheel order everywhere: 0 = FL, 1 = FR, 2 = RL, 3 = RR.
     /// </summary>
@@ -45,8 +45,6 @@ namespace KareraSpec
         public float ThrottleInput => _throttle;
         public int NitroChargesLeft => _nitroCharges;
         public bool NitroActive => _nitroTime > 0f;
-        public float Fuel01 = 1f;
-        public bool FuelEnabled;
         public bool ControlsEnabled = true;
         public bool AbsOn => absOn;
         public bool TcsOn => tcsOn;
@@ -64,7 +62,7 @@ namespace KareraSpec
         float _rpm01, _throttle;
         float _grip = 1f, _aeroDrag, _downforce, _topSpeedLimit = 61f, _nitroBoostSpeed;
         int _redlineRpm = 6500, _maxNitroCharges = 3, _nitroCharges = 3;
-        float _nitroTime, _fuelBurnLps, _fuelCapacityL, _idleBurnLps = 0.02f;
+        float _nitroTime;
         bool _configured;
         bool _reversing;
         readonly float[] _spinDeg = new float[4];
@@ -103,8 +101,6 @@ namespace KareraSpec
             _nitroBoostSpeed = def.nitroBoost;
             _maxNitroCharges = Mathf.Max(0, def.nitroCharges);
             _nitroCharges = _maxNitroCharges;
-            _fuelBurnLps = def.fuelBurn;
-            _fuelCapacityL = def.fuelCapacity > 0 ? def.fuelCapacity : 70f;
             // Torque that reproduces the web car's launch acceleration in 1st gear.
             // (Kept near the traction cap below — excess torque just lights up the rear tyres.)
             engineTorqueNm = Mathf.Clamp(def.accel * tuning.AccelMult * massKg * wheelRadiusM
@@ -121,16 +117,10 @@ namespace KareraSpec
             gear = 1;
             _nitroCharges = _maxNitroCharges;
             _nitroTime = 0f;
-            Fuel01 = 1f;
             _reversing = false;
             _rpm01 = 0f;
             steerVisSmooth = 0f;
             for (int i = 0; i < _spinDeg.Length; i++) _spinDeg[i] = 0f;
-        }
-
-        public void Refuel(float amount01)
-        {
-            Fuel01 = Mathf.Clamp01(Fuel01 + amount01);
         }
 
         public void ConfigureWheels()
@@ -212,13 +202,7 @@ namespace KareraSpec
             float steerIn = Input.GetAxisRaw("Horizontal");
             bool nitroKey = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
 
-            // Fuel + nitro state.
-            if (FuelEnabled)
-            {
-                float burn = _idleBurnLps + _fuelBurnLps * throttle;
-                Fuel01 = Mathf.Clamp01(Fuel01 - burn * Time.fixedDeltaTime / Mathf.Max(_fuelCapacityL, 1f));
-                if (Fuel01 <= 0f) throttle = 0f;
-            }
+            // Nitro state.
             if (nitroKey && _nitroTime <= 0f && _nitroCharges > 0 && throttle > 0f)
             {
                 _nitroCharges--;
@@ -306,9 +290,16 @@ namespace KareraSpec
                 totalWheelTorque = Mathf.Min(totalWheelTorque, capTorque);
             }
 
-            float rearLinked = frontPedal > 0 ? 0.38f : 0.55f;
-            float frontBrakeForce = brakeDecel * massKg * 0.62f * frontPedal;
-            float rearBrakeForce = brakeDecel * massKg * rearLinked * (rearPedal ? 1f : frontPedal);
+            // Brake bias with per-axle traction caps. S = front axle (62% share),
+            // Space = rear axle only (38% share) — previously rear-only demanded
+            // 55% of a 25 m/s^2 demand (≈12 kN, ~3x rear tyre capacity), locking
+            // the rears and spinning the car when held through a turn. Capping
+            // each axle to its load x grip keeps the pedal near the limit instead
+            // of saturating it (ABS still trims the remainder).
+            float frontAxleMax = _grip * massKg * 9.81f * 0.58f;
+            float rearAxleMax = _grip * massKg * 9.81f * 0.42f;
+            float frontBrakeForce = Mathf.Min(brakeDecel * massKg * 0.62f * frontPedal, frontAxleMax);
+            float rearBrakeForce = Mathf.Min(brakeDecel * massKg * 0.38f * (rearPedal ? 1f : frontPedal), rearAxleMax);
 
             for (int i = 0; i < 4; i++)
             {
@@ -329,6 +320,10 @@ namespace KareraSpec
                 float handT = handbrake && !isFront ? 2200f * (massKg / 1200f) : 0f;
                 if (handbrake && !isFront) brakeT = Mathf.Max(brakeT, handT);
                 float pedalT = Mathf.Max(0f, brakeT - handT);
+                // ESC: while sliding, trim rear brake torque to restore rear lateral grip
+                // (the classic trail-braking spin guard). Handbrake is exempt — deliberate.
+                if (!isFront && stabilityOn && !handbrake && betaFactor > 0f)
+                    pedalT *= 1f - 0.55f * betaFactor;
                 // ABS: release past the longitudinal slip peak (handbrake bypasses it, like a real lever).
                 if (absOn && pedalT > 0 && wc.GetGroundHit(out var hit1) && hit1.forwardSlip < -0.22f)
                     pedalT *= 0.15f;

@@ -1,12 +1,13 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace KareraSpec
 {
     /// <summary>
     /// Karera Spec game flow in a single scene: menu/garage on the podium
     /// (track hidden, like the web hub), countdown, spline race with bots,
-    /// laps, fuel/pit lane, positions and economy payouts, pause and results.
+    /// laps, positions and economy payouts, pause and results.
     /// Local profile (PlayerPrefs) with the web economy rules.
     /// </summary>
     public class GameManager : MonoBehaviour
@@ -60,7 +61,6 @@ namespace KareraSpec
         int _finalPlace = 1;
         bool _playerFinished;
         bool _paidOut;
-        bool _inPitZone;
         float _farTimer;
         bool _farWarned;
         readonly List<bool> _botFinished = new List<bool>();
@@ -209,6 +209,7 @@ namespace KareraSpec
         public void GoMenu()
         {
             Time.timeScale = 1f;
+            DeselectUI();
             _state = State.Menu;
             CleanupBots();
             if (_trackBuilder != null) _trackBuilder.SetVisible(false);
@@ -341,6 +342,7 @@ namespace KareraSpec
         {
             if (_state != State.Paused) return;
             Time.timeScale = 1f;
+            DeselectUI();
             _state = _stateBeforePause;
             _ui.ShowPause(false);
         }
@@ -380,6 +382,7 @@ namespace KareraSpec
         public void StartRace(bool isRace)
         {
             IsRaceMode = isRace;
+            DeselectUI();
             Time.timeScale = 1f;
             CleanupBots();
             if (_playerBuilt != null) { _playerBuilt.Dispose(); _playerBuilt = null; }
@@ -416,7 +419,6 @@ namespace KareraSpec
             if (_playerBuilt.Controller != null)
             {
                 _playerBuilt.Controller.ControlsEnabled = false;
-                _playerBuilt.Controller.FuelEnabled = isRace;
                 _playerBuilt.Controller.ResetRaceState();
                 var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
                 if (rb != null) rb.isKinematic = true;
@@ -448,7 +450,6 @@ namespace KareraSpec
             _finalPlace = TotalRacers;
             _playerFinished = false;
             _paidOut = false;
-            _inPitZone = false;
             _farTimer = 0f;
             _farWarned = false;
             RaceTimeSec = 0f;
@@ -609,21 +610,13 @@ namespace KareraSpec
             }
             PlayerPlace = Mathf.Clamp(place, 1, TotalRacers);
 
-            // Pit lane refuel (simplified: right-edge lane zone inside the pit distance window).
-            var ctrl = PlayerCtrl;
-            if (ctrl.FuelEnabled && CurrentProfile.Def.pits != null && CurrentProfile.Def.pits.Length > 0)
-            {
-                var pit = CurrentProfile.Def.pits[0];
-                var fr = CurrentProfile.FrameAt(s);
-                bool inZone = s >= pit.start && s <= pit.end && Mathf.Abs(lateral) > fr.HalfWidth * 0.95f;
-                if (inZone && !(ctrl.SpeedMs > pit.speedLimit + 8f))
-                {
-                    ctrl.Refuel(dt * 0.22f);
-                    if (!_inPitZone) _ui.Notify("Refuelling…");
-                    _inPitZone = true;
-                }
-                else _inPitZone = false;
-            }
+        }
+
+        // Clear UI selection so gameplay keys (especially Space) can never
+        // re-trigger a menu button that was clicked earlier.
+        static void DeselectUI()
+        {
+            if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
         }
 
         void PauseGame()
@@ -689,7 +682,7 @@ namespace KareraSpec
                         if (rb != null) rb.isKinematic = false;
                         if (_playerBuilt.Controller != null) _playerBuilt.Controller.ControlsEnabled = true;
                     }
-                    _ui.Notify(IsRaceMode ? "Race on — 3 laps" : "Free drive — no laps, no fuel stops");
+                    _ui.Notify(IsRaceMode ? "Race on — 3 laps" : "Free drive — no laps");
                 }
             }
             else if (_state == State.Racing)

@@ -47,7 +47,7 @@ namespace KareraSpec
 
         GameObject _menuPanel, _garagePanel, _hudPanel, _pausePanel, _resultsPanel, _helpPanel;
         Text _menuProfile, _menuCar, _garageTitle, _garageStats, _garageMsg, _notifyText, _countdownText;
-        Text _hudInfo, _hudTime, _hudSpeed, _hudGear, _hudAssists, _hudFuelText, _hudNitroText;
+        Text _hudInfo, _hudTime, _hudSpeed, _hudGear, _hudAssists, _hudNitroText;
         Text _resultsText, _resetButtonLabel;
         Button _garagePrimaryButton, _resetButton;
         readonly Button[] _upgradeButtons = new Button[3];
@@ -55,7 +55,7 @@ namespace KareraSpec
         readonly Button[] _trackButtons = new Button[3];
         readonly Text[] _trackLabels = new Text[3];
         Button _modeRaceButton, _modeFreeButton;
-        RectTransform _rpmFill, _fuelFill, _minimapRect;
+        RectTransform _rpmFill, _minimapRect;
         RawImage _minimapRaw;
         readonly List<RectTransform> _mapDots = new List<RectTransform>();
         float _notifyUntil;
@@ -223,7 +223,7 @@ namespace KareraSpec
 
             _helpPanel = At(root.transform, "HelpPanel", C, C, Vector2.zero, new Vector2(700, 470), PanelDark).gameObject;
             TxtAt(_helpPanel.transform,
-                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — rear brake\nA / D — steer\nShift — nitro\nH — handbrake\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — mute\n\nRace: 3 laps, 5 rivals. Watch fuel — pit lane refuels.\nGarage: buy cars and upgrades with race credits.",
+                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — rear brake\nA / D — steer\nShift — nitro\nH — handbrake\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — mute\n\nRace: 3 laps, 5 rivals.\nGarage: buy cars and upgrades with race credits.",
                 19, TextAnchor.UpperLeft, Txt, TL, new Vector2(28, -18), new Vector2(644, 350));
             BtnAt(_helpPanel.transform, "CLOSE", ToggleHelp, BL, new Vector2(230, 18), new Vector2(240, 44), Accent, 20);
             _helpPanel.SetActive(false);
@@ -293,15 +293,11 @@ namespace KareraSpec
             _hudInfo = TxtAt(tl, "", 26, TextAnchor.MiddleLeft, Txt, TL, new Vector2(16, -10), new Vector2(398, 40), true);
             _hudTime = TxtAt(tl, "", 19, TextAnchor.UpperLeft, TxtDim, TL, new Vector2(16, -56), new Vector2(398, 62));
 
-            var tr = At(root.transform, "TopRight", TR, TR, new Vector2(-24, -24), new Vector2(240, 306), new Color(0.05f, 0.06f, 0.09f, 0.62f));
+            var tr = At(root.transform, "TopRight", TR, TR, new Vector2(-24, -24), new Vector2(240, 248), new Color(0.05f, 0.06f, 0.09f, 0.62f));
             _minimapRect = tr;
-            var mm = At(tr, "Minimap", C, C, new Vector2(0, 56), new Vector2(200, 200));
+            var mm = At(tr, "Minimap", C, C, Vector2.zero, new Vector2(200, 200));
             _minimapRaw = mm.gameObject.AddComponent<RawImage>();
             _minimapRaw.raycastTarget = false;
-            _hudFuelText = TxtAt(tr, "", 16, TextAnchor.MiddleLeft, Txt, BL, new Vector2(16, 26), new Vector2(208, 24));
-            var fuelBg = At(tr, "FuelBg", BL, BL, new Vector2(16, 8), new Vector2(208, 12), new Color(0.2f, 0.2f, 0.22f, 0.9f));
-            _fuelFill = At(fuelBg, "Fill", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(208, 12), new Color(0.95f, 0.65f, 0.2f));
-            _fuelFill.pivot = new Vector2(0f, 0.5f);
 
             var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 196), new Color(0.05f, 0.06f, 0.09f, 0.62f));
             _hudGear = TxtAt(br, "", 26, TextAnchor.MiddleRight, Accent, TR, new Vector2(-16, -14), new Vector2(140, 44), true);
@@ -558,12 +554,6 @@ namespace KareraSpec
             if (_hudAssists != null)
                 _hudAssists.text = $"ABS {(c.AbsOn ? "ON" : "OFF")} · TCS {(c.TcsOn ? "ON" : "OFF")} · ESC {(c.StabilityOn ? "ON" : "OFF")} · {(c.ManualGears ? "MANUAL" : "AUTO")}";
             if (_hudNitroText != null) _hudNitroText.text = c.NitroActive ? "NITRO >>" : $"NITRO x{c.NitroChargesLeft}";
-            if (_hudFuelText != null)
-            {
-                _hudFuelText.text = c.FuelEnabled ? $"FUEL {Mathf.RoundToInt(c.Fuel01 * 100)}%" : "";
-                if (_fuelFill != null)
-                    _fuelFill.localScale = new Vector3(Mathf.Clamp01(c.Fuel01), 1f, 1f);
-            }
             if (_mapDots.Count > 0 && m.PlayerRoot != null)
             {
                 PlaceDot(0, m.PlayerRoot.position);
