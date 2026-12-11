@@ -72,6 +72,7 @@ namespace KareraSpec
         readonly float[] _lastTravel = new float[4];
         float _betaFactor;
         float _handbrakeTimer;
+        bool _counterSteering;
 
         void EnsureComponents()
         {
@@ -250,23 +251,28 @@ namespace KareraSpec
             float speed = rb.linearVelocity.magnitude;
 
             // Slide angle (beta) for stability assist + ESC cuts, computed before steering.
+            // Raw beta is always computed (even with handbrake) so countersteer lock can use it.
+            Vector3 localVelEarly = transform.InverseTransformDirection(rb.linearVelocity);
+            float betaEarly = Mathf.Atan2(localVelEarly.x, Mathf.Max(Mathf.Abs(localVelEarly.z), 1f));
+            float betaRawDeg = Mathf.Abs(betaEarly) * Mathf.Rad2Deg;
             float betaFactor = 0f;
             if (stabilityOn && !handbrake)
-            {
-                Vector3 localVelEarly = transform.InverseTransformDirection(rb.linearVelocity);
-                float betaEarly = Mathf.Atan2(localVelEarly.x, Mathf.Max(Mathf.Abs(localVelEarly.z), 1f));
                 betaFactor = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
-            }
             _betaFactor = betaFactor;
+            _counterSteering = inp.Steer * rb.angularVelocity.y < -0.05f;
             // ESC grace window just after handbrake release so countersteering can recover the slide.
             if (handbrake) _handbrakeTimer = 1.2f;
             else _handbrakeTimer = Mathf.Max(0f, _handbrakeTimer - Time.fixedDeltaTime);
             float escFactor = _handbrakeTimer > 0f ? betaFactor * 0.35f : betaFactor;
+            if (_counterSteering) escFactor *= 0.5f; // driver is actively catching it — assists step back
 
             // Speed-sensitive steering lock (falls off fast) + Ackermann split.
             // Extra lock while sliding gives countersteer room to catch the car.
             float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + speed * 0.14f));
-            if (betaFactor > 0.3f) lockDeg *= 1.25f;
+            // Countersteer lock: allow steering angle comparable to the slide angle
+            // (capped at full low-speed lock) so front tyres can align with velocity.
+            if (betaRawDeg > 14f)
+                lockDeg = Mathf.Max(lockDeg, Mathf.Min(config.maxSteerLowDeg, betaRawDeg * 0.85f));
             float steerAngle = inp.Steer * lockDeg;
             SetSteer(wheels[0], steerAngle * (1f + config.ackermann));
             SetSteer(wheels[1], steerAngle * (1f - config.ackermann));
@@ -412,7 +418,7 @@ namespace KareraSpec
                 // progressively so the car holds a controllable angle (and recovers
                 // smoothly as beta drops) instead of snapping grip on/off.
                 if (i >= 2 && drive == Drivetrain.Rear && _betaFactor > 0.3f && speed > 7f)
-                    sideExt *= 1f - 0.28f * _betaFactor;
+                    sideExt *= 1f - (_counterSteering ? 0.10f : 0.28f) * _betaFactor; // restore rear grip while catching the slide
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;

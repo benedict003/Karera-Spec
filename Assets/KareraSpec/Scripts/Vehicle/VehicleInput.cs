@@ -35,6 +35,10 @@ namespace KareraSpec
             float dt = Time.deltaTime;
             float steerTarget = Input.GetAxisRaw("Horizontal");
             float rate = Mathf.Approximately(steerTarget, 0f) ? steerReturnRate : steerResponseRate;
+            // Countersteering must snap across centre fast — recovery windows are fractions of a second.
+            if (!Mathf.Approximately(steerTarget, 0f) && !Mathf.Approximately(State.Steer, 0f)
+                && Mathf.Sign(steerTarget) != Mathf.Sign(State.Steer))
+                rate = steerResponseRate * 2.6f;
             float steer = Mathf.MoveTowards(State.Steer, steerTarget, rate * dt);
 
             State = new VehicleInputState
