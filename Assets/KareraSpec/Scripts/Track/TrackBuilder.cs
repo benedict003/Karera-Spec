@@ -320,8 +320,10 @@ namespace KareraSpec
                     Quad(vDash, tDash, P(f0, -0.05f, 0.05f), P(f1, -0.05f, 0.05f), P(f1, 0.05f, 0.05f), P(f0, 0.05f, 0.05f));
             }
             var white = Mat(new Color(0.93f, 0.92f, 0.87f), true);
-            MeshObj("KerbsA", vA, tA, Mat(pal.KerbA(), true), false);
-            MeshObj("KerbsB", vB, tB, Mat(pal.KerbB(), true), false);
+            // Kerbs carry colliders: otherwise wheels crossing the road edge fall
+            // into the uncovered strip between road mesh and terrain mesh.
+            MeshObj("KerbsA", vA, tA, Mat(pal.KerbA(), true), true);
+            MeshObj("KerbsB", vB, tB, Mat(pal.KerbB(), true), true);
             MeshObj("EdgeLines", vLine, tLine, white, false);
             MeshObj("CentreDashes", vDash, tDash, white, false);
         }
@@ -352,7 +354,9 @@ namespace KareraSpec
 
         void BuildTerrain(PaletteDef pal)
         {
-            float[] extras = { 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f };
+            // Extra columns at -1.2/-2.4 m (inside the kerb edge, tucked under the road
+            // mesh) overlap the road/kerb colliders so there is never a gap at the edge.
+            float[] extras = { 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
             var verts = new List<Vector3>();
             var cols = new List<Color>();
             var tris = new List<int>();
@@ -494,7 +498,7 @@ namespace KareraSpec
                 var f1 = Profile.FrameAt(s + 2f);
                 Quad(v, t, P(f0, 1.18f, 0.03f), P(f1, 1.18f, 0.03f), P(f1, 2.5f, 0.03f), P(f0, 2.5f, 0.03f));
             }
-            MeshObj("PitLane", v, t, Mat(new Color(0.28f, 0.28f, 0.3f), true), false);
+            MeshObj("PitLane", v, t, Mat(new Color(0.28f, 0.28f, 0.3f), true), true);
         }
 
         void BuildStartLine(TrackDef def, PaletteDef pal)
