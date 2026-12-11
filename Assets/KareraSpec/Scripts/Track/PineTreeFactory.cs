@@ -1,0 +1,166 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace KareraSpec
+{
+    public class PineVariant
+    {
+        public Mesh Trunk;
+        public Mesh Foliage;
+    }
+
+    /// <summary>
+    /// Procedural pine trees with real topology (not blob spheres):
+    /// tapered, slightly bent trunks; brown branch sticks radiating at each
+    /// tier; jagged-rim foliage cone tiers decreasing to an apex.
+    /// Meshes are flat-shaded (duplicated verts per triangle) and shared
+    /// across all instances — 3 variants, randomly scaled/rotated per tree.
+    /// </summary>
+    public static class PineTreeFactory
+    {
+        static PineVariant[] _variants;
+
+        public static PineVariant[] GetVariants()
+        {
+            if (_variants != null) return _variants;
+            _variants = new[]
+            {
+                BuildVariant(11, 6.2f, 7, 1.9f),
+                BuildVariant(47, 5.2f, 6, 1.6f),
+                BuildVariant(83, 7.0f, 8, 2.1f),
+            };
+            return _variants;
+        }
+
+        static Mesh BuildMesh(string name, List<Vector3> verts)
+        {
+            var idx = new List<int>(verts.Count);
+            for (int i = 0; i < verts.Count; i++) idx.Add(i);
+            var m = new Mesh { name = name };
+            m.SetVertices(verts);
+            m.SetTriangles(idx, 0);
+            m.RecalculateNormals(); // flat facets (verts duplicated per triangle)
+            return m;
+        }
+
+        static void Tri(List<Vector3> v, Vector3 a, Vector3 b, Vector3 c) { v.Add(a); v.Add(b); v.Add(c); }
+
+        static void Quad(List<Vector3> v, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            Tri(v, a, b, c);
+            Tri(v, a, c, d);
+        }
+
+        static void AddBranch(List<Vector3> trunk, Vector3 start, Vector3 end, float r0, float r1)
+        {
+            Vector3 axis = (end - start).normalized;
+            Vector3 side1 = Vector3.Cross(axis, Vector3.up);
+            if (side1.sqrMagnitude < 0.01f) side1 = Vector3.Cross(axis, Vector3.right);
+            side1.Normalize();
+            Vector3 side2 = Vector3.Cross(axis, side1).normalized;
+            Vector3[] dirs = { side1, side2, -side1, -side2 };
+            for (int k = 0; k < 4; k++)
+            {
+                int k2 = (k + 1) % 4;
+                Quad(trunk,
+                    start + dirs[k] * r0, start + dirs[k2] * r0,
+                    end + dirs[k2] * r1, end + dirs[k] * r1);
+            }
+        }
+
+        static PineVariant BuildVariant(int seed, float height, int tiers, float maxRadius)
+        {
+            var rng = new System.Random(seed);
+            var trunk = new List<Vector3>();
+            var fol = new List<Vector3>();
+            float trunkH = height * 0.62f;
+            float bendPhase = seed * 0.37f;
+
+            Vector3 Bend(float t)
+            {
+                return new Vector3(
+                    Mathf.Sin(t * 1.6f + bendPhase) * 0.14f * t,
+                    trunkH * t,
+                    Mathf.Cos(t * 1.3f + bendPhase) * 0.08f * t);
+            }
+
+            // Tapered trunk with a slight bend.
+            const int radial = 7;
+            const int rings = 4;
+            for (int r = 0; r < rings; r++)
+            {
+                float t0 = (float)r / rings, t1 = (float)(r + 1) / rings;
+                float rad0 = Mathf.Lerp(0.17f, 0.05f, t0) * (height / 6f);
+                float rad1 = Mathf.Lerp(0.17f, 0.05f, t1) * (height / 6f);
+                Vector3 c0 = Bend(t0), c1 = Bend(t1);
+                for (int j = 0; j < radial; j++)
+                {
+                    float a0 = j * Mathf.PI * 2f / radial;
+                    float a1 = (j + 1) * Mathf.PI * 2f / radial;
+                    Vector3 p00 = c0 + new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a0)) * rad0;
+                    Vector3 p01 = c0 + new Vector3(Mathf.Cos(a1), 0f, Mathf.Sin(a1)) * rad0;
+                    Vector3 p10 = c1 + new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a0)) * rad1;
+                    Vector3 p11 = c1 + new Vector3(Mathf.Cos(a1), 0f, Mathf.Sin(a1)) * rad1;
+                    Quad(trunk, p00, p10, p11, p01);
+                }
+            }
+
+            // Foliage tiers with jagged rims + brown branch sticks.
+            const int segs = 13;
+            var lastTopRing = new List<Vector3>();
+            float tierH = height * 0.16f;
+            for (int t = 0; t < tiers; t++)
+            {
+                float tf = tiers == 1 ? 0f : t / (float)(tiers - 1);
+                float tierY = trunkH * (0.34f + 0.60f * tf);
+                float tierR = Mathf.Lerp(maxRadius, 0.38f, tf);
+                Vector3 centreBase = Bend(tierY / trunkH);
+
+                // Branch sticks radiating from the trunk under this tier.
+                for (int b = 0; b < 6; b++)
+                {
+                    float ang = b * Mathf.PI * 2f / 6f + (float)rng.NextDouble() * 0.5f;
+                    Vector3 end = centreBase + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * (tierR * 0.92f);
+                    end.y = tierY - 0.18f;
+                    AddBranch(trunk, centreBase + new Vector3(0f, 0.05f, 0f), end, 0.045f, 0.015f);
+                }
+
+                var bot = new List<Vector3>();
+                var top = new List<Vector3>();
+                var inner = new List<Vector3>();
+                for (int j = 0; j < segs; j++)
+                {
+                    float ang = j * Mathf.PI * 2f / segs;
+                    float jag = (j % 2 == 0 ? 0.86f : 1.10f) * (0.92f + (float)rng.NextDouble() * 0.16f);
+                    float br = tierR * jag;
+                    bot.Add(centreBase + new Vector3(Mathf.Cos(ang) * br, (float)rng.NextDouble() * 0.10f - 0.05f, Mathf.Sin(ang) * br));
+                    float angT = ang + Mathf.PI / segs;
+                    float tr2 = tierR * 0.40f * (0.9f + (float)rng.NextDouble() * 0.2f);
+                    top.Add(centreBase + new Vector3(Mathf.Cos(angT) * tr2, tierH, Mathf.Sin(angT) * tr2));
+                    inner.Add(centreBase + new Vector3(Mathf.Cos(ang) * br * 0.5f, -0.14f, Mathf.Sin(ang) * br * 0.5f));
+                }
+                for (int j = 0; j < segs; j++)
+                {
+                    int j1 = (j + 1) % segs;
+                    Quad(fol, bot[j], top[j], top[j1], bot[j1]);       // outer skirt, outward-facing
+                    Quad(fol, bot[j], inner[j], inner[j1], bot[j1]);  // underside
+                }
+                lastTopRing = top;
+            }
+
+            // Apex cone to the tip.
+            Vector3 tip = Bend(1f) + new Vector3(0f, height - trunkH, 0f);
+            for (int j = 0; j < segs; j++)
+            {
+                int j1 = (j + 1) % segs;
+                Tri(fol, lastTopRing[j], tip, lastTopRing[j1]);
+            }
+
+            return new PineVariant
+            {
+                Trunk = BuildMesh($"PineTrunk{seed}", trunk),
+                Foliage = BuildMesh($"PineFoliage{seed}", fol),
+            };
+        }
+    }
+}

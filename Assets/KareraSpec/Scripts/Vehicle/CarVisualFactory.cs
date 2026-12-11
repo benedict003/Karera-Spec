@@ -12,6 +12,8 @@ namespace KareraSpec
         public Transform[] SpinPivots;
         public Vector3[] WheelPositions;
         public float WheelRadius = 0.32f;
+        public Vector3 BodyColliderSize = new Vector3(1.8f, 0.5f, 4.4f);
+        public Vector3 BodyColliderCenter = new Vector3(0f, 0.58f, 0f);
         public readonly List<Material> Materials = new List<Material>();
 
         public void SetWheelVisual(int i, float steerDeg, float spinDeg)
@@ -64,6 +66,11 @@ namespace KareraSpec
 
             if (drivable)
             {
+                // Chassis box collider: real body collisions (trees, rocks, poles).
+                // WheelColliders alone don't collide with the world as a body.
+                var bodyCol = root.AddComponent<BoxCollider>();
+                bodyCol.size = built.BodyColliderSize;
+                bodyCol.center = built.BodyColliderCenter;
                 var colliders = new WheelCollider[4];
                 for (int i = 0; i < 4; i++)
                 {
@@ -161,6 +168,9 @@ namespace KareraSpec
             float s = target / len;
             if (Mathf.Abs(s - 1f) > 0.001f) model.transform.localScale = Vector3.one * s;
             Recenter();
+            var finalBounds = BoundsOf(bodyRenderers);
+            built.BodyColliderSize = new Vector3(finalBounds.size.x * 0.92f, 0.5f, finalBounds.size.z * 0.94f);
+            built.BodyColliderCenter = new Vector3(0f, 0.6f, 0f);
 
             // Paint: replace Paint_* material slots on body renderers (two-tone models keep their dark paint;
             // dominant light paint follows the custom colour).
@@ -225,6 +235,8 @@ namespace KareraSpec
             float track = W * 0.90f;
             float R = 0.32f;
             built.WheelRadius = R;
+            built.BodyColliderSize = new Vector3(W, 0.5f, L * 0.94f);
+            built.BodyColliderCenter = new Vector3(0f, 0.58f, 0f);
 
             var paintMat = MatUtil.Create(paint, 0.15f, 0.55f);
             var accentMat = MatUtil.Create(def.AccentColor(), 0.2f, 0.5f);

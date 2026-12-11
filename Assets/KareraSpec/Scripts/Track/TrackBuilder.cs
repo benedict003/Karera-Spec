@@ -563,9 +563,9 @@ namespace KareraSpec
             var trunkMat = Mat(new Color(0.38f, 0.27f, 0.18f));
             var leafMats = new[]
             {
-                Mat(def.theme == "peaks" ? new Color(0.16f, 0.36f, 0.19f) : new Color(0.24f, 0.48f, 0.22f)),
-                Mat(def.theme == "peaks" ? new Color(0.20f, 0.42f, 0.21f) : new Color(0.32f, 0.55f, 0.26f)),
-                Mat(def.theme == "canyon" ? new Color(0.42f, 0.48f, 0.24f) : new Color(0.20f, 0.44f, 0.28f)),
+                Mat(def.theme == "peaks" ? new Color(0.16f, 0.36f, 0.19f) : new Color(0.24f, 0.48f, 0.22f), true),
+                Mat(def.theme == "peaks" ? new Color(0.20f, 0.42f, 0.21f) : new Color(0.32f, 0.55f, 0.26f), true),
+                Mat(def.theme == "canyon" ? new Color(0.42f, 0.48f, 0.24f) : new Color(0.20f, 0.44f, 0.28f), true),
             };
             var bushMat = Mat(new Color(0.22f, 0.42f, 0.2f));
             var rockMat = Mat(new Color(0.55f, 0.44f, 0.36f));
@@ -586,7 +586,10 @@ namespace KareraSpec
                 return p;
             }
 
-            // Trees: alternating sides so both verges fill evenly.
+            // Pines: procedural tiered-branch trees (shared variant meshes), alternating
+            // sides so both verges fill evenly. Trunk capsule collides; TreeFall topples
+            // the tree and slows the car by up to 20 mph on a solid hit.
+            var pineVariants = PineTreeFactory.GetVariants();
             for (int i = 0; i < 190; i++)
             {
                 float s = (float)rng.NextDouble() * Profile.Length;
@@ -596,28 +599,29 @@ namespace KareraSpec
                 if (InPitLane(s, side, extra)) continue;
                 float offAbs = f.HalfWidth * 1.18f + extra;
                 var pos = GroundPos(f, side, offAbs, s, out float gy);
-                float treeScale = 0.85f + (float)rng.NextDouble() * 0.6f;
-                var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                trunk.name = "TreeTrunk"; // collider kept: solid trunk
-                trunk.transform.SetParent(group.transform, false);
-                trunk.transform.position = pos + Vector3.up * (1.15f * treeScale - 0.08f);
-                trunk.transform.localScale = new Vector3(0.26f * treeScale, 1.15f * treeScale, 0.26f * treeScale);
-                trunk.GetComponent<MeshRenderer>().sharedMaterial = trunkMat;
-                var leafMat = leafMats[rng.Next(leafMats.Length)];
-                var canopyLow = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                canopyLow.name = "Canopy";
-                canopyLow.transform.SetParent(group.transform, false);
-                canopyLow.transform.position = pos + Vector3.up * (2.7f * treeScale);
-                canopyLow.transform.localScale = new Vector3(2.3f, 1.9f, 2.3f) * treeScale;
-                canopyLow.GetComponent<MeshRenderer>().sharedMaterial = leafMat;
-                var cc = canopyLow.GetComponent<Collider>(); if (cc != null) Destroy(cc);
-                var canopyTop = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                canopyTop.name = "CanopyTop";
-                canopyTop.transform.SetParent(group.transform, false);
-                canopyTop.transform.position = pos + Vector3.up * (3.9f * treeScale);
-                canopyTop.transform.localScale = new Vector3(1.5f, 1.5f, 1.5f) * treeScale;
-                canopyTop.GetComponent<MeshRenderer>().sharedMaterial = leafMat;
-                var ct = canopyTop.GetComponent<Collider>(); if (ct != null) Destroy(ct);
+                float treeScale = 0.8f + (float)rng.NextDouble() * 0.7f;
+                var variant = pineVariants[rng.Next(pineVariants.Length)];
+                var treeRoot = new GameObject("PineTree");
+                treeRoot.transform.SetParent(group.transform, false);
+                treeRoot.transform.position = pos - Vector3.up * 0.06f;
+                treeRoot.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                treeRoot.transform.localScale = Vector3.one * treeScale;
+                var trunkGo = new GameObject("TrunkMesh");
+                trunkGo.transform.SetParent(treeRoot.transform, false);
+                trunkGo.AddComponent<MeshFilter>().sharedMesh = variant.Trunk;
+                trunkGo.AddComponent<MeshRenderer>().sharedMaterial = trunkMat;
+                var folGo = new GameObject("FoliageMesh");
+                folGo.transform.SetParent(treeRoot.transform, false);
+                folGo.AddComponent<MeshFilter>().sharedMesh = variant.Foliage;
+                folGo.AddComponent<MeshRenderer>().sharedMaterial = leafMats[rng.Next(leafMats.Length)];
+                var colGo = new GameObject("TrunkCollider");
+                colGo.transform.SetParent(treeRoot.transform, false);
+                colGo.transform.localPosition = Vector3.up * 1.0f;
+                var cap = colGo.AddComponent<CapsuleCollider>();
+                cap.radius = 0.16f;
+                cap.height = 2.2f;
+                var fall = colGo.AddComponent<TreeFall>();
+                fall.treeHeight = 6.2f * treeScale;
             }
 
             // Boulders: solid, sunk into the terrain surface.
