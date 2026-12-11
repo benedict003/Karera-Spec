@@ -340,7 +340,7 @@ namespace KareraSpec
         /// <summary>Shaped roadside ground height: matches road elevation at the kerb,
         /// rolls gently mid-shoulder, and settles to the far ground plane by ~70 m out.
         /// Used by both the terrain mesh and prop placement so nothing floats or sinks.</summary>
-        float TerrainHeightAt(TrackFrame f, float signedOffset, float s)
+        public float TerrainHeightAt(TrackFrame f, float signedOffset, float s)
         {
             float edge = f.HalfWidth * 1.18f;
             float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
@@ -394,10 +394,13 @@ namespace KareraSpec
                 var f0 = Profile.FrameAt(s0);
                 var f1 = Profile.FrameAt(s1);
                 float edge0 = f0.HalfWidth * 1.18f, edge1 = f1.HalfWidth * 1.18f;
+                // Columns must run strictly left->right so every triangle winds upward.
+                // (The previous order flipped the left shoulder faces downward — no
+                // collision from above there, and the car fell through to under the road.)
                 var offs0 = new List<float>();
                 var offs1 = new List<float>();
-                for (int k = extras.Length - 1; k >= 0; k--) { offs0.Add(-(edge0 + extras[k])); offs1.Add(-(edge1 + extras[k])); }
-                for (int k = 0; k < extras.Length; k++) { offs0.Add(edge0 + extras[k]); offs1.Add(edge1 + extras[k]); }
+                for (int k = 0; k < extras.Length; k++) { offs0.Add(-(edge0 + extras[k])); offs1.Add(-(edge1 + extras[k])); }
+                for (int k = extras.Length - 1; k >= 0; k--) { offs0.Add(edge0 + extras[k]); offs1.Add(edge1 + extras[k]); }
                 for (int j = 0; j < offs0.Count - 1; j++)
                 {
                     QuadC(

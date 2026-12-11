@@ -545,6 +545,15 @@ namespace KareraSpec
             _lastClosestS = s;
             _playerDistance += delta;
 
+            // Underground recovery: if the car somehow ended up well below the
+            // expected road/terrain surface at its position, return it to the road.
+            if (_trackBuilder != null)
+            {
+                var frAtS = CurrentProfile.FrameAt(s);
+                float expectedY = _trackBuilder.TerrainHeightAt(frAtS, lateral, s);
+                if (pos.y < expectedY - 2.5f) { RespawnPlayer("Returned to the road"); return; }
+            }
+
             // Open map with a safety net: no walls or edges anywhere, but if you
             // get far from the centreline you are returned to the road.
             float absLat = Mathf.Abs(lateral);
