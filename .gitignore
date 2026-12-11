@@ -1,17 +1,26 @@
-node_modules/
-dist/
-.vite/
-*.local
-.DS_Store
-Thumbs.db
-.env
-.env.*
-!.env.example
-blender/*.blend1
-blender/tmp/
-*.log
+# Unity generated
+Library/
+Temp/
+Obj/
+Build/
+Builds/
+Logs/
+UserSettings/
 
-__pycache__/
-*.pyc
-
-data/
+# IDE / misc
+.vs/
+.idea/
+*.csproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+sysinfo.txt
+*.apk
+*.unitypackage
+*.DS_Store

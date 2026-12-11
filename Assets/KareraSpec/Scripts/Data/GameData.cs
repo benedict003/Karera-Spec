@@ -1,0 +1,182 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace KareraSpec
+{
+    /// <summary>One catalogue car. Field names mirror shared/src/cars.ts + price from economy.ts.</summary>
+    [Serializable]
+    public class CarDef
+    {
+        public string id, name, tagline, rarity, brand, drive, bodyColor, accentColor, profile;
+        public float topSpeed, accel, brake, grip, fuelBurn, fuelCapacity, nitroBoost, mass, drift;
+        public float aeroDrag, downforce, cornerStiffness, peakSlip, understeerK;
+        public int nitroCharges, idleRpm, redlineRpm, price;
+
+        public Color BodyColor() => GameData.Hex(bodyColor, Color.white);
+        public Color AccentColor() => GameData.Hex(accentColor, Color.gray);
+    }
+
+    [Serializable]
+    public class TrackPointDef { public float x, z, elevation, widthScale; }
+
+    [Serializable]
+    public class PitDef { public float start, end, side, speedLimit, entryRamp; }
+
+    [Serializable]
+    public class PaletteDef
+    {
+        public float[] sky, fog, ground, road, kerbA, kerbB, accent;
+        public Color Sky() => GameData.Pal(sky);
+        public Color Fog() => GameData.Pal(fog);
+        public Color Ground() => GameData.Pal(ground);
+        public Color Road() => GameData.Pal(road);
+        public Color KerbA() => GameData.Pal(kerbA);
+        public Color KerbB() => GameData.Pal(kerbB);
+        public Color Accent() => GameData.Pal(accent);
+    }
+
+    [Serializable]
+    public class TrackDef
+    {
+        public string id, name, theme;
+        public int laps, propSeed, musicKey, difficulty;
+        public float halfWidth, aiLine;
+        public TrackPointDef[] points;
+        public PitDef[] pits;
+        public PaletteDef palette;
+    }
+
+    [Serializable] public class CarsFile { public int startingMoney; public CarDef[] cars; }
+    [Serializable] public class TracksFile { public TrackDef[] tracks; }
+
+    /// <summary>Money rules ported from shared/src/economy.ts (single source of truth there).</summary>
+    public static class Economy
+    {
+        public const int UpgradeMax = 5;
+        public const int RaceBaseReward = 250;
+        public const int DnfReward = 100;
+        public const int MinPlaceBonus = 200;
+        static readonly int[] PlaceBonus = { 750, 500, 375, 300, 250, 250 };
+
+        public static int RacePayout(int place, bool finished)
+        {
+            if (!finished) return DnfReward;
+            int p = Mathf.Clamp(place, 1, 99);
+            return RaceBaseReward + (p - 1 < PlaceBonus.Length ? PlaceBonus[p - 1] : MinPlaceBonus);
+        }
+
+        public static int UpgradeCost(string kind, int level)
+        {
+            int baseCost = kind == "engine" ? 6000 : kind == "tires" ? 4500 : 5000;
+            return baseCost * (level + 1);
+        }
+
+        public static string FormatCredits(int amount)
+        {
+            return amount.ToString("N0");
+        }
+    }
+
+    /// <summary>Loads Resources/Data/cars.json + tracks.json (canonical data files in Resources/Data).</summary>
+    public static class GameData
+    {
+        public static CarDef[] Cars = Array.Empty<CarDef>();
+        public static TrackDef[] Tracks = Array.Empty<TrackDef>();
+        public static int StartingMoney = 9000;
+        static bool _loaded;
+
+        public static void Load()
+        {
+            if (_loaded) return;
+            _loaded = true;
+            Cars = FallbackCars();
+            Tracks = FallbackTracks();
+            var carsText = Resources.Load<TextAsset>("Data/cars");
+            if (carsText != null)
+            {
+                try
+                {
+                    var f = JsonUtility.FromJson<CarsFile>(carsText.text);
+                    if (f?.cars != null && f.cars.Length > 0) { Cars = f.cars; StartingMoney = f.startingMoney > 0 ? f.startingMoney : 9000; }
+                }
+                catch (Exception e) { Debug.LogError($"GameData: cars.json failed to parse: {e.Message}"); }
+            }
+            else Debug.LogError("GameData: Resources/Data/cars.json missing from the project.");
+            var tracksText = Resources.Load<TextAsset>("Data/tracks");
+            if (tracksText != null)
+            {
+                try
+                {
+                    var f = JsonUtility.FromJson<TracksFile>(tracksText.text);
+                    if (f?.tracks != null && f.tracks.Length > 0) Tracks = f.tracks;
+                }
+                catch (Exception e) { Debug.LogError($"GameData: tracks.json failed to parse: {e.Message}"); }
+            }
+            else Debug.LogError("GameData: Resources/Data/tracks.json missing from the project.");
+            Debug.Log($"GameData loaded: {Cars.Length} cars, {Tracks.Length} tracks");
+        }
+
+        public static CarDef ById(string id)
+        {
+            Load();
+            foreach (var c in Cars) if (c.id == id) return c;
+            return Cars[0];
+        }
+
+        public static TrackDef TrackById(string id)
+        {
+            Load();
+            foreach (var t in Tracks) if (t.id == id) return t;
+            return Tracks[0];
+        }
+
+        public static Color Hex(string hex, Color fallback)
+        {
+            if (!string.IsNullOrEmpty(hex) && ColorUtility.TryParseHtmlString(hex, out var c)) return c;
+            return fallback;
+        }
+
+        public static Color Pal(float[] rgb)
+        {
+            if (rgb == null || rgb.Length < 3) return Color.gray;
+            return new Color(rgb[0], rgb[1], rgb[2]);
+        }
+
+        static CarDef[] FallbackCars()
+        {
+            return new[]
+            {
+                new CarDef { id = "coupe", name = "White Coupe", tagline = "Fallback.", rarity = "Common", brand = "Clay", drive = "r", bodyColor = "#e8e2d4", accentColor = "#3f4a5a", topSpeed = 61, accel = 8.7f, brake = 26, grip = 1.1f, fuelBurn = 0.6f, fuelCapacity = 70, nitroCharges = 3, nitroBoost = 9, mass = 940, drift = 0.35f, idleRpm = 900, redlineRpm = 6500, profile = "everyday", aeroDrag = 0.00032f, downforce = 0.15f, cornerStiffness = 1, peakSlip = 0.16f, understeerK = 0.0012f, price = 0 },
+            };
+        }
+
+        static TrackDef[] FallbackTracks()
+        {
+            var pts = new List<TrackPointDef>();
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * Mathf.PI * 2f / 8f;
+                pts.Add(new TrackPointDef { x = Mathf.Cos(a) * 220, z = Mathf.Sin(a) * 220, elevation = 0, widthScale = 1 });
+            }
+            return new[]
+            {
+                new TrackDef { id = "canyon", name = "Canyon Scramble (fallback)", theme = "canyon", laps = 3, halfWidth = 6.4f, points = pts.ToArray(), pits = Array.Empty<PitDef>(), propSeed = 1337, difficulty = 1, aiLine = 0.55f, palette = new PaletteDef { sky = new float[]{0.35f,0.5f,0.62f}, fog = new float[]{0.93f,0.76f,0.58f}, ground = new float[]{0.68f,0.42f,0.28f}, road = new float[]{0.43f,0.37f,0.35f}, kerbA = new float[]{0.9f,0.36f,0.22f}, kerbB = new float[]{0.95f,0.9f,0.78f}, accent = new float[]{0.42f,0.62f,0.52f} } },
+            };
+        }
+    }
+
+    /// <summary>Shared material helper (Built-in RP "Standard", falls back gracefully).</summary>
+    public static class MatUtil
+    {
+        public static Material Create(Color color, float metallic = 0f, float smoothness = 0.35f)
+        {
+            var shader = Shader.Find("Standard") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default");
+            var m = new Material(shader) { name = "KareraMat", color = color };
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            return m;
+        }
+    }
+}
