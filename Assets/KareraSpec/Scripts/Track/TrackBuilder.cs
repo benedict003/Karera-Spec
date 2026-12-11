@@ -229,10 +229,10 @@ namespace KareraSpec
             Root = new GameObject($"Track_{def.id}");
             Root.transform.SetParent(transform, false);
             var pal = def.palette ?? new PaletteDef();
-            BuildGround(pal);
+            BuildGround(def, pal);
             BuildRoad(pal);
             BuildKerbsAndLines(pal);
-            BuildTerrain(pal);
+            BuildTerrain(def, pal);
             BuildPitLane(def);
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
@@ -269,12 +269,18 @@ namespace KareraSpec
             return go;
         }
 
-        void BuildGround(PaletteDef pal)
+        static string SurfaceTagForTheme(string theme)
+        {
+            return theme == "canyon" ? "SurfaceDirt" : "SurfaceGrass";
+        }
+
+        void BuildGround(TrackDef def, PaletteDef pal)
         {
             float cx = (Profile.MinX + Profile.MaxX) / 2f, cz = (Profile.MinZ + Profile.MaxZ) / 2f;
             float sx = (Profile.MaxX - Profile.MinX) + 260f, sz = (Profile.MaxZ - Profile.MinZ) + 260f;
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
             GroundPlane = ground;
+            ground.tag = SurfaceTagForTheme(def.theme);
             ground.name = "Ground";
             ground.transform.SetParent(Root.transform, false);
             ground.transform.position = new Vector3(cx, Profile.MinY - 0.45f, cz);
@@ -294,7 +300,7 @@ namespace KareraSpec
                 var f1 = Profile.FrameAt((i + 1) * 2f);
                 Quad(v, t, P(f0, -1f, 0.02f), P(f1, -1f, 0.02f), P(f1, 1f, 0.02f), P(f0, 1f, 0.02f));
             }
-            MeshObj("Road", v, t, Mat(pal.Road(), true), true);
+            MeshObj("Road", v, t, Mat(pal.Road(), true), true).tag = "SurfaceDry";
         }
 
         void BuildKerbsAndLines(PaletteDef pal)
@@ -322,8 +328,8 @@ namespace KareraSpec
             var white = Mat(new Color(0.93f, 0.92f, 0.87f), true);
             // Kerbs carry colliders: otherwise wheels crossing the road edge fall
             // into the uncovered strip between road mesh and terrain mesh.
-            MeshObj("KerbsA", vA, tA, Mat(pal.KerbA(), true), true);
-            MeshObj("KerbsB", vB, tB, Mat(pal.KerbB(), true), true);
+            MeshObj("KerbsA", vA, tA, Mat(pal.KerbA(), true), true).tag = "SurfaceDry";
+            MeshObj("KerbsB", vB, tB, Mat(pal.KerbB(), true), true).tag = "SurfaceDry";
             MeshObj("EdgeLines", vLine, tLine, white, false);
             MeshObj("CentreDashes", vDash, tDash, white, false);
         }
@@ -352,7 +358,7 @@ namespace KareraSpec
             return y;
         }
 
-        void BuildTerrain(PaletteDef pal)
+        void BuildTerrain(TrackDef def, PaletteDef pal)
         {
             // Extra columns at -1.2/-2.4 m (inside the kerb edge, tucked under the road
             // mesh) overlap the road/kerb colliders so there is never a gap at the edge.
@@ -416,6 +422,7 @@ namespace KareraSpec
             var go = new GameObject("Terrain");
             go.transform.SetParent(Root.transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.tag = SurfaceTagForTheme(def.theme);
             go.AddComponent<MeshRenderer>().sharedMaterial = Mat(baseGround, true);
             go.AddComponent<MeshCollider>().sharedMesh = mesh; // drivable off-road surface
         }
@@ -501,7 +508,7 @@ namespace KareraSpec
                 var f1 = Profile.FrameAt(s + 2f);
                 Quad(v, t, P(f0, 1.18f, 0.03f), P(f1, 1.18f, 0.03f), P(f1, 2.5f, 0.03f), P(f0, 2.5f, 0.03f));
             }
-            MeshObj("PitLane", v, t, Mat(new Color(0.28f, 0.28f, 0.3f), true), true);
+            MeshObj("PitLane", v, t, Mat(new Color(0.28f, 0.28f, 0.3f), true), true).tag = "SurfaceDry";
         }
 
         void BuildStartLine(TrackDef def, PaletteDef pal)

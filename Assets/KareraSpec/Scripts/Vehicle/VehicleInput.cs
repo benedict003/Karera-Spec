@@ -1,0 +1,58 @@
+using UnityEngine;
+
+namespace KareraSpec
+{
+    public struct VehicleInputState
+    {
+        public float Throttle;   // 0..1
+        public float Steer;      // -1..1, smoothed
+        public bool FrontBrake;  // S or Down axis
+        public bool RearBrake;   // Space
+        public bool Handbrake;   // H
+        public bool Nitro;       // Shift
+    }
+
+    /// <summary>
+    /// Keyboard input for the player vehicle: raw digital pedals, smoothed
+    /// steering (approach/return rates), assist toggles (B/C/V), auto/manual
+    /// gear toggle (T) and one-shot gear shift requests (E/Q).
+    /// Controller gates everything with ControlsEnabled.
+    /// </summary>
+    public class VehicleInput : MonoBehaviour
+    {
+        public float steerResponseRate = 3.2f;
+        public float steerReturnRate = 4.2f;
+
+        public VehicleInputState State { get; private set; }
+        public bool AbsOn { get; private set; } = true;
+        public bool TcsOn { get; private set; } = true;
+        public bool StabilityOn { get; private set; } = true;
+        public bool ManualGears { get; private set; }
+        public int GearShiftRequest { get; set; }
+
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            float steerTarget = Input.GetAxisRaw("Horizontal");
+            float rate = Mathf.Approximately(steerTarget, 0f) ? steerReturnRate : steerResponseRate;
+            float steer = Mathf.MoveTowards(State.Steer, steerTarget, rate * dt);
+
+            State = new VehicleInputState
+            {
+                Throttle = Input.GetAxisRaw("Vertical") > 0 ? 1f : 0f,
+                Steer = steer,
+                FrontBrake = Input.GetKey(KeyCode.S) || Input.GetAxisRaw("Vertical") < 0,
+                RearBrake = Input.GetKey(KeyCode.Space),
+                Handbrake = Input.GetKey(KeyCode.H),
+                Nitro = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift),
+            };
+
+            if (Input.GetKeyDown(KeyCode.T)) { ManualGears = !ManualGears; Debug.Log(ManualGears ? "Manual gears (E/Q)" : "Automatic gears"); }
+            if (Input.GetKeyDown(KeyCode.B)) { AbsOn = !AbsOn; Debug.Log(AbsOn ? "ABS on" : "ABS off"); }
+            if (Input.GetKeyDown(KeyCode.C)) { TcsOn = !TcsOn; Debug.Log(TcsOn ? "TCS on" : "TCS off"); }
+            if (Input.GetKeyDown(KeyCode.V)) { StabilityOn = !StabilityOn; Debug.Log(StabilityOn ? "Stability on" : "Stability off"); }
+            if (Input.GetKeyDown(KeyCode.E)) GearShiftRequest = 1;
+            if (Input.GetKeyDown(KeyCode.Q)) GearShiftRequest = -1;
+        }
+    }
+}

@@ -105,6 +105,97 @@ namespace KareraSpec.Editor
                 Debug.LogError($"BUILD PLAYER FAILED: {report.summary.result}");
         }
 
+        /// <summary>
+        /// Physics acceptance scene: 40 m strips of each tagged surface (dry, wet,
+        /// gravel, grass, dirt, mud), a bump section at the end, cone-marked hairpin
+        /// area, and a Trueno with the telemetry overlay on (Tab toggles it in Play).
+        /// </summary>
+        [MenuItem("Karera Spec/Build Physics Test Scene")]
+        public static void BuildPhysicsTestScene()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameData.Load();
+
+            var lightGo = new GameObject("Directional Light");
+            lightGo.AddComponent<Light>().type = LightType.Directional;
+            lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+
+            var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
+            camGo.AddComponent<Camera>();
+            camGo.AddComponent<AudioListener>();
+            var chase = camGo.AddComponent<ChaseCamera>();
+            camGo.transform.position = new Vector3(0f, 3.2f, -18f);
+
+            // Base grass field under everything.
+            var basePlane = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            basePlane.name = "BaseGrass";
+            basePlane.tag = "SurfaceGrass";
+            basePlane.transform.position = new Vector3(0f, -0.03f, 140f);
+            basePlane.transform.localScale = new Vector3(40f, 1f, 45f);
+            basePlane.GetComponent<MeshRenderer>().sharedMaterial = new Material(Shader.Find("Standard")) { color = new Color(0.34f, 0.46f, 0.25f) };
+
+            (string tag, string name, Color col, float z0)[] segs =
+            {
+                ("SurfaceDry", "DryAsphalt", new Color(0.32f, 0.32f, 0.35f), -20f),
+                ("SurfaceWet", "WetAsphalt", new Color(0.25f, 0.30f, 0.38f), 20f),
+                ("SurfaceGravel", "Gravel", new Color(0.50f, 0.46f, 0.40f), 60f),
+                ("SurfaceGrass", "Grass", new Color(0.30f, 0.50f, 0.24f), 100f),
+                ("SurfaceDirt", "Dirt", new Color(0.50f, 0.38f, 0.26f), 140f),
+                ("SurfaceMud", "Mud", new Color(0.32f, 0.24f, 0.16f), 180f),
+            };
+            foreach (var seg in segs)
+            {
+                var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                box.name = seg.name;
+                box.tag = seg.tag;
+                box.transform.position = new Vector3(0f, -0.1f, seg.z0 + 20f);
+                box.transform.localScale = new Vector3(12f, 0.2f, 40f);
+                box.GetComponent<MeshRenderer>().sharedMaterial = new Material(Shader.Find("Standard")) { color = seg.col };
+            }
+            // Bump section: asphalt pad with speed bumps.
+            var bumpPad = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            bumpPad.name = "BumpPad";
+            bumpPad.tag = "SurfaceDry";
+            bumpPad.transform.position = new Vector3(0f, -0.1f, 232f);
+            bumpPad.transform.localScale = new Vector3(12f, 0.2f, 24f);
+            bumpPad.GetComponent<MeshRenderer>().sharedMaterial = new Material(Shader.Find("Standard")) { color = new Color(0.32f, 0.32f, 0.35f) };
+            var bumpMat = new Material(Shader.Find("Standard")) { color = new Color(0.85f, 0.55f, 0.15f) };
+            foreach (float bz in new[] { 226f, 232f, 238f })
+            {
+                var bump = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                bump.name = "SpeedBump";
+                bump.tag = "SurfaceDry";
+                bump.transform.position = new Vector3(0f, 0.09f, bz);
+                bump.transform.localScale = new Vector3(12f, 0.18f, 1.1f);
+                bump.GetComponent<MeshRenderer>().sharedMaterial = bumpMat;
+            }
+            // Cone-marked hairpin area beyond the bumps.
+            var coneMat = new Material(Shader.Find("Standard")) { color = new Color(0.9f, 0.4f, 0.1f) };
+            for (int i = 0; i < 10; i++)
+            {
+                float a = i * Mathf.PI * 2f / 10f;
+                var cone = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                cone.name = "HairpinCone";
+                cone.transform.position = new Vector3(Mathf.Sin(a) * 9f, 0.35f, 272f + Mathf.Cos(a) * 9f);
+                cone.transform.localScale = new Vector3(0.5f, 0.35f, 0.5f);
+                cone.GetComponent<MeshRenderer>().sharedMaterial = coneMat;
+                var cc = cone.GetComponent<Collider>(); if (cc != null) Object.DestroyImmediate(cc);
+            }
+
+            var def = GameData.ById("trueno");
+            var built = CarVisualFactory.Build(def, "", true, new Tuning());
+            built.Root.name = "PhysicsTestCar";
+            built.Root.transform.position = new Vector3(0f, 0.05f, -14f);
+            chase.target = built.Root.transform;
+            var tel = built.Root.GetComponent<VehicleTelemetry>();
+            if (tel != null) tel.showOverlay = true;
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            System.IO.Directory.CreateDirectory("Assets/Scenes");
+            EditorSceneManager.SaveScene(scene, "Assets/Scenes/KareraSpecPhysicsTest.unity");
+            Debug.Log("Karera Spec physics test scene ready: open KareraSpecPhysicsTest, press Play. Strips: Dry(z-20) Wet(20) Gravel(60) Grass(100) Dirt(140) Mud(180), bumps at 226/232/238, hairpin cones at z~272. Tab toggles telemetry overlay.");
+        }
+
         /// <summary>Builds the Trueno/Civic FBX cars off-screen and logs wheel placement (front axle should be +Z).</summary>
         [MenuItem("Karera Spec/Verify Models")]
         public static void VerifyModels()

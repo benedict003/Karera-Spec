@@ -1,17 +1,19 @@
+using System.Text;
 using UnityEngine;
 
 namespace KareraSpec
 {
     /// <summary>
     /// Karera Spec vehicle physics on Unity WheelColliders — the Unity-native
-    /// twin of the web game's 4-wheel model (shared/src/freeDrive.ts):
-    /// spring-damper suspension per wheel, Unity friction curves
-    /// (extremum -> asymptote), motor/brake torque per wheel, per-wheel
-    /// ABS/TCS modulation, split front/rear brake pedals
-    /// (S = front, Space = rear, H = handbrake), aero drag + downforce,
-    /// nitro charges, and assists (B ABS, C TCS, V stability).
+    /// twin of the web game's 4-wheel model. Coordinates the modular systems:
+    /// VehicleInput (pedals/steering/assists toggles), VehiclePowertrain
+    /// (engine/gearbox/drivetrain), VehicleSurface (per-wheel surface grip),
+    /// VehicleTelemetry (debug overlay data). This controller owns suspension
+    /// setup, friction curves, brakes/ABS, anti-roll bars, stability assist,
+    /// nitro, and wheel visuals.
     ///
     /// Wheel order everywhere: 0 = FL, 1 = FR, 2 = RL, 3 = RR.
+    /// Split pedals: S = front brake, Space = rear brake, H = handbrake.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     public class VehicleController : MonoBehaviour
@@ -22,54 +24,61 @@ namespace KareraSpec
         public Transform[] spinPivots;
         public Transform[] wheelMeshes;
         public float wheelRadiusM = 0.32f;
-
-        [Header("Car profile (applied from CarDef via ApplyDef)")]
         public float massKg = 900f;
-        public float maxSteerLowSpeedDeg = 32f;
-        public float maxSteerHighSpeedDeg = 4f;
-        public float engineTorqueNm = 260f;
-        public float finalDrive = 3.9f;
-        public float[] gearRatios = { 3.4f, 2.2f, 1.65f, 1.3f, 1.05f, 0.9f };
-        public float brakeDecel = 25f;
         public Drivetrain drive = Drivetrain.Rear;
-        public float peakSlipRad = 0.16f;
-        public float cornerStiffness = 1.05f;
+        public VehicleConfig config = new VehicleConfig();
 
         public enum Drivetrain { Front, Rear, All }
 
-        // Telemetry for HUD / engine audio.
+        // Telemetry for HUD / debug overlay.
         public float SpeedKmh => rb != null ? rb.linearVelocity.magnitude * 3.6f : 0f;
         public float SpeedMs => rb != null ? rb.linearVelocity.magnitude : 0f;
-        public int GearIndex => gear;
-        public float Rpm01 => _rpm01;
+        public int GearIndex => _powertrain != null ? _powertrain.Gear : 1;
+        public float Rpm01 => _powertrain != null ? _powertrain.Rpm01 : 0f;
+        public float EngineRpmLive => _powertrain != null ? _powertrain.EngineRpm : 0f;
         public float ThrottleInput => _throttle;
         public int NitroChargesLeft => _nitroCharges;
         public bool NitroActive => _nitroTime > 0f;
         public bool ControlsEnabled = true;
-        public bool AbsOn => absOn;
-        public bool TcsOn => tcsOn;
-        public bool StabilityOn => stabilityOn;
-        public bool ManualGears => manualGears;
+        public bool AbsOn => _input == null || _input.AbsOn;
+        public bool TcsOn => _input == null || _input.TcsOn;
+        public bool StabilityOn => _input == null || _input.StabilityOn;
+        public bool ManualGears => _input != null && _input.ManualGears;
         public bool IsReversing => _reversing;
+        public bool AbsActiveLast { get; private set; }
+        public bool TcsActiveLast { get; private set; }
+
+        public readonly bool[] WheelGrounded = new bool[4];
+        public readonly float[] WheelForwardSlip = new float[4];
+        public readonly float[] WheelSidewaysSlip = new float[4];
+        public readonly float[] SuspensionTravel = new float[4];
+        public readonly SurfaceType[] WheelSurfaces = { SurfaceType.DryAsphalt, SurfaceType.DryAsphalt, SurfaceType.DryAsphalt, SurfaceType.DryAsphalt };
 
         Rigidbody rb;
-        int gear = 1;
-        bool manualGears;
-        bool absOn = true;
-        bool tcsOn = true;
-        bool stabilityOn = true;
-        float steerVisSmooth;
+        VehicleInput _input;
+        VehiclePowertrain _powertrain;
         float _rpm01, _throttle;
         float _grip = 1f, _aeroDrag, _downforce, _topSpeedLimit = 61f, _nitroBoostSpeed;
-        int _redlineRpm = 6500, _maxNitroCharges = 3, _nitroCharges = 3;
+        int _maxNitroCharges = 3, _nitroCharges = 3;
         float _nitroTime;
         bool _configured;
         bool _reversing;
+        int _pendingShift;
         readonly float[] _spinDeg = new float[4];
-        readonly float[] _baseSideExtremum = { 1f, 1f, 1f, 1f };
+        readonly float[] _baseForward = { 1f, 1f, 1f, 1f };
+        readonly float[] _baseSide = { 1f, 1f, 1f, 1f };
+        readonly float[] _compression = new float[4];
+
+        void EnsureComponents()
+        {
+            if (_input == null) _input = GetComponent<VehicleInput>() ?? gameObject.AddComponent<VehicleInput>();
+            if (_powertrain == null) _powertrain = GetComponent<VehiclePowertrain>() ?? gameObject.AddComponent<VehiclePowertrain>();
+            if (GetComponent<VehicleTelemetry>() == null) gameObject.AddComponent<VehicleTelemetry>();
+        }
 
         void Awake()
         {
+            EnsureComponents();
             rb = GetComponent<Rigidbody>();
             rb.interpolation = RigidbodyInterpolation.Interpolate; // smooth transforms between physics steps (no judder)
             rb.mass = massKg;
@@ -80,31 +89,39 @@ namespace KareraSpec
 
         void Start()
         {
+            EnsureComponents();
             if (!_configured && wheels != null && wheels.Length == 4) ConfigureWheels();
         }
 
-        /// <summary>Applies a catalogue car + tuning. Call before ConfigureWheels (factory does both).</summary>
+        /// <summary>Applies a catalogue car + tuning into config/powertrain. Factory calls this before ConfigureWheels.</summary>
         public void ApplyDef(CarDef def, Tuning tuning)
         {
             if (def == null) return;
+            EnsureComponents();
             tuning = tuning ?? new Tuning();
             massKg = def.mass * tuning.MassMult;
-            brakeDecel = def.brake;
-            peakSlipRad = def.peakSlip;
-            _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult);
-            cornerStiffness = def.cornerStiffness;
-            _redlineRpm = def.redlineRpm > 0 ? def.redlineRpm : 6500;
             drive = def.drive == "f" ? Drivetrain.Front : def.drive == "a" ? Drivetrain.All : Drivetrain.Rear;
+            _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult);
             _aeroDrag = def.aeroDrag;
             _downforce = def.downforce;
             _topSpeedLimit = def.topSpeed * tuning.TopSpeedMult;
             _nitroBoostSpeed = def.nitroBoost;
             _maxNitroCharges = Mathf.Max(0, def.nitroCharges);
             _nitroCharges = _maxNitroCharges;
-            // Torque that reproduces the web car's launch acceleration in 1st gear.
-            // (Kept near the traction cap below — excess torque just lights up the rear tyres.)
-            engineTorqueNm = Mathf.Clamp(def.accel * tuning.AccelMult * massKg * wheelRadiusM
-                / (gearRatios[0] * finalDrive) * 1.05f, 120f, 750f);
+
+            config.brakeDecel = def.brake;
+            config.peakSlipRad = def.peakSlip;
+            config.cornerStiffness = def.cornerStiffness;
+            config.frontWeightBias = def.drive == "f" ? 0.58f : def.drive == "a" ? 0.53f : 0.50f;
+            config.maxSteerLowDeg = def.profile == "drift" ? 34f : def.profile == "rally" ? 36f : def.profile == "muscle" ? 26f : def.profile == "everyday" ? 30f : 32f;
+            config.steerResponseRate = def.profile == "muscle" ? 2.6f : def.profile == "drift" ? 3.8f : 3.2f;
+            config.steerReturnRate = def.profile == "drift" ? 5.0f : 4.2f;
+            config.forwardGripScale = def.profile == "rally" ? 0.92f : 1.0f;
+            config.sidewaysGripScale = def.profile == "drift" ? 0.96f : 1.0f;
+            _input.steerResponseRate = config.steerResponseRate;
+            _input.steerReturnRate = config.steerReturnRate;
+
+            _powertrain.ConfigureFrom(def, tuning, wheelRadiusM);
             if (rb != null)
             {
                 rb.mass = massKg;
@@ -114,45 +131,59 @@ namespace KareraSpec
 
         public void ResetRaceState()
         {
-            gear = 1;
+            EnsureComponents();
+            _powertrain.Reset();
             _nitroCharges = _maxNitroCharges;
             _nitroTime = 0f;
             _reversing = false;
-            _rpm01 = 0f;
+            _pendingShift = 0;
             steerVisSmooth = 0f;
             for (int i = 0; i < _spinDeg.Length; i++) _spinDeg[i] = 0f;
         }
 
+        float steerVisSmooth; // kept for ResetRaceState compatibility; steering smoothing lives in VehicleInput
+
         public void ConfigureWheels()
         {
             if (wheels == null || wheels.Length != 4) return;
-            float cornerMass = massKg / 4f;
-            float springK = cornerMass * 9.81f / 0.09f;
+            EnsureComponents();
             for (int i = 0; i < 4; i++)
             {
                 var wc = wheels[i];
                 if (wc == null) continue;
+                bool isFront = i < 2;
+                float bias = isFront ? config.frontWeightBias : 1f - config.frontWeightBias;
+                float cornerMass = massKg * bias / 2f;
+                float springK = cornerMass * 9.81f / Mathf.Max(config.springCompressionM, 0.01f);
+                float damper = 2f * Mathf.Sqrt(springK * cornerMass) * config.damperRatio;
                 wc.radius = wheelRadiusM;
-                wc.suspensionDistance = 0.45f;
-                wc.forceAppPointDistance = 0f;
-                wc.wheelDampingRate = 0.25f;
-                wc.suspensionSpring = new JointSpring { spring = springK, damper = 5200f, targetPosition = 0.5f };
-                wc.forwardFriction = new WheelFrictionCurve
+                wc.suspensionDistance = config.suspensionDistance;
+                wc.forceAppPointDistance = config.forceAppPointDistance;
+                wc.wheelDampingRate = config.wheelDampingRate;
+                wc.suspensionSpring = new JointSpring
                 {
-                    extremumSlip = 0.15f, extremumValue = _grip,
-                    asymptoteSlip = 0.5f, asymptoteValue = 0.72f * _grip, stiffness = 1.0f,
+                    spring = springK,
+                    damper = damper,
+                    targetPosition = config.springTargetPosition,
                 };
+                float fwdBase = _grip * config.forwardGripScale;
                 // Per-axle balance: plant the driven axle laterally so throttle-on
                 // cornering rotates predictably instead of snapping the tail out.
-                float sideMult = i >= 2
-                    ? (drive == Drivetrain.Rear ? 1.10f : drive == Drivetrain.Front ? 0.94f : 1.0f)
-                    : (drive == Drivetrain.Front ? 1.08f : drive == Drivetrain.Rear ? 0.96f : 1.0f);
-                float sideExtremum = cornerStiffness * _grip * sideMult;
-                _baseSideExtremum[i] = sideExtremum;
+                float sideMult = isFront
+                    ? (drive == Drivetrain.Front ? 1.08f : drive == Drivetrain.Rear ? 0.96f : 1.0f)
+                    : (drive == Drivetrain.Rear ? 1.10f : drive == Drivetrain.Front ? 0.94f : 1.0f);
+                float sideBase = config.cornerStiffness * _grip * config.sidewaysGripScale * sideMult;
+                _baseForward[i] = fwdBase;
+                _baseSide[i] = sideBase;
+                wc.forwardFriction = new WheelFrictionCurve
+                {
+                    extremumSlip = 0.15f, extremumValue = fwdBase,
+                    asymptoteSlip = 0.5f, asymptoteValue = 0.72f * fwdBase, stiffness = 1.0f,
+                };
                 wc.sidewaysFriction = new WheelFrictionCurve
                 {
-                    extremumSlip = peakSlipRad, extremumValue = sideExtremum,
-                    asymptoteSlip = peakSlipRad + 0.45f, asymptoteValue = 0.62f * sideExtremum, stiffness = 1.0f,
+                    extremumSlip = config.peakSlipRad, extremumValue = sideBase,
+                    asymptoteSlip = config.peakSlipRad + 0.45f, asymptoteValue = 0.62f * sideBase, stiffness = 1.0f,
                 };
             }
             _configured = true;
@@ -160,14 +191,11 @@ namespace KareraSpec
 
         void Update()
         {
-            if (Input.GetKeyDown(KeyCode.T)) { manualGears = !manualGears; Debug.Log(manualGears ? "Manual gears (E/Q)" : "Automatic gears"); }
-            if (Input.GetKeyDown(KeyCode.B)) { absOn = !absOn; Debug.Log(absOn ? "ABS on" : "ABS off"); }
-            if (Input.GetKeyDown(KeyCode.C)) { tcsOn = !tcsOn; Debug.Log(tcsOn ? "TCS on" : "TCS off"); }
-            if (Input.GetKeyDown(KeyCode.V)) { stabilityOn = !stabilityOn; Debug.Log(stabilityOn ? "Stability on" : "Stability off"); }
-            if (manualGears)
+            EnsureComponents();
+            if (_input != null && _input.GearShiftRequest != 0)
             {
-                if (Input.GetKeyDown(KeyCode.E) && gear < 6) gear++;
-                if (Input.GetKeyDown(KeyCode.Q) && gear > 1) gear--;
+                _pendingShift = _input.GearShiftRequest;
+                _input.GearShiftRequest = 0;
             }
         }
 
@@ -188,22 +216,23 @@ namespace KareraSpec
         void FixedUpdate()
         {
             if (rb == null || wheels == null || wheels.Length < 4) return;
+            EnsureComponents();
             if (!ControlsEnabled) { ZeroControls(); return; }
 
-            float throttle = Input.GetAxisRaw("Vertical") > 0 ? 1f : 0f;
-            bool brakeInput = Input.GetKey(KeyCode.S) || Input.GetAxisRaw("Vertical") < 0;
-            float frontPedal = brakeInput ? 1f : 0f;
-            bool rearPedal = Input.GetKey(KeyCode.Space);
-            bool handbrake = Input.GetKey(KeyCode.H);
+            var inp = _input.State;
+            float throttle = inp.Throttle;
+            float frontPedal = inp.FrontBrake ? 1f : 0f;
+            bool rearPedal = inp.RearBrake;
+            bool handbrake = inp.Handbrake;
+            bool stabilityOn = StabilityOn;
+
             // Hold the brake pedal at a standstill (or while rolling backward slowly) to reverse.
             float localVz = transform.InverseTransformDirection(rb.linearVelocity).z;
-            _reversing = brakeInput && !rearPedal && !handbrake && localVz < 3f && localVz > -9f;
+            _reversing = inp.FrontBrake && !rearPedal && !handbrake && localVz < 3f && localVz > -9f;
             if (_reversing) { throttle = 0f; frontPedal = 0f; }
-            float steerIn = Input.GetAxisRaw("Horizontal");
-            bool nitroKey = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
 
             // Nitro state.
-            if (nitroKey && _nitroTime <= 0f && _nitroCharges > 0 && throttle > 0f)
+            if (inp.Nitro && _nitroTime <= 0f && _nitroCharges > 0 && throttle > 0f)
             {
                 _nitroCharges--;
                 _nitroTime = 4f;
@@ -212,33 +241,15 @@ namespace KareraSpec
             _throttle = throttle;
 
             float speed = rb.linearVelocity.magnitude;
-            // Steering lock must fall off fast with speed: full lock at 20+ m/s
-            // was demanding far more yaw than the tyres can deliver -> spin-outs.
-            float lockDeg = Mathf.Max(maxSteerHighSpeedDeg, maxSteerLowSpeedDeg / (1f + speed * 0.14f));
-            float steerAngle = steerIn * lockDeg;
-            float steerSmooth = Mathf.Lerp(steerVisSmooth, steerAngle, 1f - Mathf.Exp(-10f * Time.fixedDeltaTime));
-            steerVisSmooth = steerSmooth;
-            SetSteer(wheels[0], steerSmooth * 1.12f);
-            SetSteer(wheels[1], steerSmooth * 0.88f);
+            // Speed-sensitive steering lock (falls off fast) + Ackermann split.
+            float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + speed * 0.14f));
+            float steerAngle = inp.Steer * lockDeg;
+            SetSteer(wheels[0], steerAngle * (1f + config.ackermann));
+            SetSteer(wheels[1], steerAngle * (1f - config.ackermann));
             SetSteer(wheels[2], 0f);
             SetSteer(wheels[3], 0f);
 
-            // Downforce: lateral grip grows with speed^2 (capped).
-            if (_downforce > 0.01f)
-            {
-                float df = Mathf.Clamp(1f + _downforce * (speed * speed) / 2500f, 1f, 1.8f);
-                for (int i = 0; i < 4; i++)
-                {
-                    var wc = wheels[i];
-                    if (wc == null) continue;
-                    var curve = wc.sidewaysFriction;
-                    curve.extremumValue = _baseSideExtremum[i] * df;
-                    curve.asymptoteValue = 0.62f * curve.extremumValue;
-                    wc.sidewaysFriction = curve;
-                }
-            }
-
-            // Slide angle (beta) for stability assist + ESC throttle cut, computed before torque below.
+            // Slide angle (beta) for stability assist + ESC cuts, computed before torque.
             float betaFactor = 0f;
             if (stabilityOn && !handbrake)
             {
@@ -247,7 +258,7 @@ namespace KareraSpec
                 betaFactor = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
             }
 
-            // Gearbox: auto shifts by revs derived from average driven-wheel rpm.
+            // Powertrain: engine torque / gearbox / launch smoothing / engine braking.
             float avgRpm = 0f; int driven = 0;
             for (int i = 0; i < 4; i++)
             {
@@ -256,63 +267,79 @@ namespace KareraSpec
                 driven++;
             }
             avgRpm = driven > 0 ? avgRpm / driven : 0f;
-            // avgRpm is WHEEL rpm; engine rpm = wheel rpm x gear ratio x final drive.
-            float engineRpm = avgRpm * gearRatios[gear - 1] * finalDrive;
-            float rpm01 = Mathf.Clamp01(engineRpm / Mathf.Max(_redlineRpm, 1));
-            _rpm01 = rpm01;
-            if (!manualGears)
+            float totalWheelTorque = _powertrain.Step(Time.fixedDeltaTime, throttle, avgRpm, speed,
+                ManualGears, _pendingShift, NitroActive, _reversing);
+            _pendingShift = 0;
+            _rpm01 = _powertrain.Rpm01;
+
+            if (_reversing)
             {
-                if (rpm01 > 0.88f && gear < 6) gear++;
-                else if (rpm01 < 0.35f && gear > 1 && speed > 2f) gear--;
+                totalWheelTorque = -_powertrain.EngineTorqueNm * _powertrain.FinalDrive * 1.4f;
             }
-            float torqueCurve = 0.35f + 0.65f * Mathf.Sin(Mathf.PI * Mathf.Pow(Mathf.Clamp01(rpm01), 0.8f));
-            if ((manualGears && rpm01 > 0.97f) || (_rpm01 > 0.99f && gear >= 6)) torqueCurve = 0.12f; // rev limiter
-
-            float speedLimit = _topSpeedLimit + (NitroActive ? _nitroBoostSpeed : 0f);
-            if (speed > speedLimit * 1.03f) torqueCurve = 0f;
-
-            float frontShare = drive == Drivetrain.Front ? 1f : drive == Drivetrain.All ? 0.55f : 0f;
-            float rearShare = drive == Drivetrain.Rear ? 1f : drive == Drivetrain.All ? 0.45f : 0f;
-            float totalWheelTorque = throttle * engineTorqueNm * torqueCurve
-                * gearRatios[gear - 1] * finalDrive * (NitroActive ? 1.4f : 1f);
-            if (_reversing) totalWheelTorque = -engineTorqueNm * finalDrive * 1.4f;
             else
             {
-                // Longitudinal traction cap: never demand more drive force than the
-                // driven axle can put down — excess just saturates the tyre in a
-                // combined-slip slide and spins the car. Internal ESC throttle cut
-                // when the car is already sliding counts on top of this.
+                float speedLimit = _topSpeedLimit + (NitroActive ? _nitroBoostSpeed : 0f);
+                if (speed > speedLimit * 1.03f) totalWheelTorque = 0f;
+                // ESC throttle cut while sliding.
                 if (stabilityOn && !handbrake && betaFactor > 0.45f)
                     totalWheelTorque *= 1f - 0.65f * betaFactor;
+                // Longitudinal traction cap (see VehiclePowertrain docs).
                 float drivenBias = drive == Drivetrain.Rear ? 0.62f : drive == Drivetrain.Front ? 0.55f : 0.95f;
                 float gripForCap = _grip * Mathf.Clamp(1f + _downforce * (speed * speed) / 2500f, 1f, 1.8f);
                 float capTorque = gripForCap * massKg * 9.81f * drivenBias * wheelRadiusM;
                 totalWheelTorque = Mathf.Min(totalWheelTorque, capTorque);
             }
 
-            // Brake bias with per-axle traction caps. S = front axle (62% share),
-            // Space = rear axle only (38% share) — previously rear-only demanded
-            // 55% of a 25 m/s^2 demand (≈12 kN, ~3x rear tyre capacity), locking
-            // the rears and spinning the car when held through a turn. Capping
-            // each axle to its load x grip keeps the pedal near the limit instead
-            // of saturating it (ABS still trims the remainder).
-            float frontAxleMax = _grip * massKg * 9.81f * 0.58f;
-            float rearAxleMax = _grip * massKg * 9.81f * 0.42f;
-            float frontBrakeForce = Mathf.Min(brakeDecel * massKg * 0.62f * frontPedal, frontAxleMax);
-            float rearBrakeForce = Mathf.Min(brakeDecel * massKg * 0.38f * (rearPedal ? 1f : frontPedal), rearAxleMax);
+            // Brake bias with per-axle traction caps (see notes): S = front (62%),
+            // Space = rear only (38%), both = full demand, each axle capped to load x grip.
+            // Per-axle surface grip (previous step's wheel surfaces) scales the caps,
+            // so braking demand drops on dirt/grass instead of locking instantly.
+            float frontAxleMax = _grip * massKg * 9.81f * 0.58f
+                * (VehicleSurface.Get(WheelSurfaces[0]).GripMult + VehicleSurface.Get(WheelSurfaces[1]).GripMult) * 0.5f;
+            float rearAxleMax = _grip * massKg * 9.81f * 0.42f
+                * (VehicleSurface.Get(WheelSurfaces[2]).GripMult + VehicleSurface.Get(WheelSurfaces[3]).GripMult) * 0.5f;
+            float frontBrakeForce = Mathf.Min(config.brakeDecel * massKg * 0.62f * frontPedal, frontAxleMax);
+            float rearBrakeForce = Mathf.Min(config.brakeDecel * massKg * 0.38f * (rearPedal ? 1f : frontPedal), rearAxleMax);
 
+            float frontShare = drive == Drivetrain.Front ? 1f : drive == Drivetrain.All ? 0.55f : 0f;
+            float rearShare = drive == Drivetrain.Rear ? 1f : drive == Drivetrain.All ? 0.45f : 0f;
+
+            AbsActiveLast = false;
+            TcsActiveLast = false;
             for (int i = 0; i < 4; i++)
             {
                 var wc = wheels[i];
                 if (wc == null) continue;
                 bool isFront = i < 2;
+
+                bool grounded = wc.GetGroundHit(out WheelHit hit);
+                WheelGrounded[i] = grounded;
+                float travelRemaining = grounded
+                    ? Mathf.Clamp01((Vector3.Distance(wc.transform.position, hit.point) - wc.radius) / Mathf.Max(config.suspensionDistance, 0.01f)) * config.suspensionDistance
+                    : config.suspensionDistance;
+                SuspensionTravel[i] = travelRemaining;
+                _compression[i] = config.suspensionDistance - travelRemaining;
+                if (grounded)
+                {
+                    WheelForwardSlip[i] = hit.forwardSlip;
+                    WheelSidewaysSlip[i] = hit.sidewaysSlip;
+                    WheelSurfaces[i] = VehicleSurface.Resolve(hit.collider);
+                }
+                else
+                {
+                    WheelForwardSlip[i] = 0f;
+                    WheelSidewaysSlip[i] = 0f;
+                    WheelSurfaces[i] = SurfaceType.DryAsphalt;
+                }
+
                 float share = isFront ? frontShare / 2f : rearShare / 2f;
                 float driveT = totalWheelTorque * share;
-
                 // Traction control: cut torque early, before the driven tyres saturate.
-                if (tcsOn && driveT > 0 && wc.GetGroundHit(out var hit0) && hit0.forwardSlip > 0.18f)
-                    driveT *= Mathf.Clamp01(1f - (hit0.forwardSlip - 0.18f) * 2.2f) * 0.7f + 0.3f;
-
+                if (TcsOn && driveT > 0 && grounded && hit.forwardSlip > 0.18f)
+                {
+                    driveT *= Mathf.Clamp01(1f - (hit.forwardSlip - 0.18f) * 2.2f) * 0.7f + 0.3f;
+                    TcsActiveLast = true;
+                }
                 wc.motorTorque = driveT;
 
                 float brakeForce = isFront ? frontBrakeForce : rearBrakeForce;
@@ -320,15 +347,22 @@ namespace KareraSpec
                 float handT = handbrake && !isFront ? 2200f * (massKg / 1200f) : 0f;
                 if (handbrake && !isFront) brakeT = Mathf.Max(brakeT, handT);
                 float pedalT = Mathf.Max(0f, brakeT - handT);
-                // ESC: while sliding, trim rear brake torque to restore rear lateral grip
-                // (the classic trail-braking spin guard). Handbrake is exempt — deliberate.
+                // ESC: while sliding, trim rear brake torque to restore rear lateral grip.
                 if (!isFront && stabilityOn && !handbrake && betaFactor > 0f)
                     pedalT *= 1f - 0.55f * betaFactor;
                 // ABS: release past the longitudinal slip peak (handbrake bypasses it, like a real lever).
-                if (absOn && pedalT > 0 && wc.GetGroundHit(out var hit1) && hit1.forwardSlip < -0.22f)
+                if (AbsOn && pedalT > 0 && grounded && hit.forwardSlip < -0.22f)
+                {
                     pedalT *= 0.15f;
+                    AbsActiveLast = true;
+                }
                 wc.brakeTorque = pedalT + handT;
             }
+
+            UpdateFrictionCurves(speed);
+            ApplyRollingResistance(speed);
+            ApplyAntiRoll(0, 1, config.antiRollFront);
+            ApplyAntiRoll(2, 3, config.antiRollRear);
 
             // Aero drag along velocity.
             if (_aeroDrag > 0f && speed > 0.5f)
@@ -345,6 +379,56 @@ namespace KareraSpec
             }
         }
 
+        void UpdateFrictionCurves(float speed)
+        {
+            float df = Mathf.Clamp(1f + _downforce * (speed * speed) / 2500f, 1f, 1.8f);
+            for (int i = 0; i < 4; i++)
+            {
+                var wc = wheels[i];
+                if (wc == null) continue;
+                var sd = VehicleSurface.Get(WheelSurfaces[i]);
+                float fwdExt = _baseForward[i] * sd.GripMult;
+                var fc = wc.forwardFriction;
+                fc.extremumValue = fwdExt;
+                fc.asymptoteValue = 0.72f * fwdExt;
+                wc.forwardFriction = fc;
+                float sideExt = _baseSide[i] * sd.GripMult * df;
+                var sc = wc.sidewaysFriction;
+                sc.extremumValue = sideExt;
+                sc.asymptoteValue = 0.62f * sideExt;
+                wc.sidewaysFriction = sc;
+            }
+        }
+
+        void ApplyRollingResistance(float speed)
+        {
+            if (speed < 0.5f) return;
+            float rrSum = 0f;
+            int grounded = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                if (!WheelGrounded[i]) continue;
+                rrSum += VehicleSurface.Get(WheelSurfaces[i]).RollingDragCoeff;
+                grounded++;
+            }
+            if (grounded == 0) return; // airborne: no ground traction/drag
+            float avgRr = rrSum / grounded;
+            float forceMag = avgRr * massKg * 9.81f * (grounded / 4f) * Mathf.Clamp01(speed / 3f);
+            rb.AddForce(-rb.linearVelocity.normalized * forceMag, ForceMode.Force);
+        }
+
+        void ApplyAntiRoll(int leftIdx, int rightIdx, float stiffness)
+        {
+            if (stiffness <= 0f) return;
+            if (!WheelGrounded[leftIdx] || !WheelGrounded[rightIdx]) return;
+            var wl = wheels[leftIdx];
+            var wr = wheels[rightIdx];
+            if (wl == null || wr == null) return;
+            float diff = _compression[rightIdx] - _compression[leftIdx]; // >0 when right side compressed (body rolling right)
+            rb.AddForceAtPosition(transform.up * (-diff * stiffness), wl.transform.position, ForceMode.Force);
+            rb.AddForceAtPosition(transform.up * (diff * stiffness), wr.transform.position, ForceMode.Force);
+        }
+
         void LateUpdate()
         {
             if (wheels == null || wheels.Length < 4) return;
@@ -356,6 +440,12 @@ namespace KareraSpec
                 float steer = wc.steerAngle;
                 if (steerPivots != null && spinPivots != null && i < steerPivots.Length && steerPivots[i] != null && spinPivots[i] != null)
                 {
+                    // Visual suspension travel: grounded wheels sit on the contact patch,
+                    // airborne wheels droop to the collider origin.
+                    if (wc.GetGroundHit(out var hit))
+                        steerPivots[i].position = hit.point + transform.up * wc.radius;
+                    else
+                        steerPivots[i].position = wc.transform.position;
                     steerPivots[i].localRotation = Quaternion.Euler(0f, steer, 0f);
                     spinPivots[i].localRotation = Quaternion.Euler(_spinDeg[i], 0f, 0f);
                 }
@@ -366,6 +456,24 @@ namespace KareraSpec
                     mesh.localRotation = Quaternion.Euler(_spinDeg[i], steer, 0f);
                 }
             }
+        }
+
+        public string BuildTelemetryText()
+        {
+            var sb = new StringBuilder();
+            float kmh = SpeedKmh;
+            sb.AppendLine($"Speed {kmh:0} km/h ({kmh * 0.621f:0} mph)   Gear {GearIndex}   RPM {EngineRpmLive:0}");
+            float steerAvg = (wheels != null && wheels.Length >= 2 && wheels[0] != null && wheels[1] != null)
+                ? (wheels[0].steerAngle + wheels[1].steerAngle) * 0.5f : 0f;
+            sb.AppendLine($"Throttle {_throttle:0.00}  Steer {steerAvg:0.0} deg  Yaw {rb.angularVelocity.y * Mathf.Rad2Deg:0} deg/s");
+            sb.AppendLine($"ABS {(AbsOn ? "on" : "off")}{(AbsActiveLast ? " *ACTIVE*" : "")}  TCS {(TcsOn ? "on" : "off")}{(TcsActiveLast ? " *ACTIVE*" : "")}  ESC {(StabilityOn ? "on" : "off")}");
+            for (int i = 0; i < 4; i++)
+            {
+                string wname = i == 0 ? "FL" : i == 1 ? "FR" : i == 2 ? "RL" : "RR";
+                string surf = WheelGrounded[i] ? VehicleSurface.Get(WheelSurfaces[i]).DisplayName : "AIR";
+                sb.AppendLine($"{wname}: {surf}  fSlip {WheelForwardSlip[i]:0.00}  sSlip {WheelSidewaysSlip[i]:0.00}  susp {SuspensionTravel[i]:0.00} m");
+            }
+            return sb.ToString();
         }
 
         bool IsDriven(int i)
