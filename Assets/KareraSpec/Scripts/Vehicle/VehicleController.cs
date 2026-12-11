@@ -74,6 +74,8 @@ namespace KareraSpec
         float _handbrakeTimer;
         float _handbrakeAmount;
         float _counterPushTimer;
+        float _slowAmount;
+        float _slowRate;
         bool _counterSteering;
 
         void EnsureComponents()
@@ -151,6 +153,13 @@ namespace KareraSpec
         }
 
         float steerVisSmooth; // kept for ResetRaceState compatibility; steering smoothing lives in VehicleInput
+
+        /// <summary>Smoothly shed speed: decelerate by totalMps over duration seconds (queued/merged).</summary>
+        public void ApplySlowdown(float totalMps, float duration)
+        {
+            _slowAmount += totalMps;
+            _slowRate = Mathf.Max(_slowRate, totalMps / Mathf.Max(duration, 0.01f));
+        }
 
         public void ConfigureWheels()
         {
@@ -405,6 +414,15 @@ namespace KareraSpec
             ApplyRollingResistance(speed);
             ApplyAntiRoll(0, 1, config.antiRollFront);
             ApplyAntiRoll(2, 3, config.antiRollRear);
+
+            // Smooth impact slowdown (e.g. tree hits): shed queued speed loss as a steady decel.
+            if (_slowAmount > 0.001f && speed > 0.05f)
+            {
+                float shed = Mathf.Min(_slowAmount, _slowRate * Time.fixedDeltaTime);
+                rb.AddForce(-rb.linearVelocity.normalized * (massKg * _slowRate), ForceMode.Force);
+                _slowAmount -= shed;
+                if (_slowAmount <= 0.001f) { _slowAmount = 0f; _slowRate = 0f; }
+            }
 
             // Aero drag along velocity.
             if (_aeroDrag > 0f && speed > 0.5f)

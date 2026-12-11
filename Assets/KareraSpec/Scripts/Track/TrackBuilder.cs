@@ -620,6 +620,12 @@ namespace KareraSpec
                 var cap = colGo.AddComponent<CapsuleCollider>();
                 cap.radius = 0.16f;
                 cap.height = 2.2f;
+                // Wide trigger detects the car before solid contact (smooth pass-through).
+                var trig = colGo.AddComponent<CapsuleCollider>();
+                trig.isTrigger = true;
+                trig.radius = 0.85f;
+                trig.height = 2.8f;
+                trig.center = new Vector3(0f, 0.2f, 0f);
                 var fall = colGo.AddComponent<TreeFall>();
                 fall.treeHeight = 6.2f * treeScale;
             }
