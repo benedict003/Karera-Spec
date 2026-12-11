@@ -196,10 +196,28 @@ namespace KareraSpec
                 if (changed) r.sharedMaterials = mats;
             }
 
-            // Wheel corners from the normalized model positions.
+            // Wheel corners from the normalized model positions. Detailed wheels have
+            // several sub-meshes (tyre/rim/disc) sharing one centre — cluster by
+            // proximity first, then order the (four) wheel groups.
             var wheelData = wheelNodes.Select(t => new { Node = t, Pos = root.transform.InverseTransformPoint(t.position) }).ToList();
-            var front = wheelData.OrderByDescending(w => w.Pos.z).Take(2).ToList();
-            var rear = wheelData.Except(front).ToList();
+            var clusters = new List<List<Transform>>();
+            var clusterCentres = new List<Vector3>();
+            foreach (var wd in wheelData)
+            {
+                int found = -1;
+                for (int c = 0; c < clusters.Count; c++)
+                    if (Vector3.Distance(clusterCentres[c], wd.Pos) < 0.30f) { found = c; break; }
+                if (found < 0)
+                {
+                    found = clusters.Count;
+                    clusters.Add(new List<Transform>());
+                    clusterCentres.Add(wd.Pos);
+                }
+                clusters[found].Add(wd.Node);
+            }
+            var groups = clusters.Select((nodes, idx) => new { Nodes = nodes, Pos = clusterCentres[idx] }).ToList();
+            var front = groups.OrderByDescending(w => w.Pos.z).Take(2).ToList();
+            var rear = groups.Except(front).ToList();
             var ordered = new[]
             {
                 front.OrderBy(w => w.Pos.x).First(),  // FL (left = -X facing +Z)
@@ -209,18 +227,24 @@ namespace KareraSpec
             };
             var positions = ordered.Select(w => w.Pos).ToArray();
 
-            // Wheel radius from the visual wheels' bounds.
+            // Wheel radius from the visual wheels' bounds (largest sub-mesh per wheel = the tyre).
             float rSum = 0f; int rCount = 0;
-            foreach (var w in ordered)
+            foreach (var g in ordered)
             {
-                var rend = w.Node.GetComponent<Renderer>();
-                if (rend != null) { rSum += Mathf.Max(rend.bounds.size.y, rend.bounds.size.z) * 0.5f; rCount++; }
+                float gMax = 0f;
+                foreach (var node in g.Nodes)
+                {
+                    var rend = node.GetComponent<Renderer>();
+                    if (rend != null) gMax = Mathf.Max(gMax, Mathf.Max(rend.bounds.size.y, rend.bounds.size.z) * 0.5f);
+                }
+                if (gMax > 0f) { rSum += gMax; rCount++; }
             }
             built.WheelRadius = rCount > 0 ? Mathf.Clamp(rSum / rCount, 0.26f, 0.37f) : 0.32f;
 
             MakePivots(root, positions, built);
             for (int i = 0; i < 4; i++)
-                ordered[i].Node.SetParent(built.SpinPivots[i], true);
+                foreach (var node in ordered[i].Nodes)
+                    node.SetParent(built.SpinPivots[i], true);
         }
 
         static GameObject Box(GameObject parent, string name, Vector3 size, Vector3 pos, Material mat)
