@@ -275,8 +275,9 @@ namespace KareraSpec
             float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + speed * 0.14f));
             // Countersteer lock: allow steering angle comparable to the slide angle
             // (capped at full low-speed lock) so front tyres can align with velocity.
+            // (+20% recovery: 0.85 -> 1.02 of slide angle.)
             if (betaRawDeg > 14f)
-                lockDeg = Mathf.Max(lockDeg, Mathf.Min(config.maxSteerLowDeg, betaRawDeg * 0.85f));
+                lockDeg = Mathf.Max(lockDeg, Mathf.Min(config.maxSteerLowDeg, betaRawDeg * 1.02f));
             float steerAngle = inp.Steer * lockDeg;
             SetSteer(wheels[0], steerAngle * (1f + config.ackermann));
             SetSteer(wheels[1], steerAngle * (1f - config.ackermann));
@@ -368,12 +369,12 @@ namespace KareraSpec
                 }
                 // While the handbrake is engaged the rear drive is mostly disengaged,
                 // so the car rotates on momentum instead of fighting locked rears.
-                if (!isFront) driveT *= 1f - 0.85f * _handbrakeAmount;
+                if (!isFront) driveT *= 1f - 0.765f * _handbrakeAmount; // -10% handbrake effect
                 wc.motorTorque = driveT;
 
                 float brakeForce = isFront ? frontBrakeForce : rearBrakeForce;
                 float brakeT = brakeForce * wheelRadiusM * 0.5f;
-                float handT = !isFront ? 1600f * (massKg / 1200f) * _handbrakeAmount : 0f;
+                float handT = !isFront ? 1440f * (massKg / 1200f) * _handbrakeAmount : 0f; // -10% handbrake torque
                 if (handbrake && !isFront) brakeT = Mathf.Max(brakeT, handT);
                 float pedalT = Mathf.Max(0f, brakeT - handT);
                 // ESC: while sliding, trim rear brake torque to restore rear lateral grip.
@@ -407,7 +408,7 @@ namespace KareraSpec
             if (stabilityOn && !handbrake && escFactor > 0f)
             {
                 float dampTorque = -rb.angularVelocity.y * 3.2f * escFactor * rb.inertiaTensor.y;
-                float maxEscTorque = massKg * 2.2f;
+                float maxEscTorque = massKg * 2.64f; // +20% recovery authority (still capped: driver-limited at extremes)
                 dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
                 rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
             }
@@ -435,7 +436,7 @@ namespace KareraSpec
                 // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),
                 // which is what lets the car rotate and hold a drift angle on momentum.
                 if (i >= 2 && _handbrakeAmount > 0.01f)
-                    sideExt *= 1f - 0.42f * _handbrakeAmount;
+                    sideExt *= 1f - 0.378f * _handbrakeAmount; // -10% rear grip loss (less drift)
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;

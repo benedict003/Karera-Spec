@@ -38,7 +38,7 @@ namespace KareraSpec
             // Countersteering must snap across centre fast — recovery windows are fractions of a second.
             if (!Mathf.Approximately(steerTarget, 0f) && !Mathf.Approximately(State.Steer, 0f)
                 && Mathf.Sign(steerTarget) != Mathf.Sign(State.Steer))
-                rate = steerResponseRate * 2.6f;
+                rate = steerResponseRate * 3.12f; // +20% countersteer snap
             float steer = Mathf.MoveTowards(State.Steer, steerTarget, rate * dt);
 
             State = new VehicleInputState
