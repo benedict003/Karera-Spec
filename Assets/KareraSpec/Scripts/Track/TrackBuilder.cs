@@ -231,9 +231,10 @@ namespace KareraSpec
             BuildGround(pal);
             BuildRoad(pal);
             BuildKerbsAndLines(pal);
-            BuildRails(def, pal);
+            BuildTerrain(pal);
             BuildPitLane(def);
             BuildStartLine(def, pal);
+            BuildCheckpoints(def, pal);
             BuildProps(def, pal);
             Debug.Log($"TrackBuilder: {def.id} length={Profile.Length:0} m samples={Profile.Count}");
             return Profile;
@@ -277,22 +278,8 @@ namespace KareraSpec
             ground.transform.position = new Vector3(cx, Profile.MinY - 0.45f, cz);
             ground.transform.localScale = new Vector3(sx / 10f, 1f, sz / 10f);
             ground.GetComponent<MeshRenderer>().sharedMaterial = Mat(pal.Ground());
-            // Skirts from road edges down toward the ground so elevated sections don't float.
-            var v = new List<Vector3>(); var t = new List<int>();
-            float skirtMatY = Profile.MinY - 0.4f;
-            int n = Mathf.CeilToInt(Profile.Length / 4f);
-            for (int i = 0; i < n; i++)
-            {
-                var f0 = Profile.FrameAt(i * 4f);
-                var f1 = Profile.FrameAt((i + 1) * 4f);
-                foreach (float side in new[] { -1f, 1f })
-                {
-                    var a0 = P(f0, side * 1.02f, 0f); var a1 = P(f1, side * 1.02f, 0f);
-                    var b0 = new Vector3(a0.x, skirtMatY, a0.z); var b1 = new Vector3(a1.x, skirtMatY, a1.z);
-                    if (side > 0) Quad(v, t, a0, a1, b1, b0); else Quad(v, t, b0, b1, a1, a0);
-                }
-            }
-            MeshObj("Skirts", v, t, Mat(pal.Ground() * 0.72f, true), false);
+            // Far field plane only — the shaped terrain ribbon (BuildTerrain) covers
+            // the roadside ground and blends down into this plane.
         }
 
         void BuildRoad(PaletteDef pal)
@@ -337,22 +324,161 @@ namespace KareraSpec
             MeshObj("CentreDashes", vDash, tDash, white, false);
         }
 
-        void BuildRails(TrackDef def, PaletteDef pal)
+        float GroundBaseY => Profile.MinY - 0.45f;
+
+        static float TerrainNoise(float s, float off)
         {
-            var v = new List<Vector3>(); var t = new List<int>();
+            return Mathf.Sin(s * 0.045f + off * 0.11f) * 0.6f
+                 + Mathf.Sin(s * 0.013f - off * 0.05f) * 1.1f
+                 + Mathf.Sin((s + off) * 0.021f) * 0.8f;
+        }
+
+        /// <summary>Shaped roadside ground height: matches road elevation at the kerb,
+        /// rolls gently mid-shoulder, and settles to the far ground plane by ~70 m out.
+        /// Used by both the terrain mesh and prop placement so nothing floats or sinks.</summary>
+        float TerrainHeightAt(TrackFrame f, float signedOffset, float s)
+        {
+            float edge = f.HalfWidth * 1.18f;
+            float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
+            float t = Mathf.Clamp01(d / 70f);
+            float smooth = t * t * (3f - 2f * t);
+            float y = Mathf.Lerp(f.Position.y, GroundBaseY + 0.06f, smooth);
+            float mid = Mathf.Sin(t * Mathf.PI); // 0 at kerb and far edge, peak mid-shoulder
+            y += TerrainNoise(s, signedOffset) * mid * 0.9f;
+            return y;
+        }
+
+        void BuildTerrain(PaletteDef pal)
+        {
+            float[] extras = { 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f };
+            var verts = new List<Vector3>();
+            var cols = new List<Color>();
+            var tris = new List<int>();
+            Color baseGround = pal.Ground();
+            Color dirt = baseGround * 0.62f;
+
+            void QuadC(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color c0, Color c1, Color c2, Color c3)
+            {
+                int b = verts.Count;
+                verts.Add(p0); verts.Add(p1); verts.Add(p2); verts.Add(p3);
+                cols.Add(c0); cols.Add(c1); cols.Add(c2); cols.Add(c3);
+                tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
+                tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
+            }
+            Vector3 TP(TrackFrame f, float signedOff, float s)
+            {
+                var p = f.Position + f.Right * signedOff;
+                p.y = TerrainHeightAt(f, signedOff, s);
+                return p;
+            }
+            Color ColAt(float signedOff, float s)
+            {
+                float edgeDist = Mathf.Abs(signedOff);
+                float variation = 0.82f + 0.18f * (0.5f + 0.5f * Mathf.Sin(s * 0.11f + signedOff * 0.23f));
+                var c = baseGround * variation;
+                // Dirt shoulder tint near the kerb fading into the field.
+                float dirtF = edgeDist < 10f ? 0.35f : edgeDist < 14f ? 0.15f : 0f;
+                return Color.Lerp(c, dirt, dirtF);
+            }
+
             int n = Mathf.CeilToInt(Profile.Length / 4f);
             for (int i = 0; i < n; i++)
             {
-                var f0 = Profile.FrameAt(i * 4f);
-                var f1 = Profile.FrameAt((i + 1) * 4f);
-                foreach (float side in new[] { -1f, 1f })
+                float s0 = i * 4f, s1 = (i + 1) * 4f;
+                var f0 = Profile.FrameAt(s0);
+                var f1 = Profile.FrameAt(s1);
+                float edge0 = f0.HalfWidth * 1.18f, edge1 = f1.HalfWidth * 1.18f;
+                var offs0 = new List<float>();
+                var offs1 = new List<float>();
+                for (int k = extras.Length - 1; k >= 0; k--) { offs0.Add(-(edge0 + extras[k])); offs1.Add(-(edge1 + extras[k])); }
+                for (int k = 0; k < extras.Length; k++) { offs0.Add(edge0 + extras[k]); offs1.Add(edge1 + extras[k]); }
+                for (int j = 0; j < offs0.Count - 1; j++)
                 {
-                    var b0 = P(f0, side * 1.45f, 0.12f); var b1 = P(f1, side * 1.45f, 0.12f);
-                    var t0 = P(f0, side * 1.45f, 0.72f); var t1 = P(f1, side * 1.45f, 0.72f);
-                    Quad(v, t, b0, b1, t1, t0);
+                    QuadC(
+                        TP(f0, offs0[j], s0), TP(f1, offs1[j], s1), TP(f1, offs1[j + 1], s1), TP(f0, offs0[j + 1], s0),
+                        ColAt(offs0[j], s0), ColAt(offs1[j], s1), ColAt(offs1[j + 1], s1), ColAt(offs0[j + 1], s0));
                 }
             }
-            MeshObj("GuardRails", v, t, Mat(new Color(0.62f, 0.65f, 0.68f), true), false);
+            var mesh = new Mesh { name = "Terrain" };
+            mesh.SetVertices(verts);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            var go = new GameObject("Terrain");
+            go.transform.SetParent(Root.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = Mat(baseGround, true);
+            go.AddComponent<MeshCollider>().sharedMesh = mesh; // drivable off-road surface
+        }
+
+        void BuildCheckpoints(TrackDef def, PaletteDef pal)
+        {
+            int count = Mathf.Clamp(Mathf.RoundToInt(Profile.Length / 425f), 3, 6);
+            var poleMat = Mat(new Color(0.22f, 0.23f, 0.25f));
+            var bannerMat = Mat(pal.Accent());
+            var lineMat = Mat(Color.white);
+            var flagMats = new[] { Mat(pal.Accent()), Mat(Color.white), Mat(pal.KerbA()) };
+            var group = new GameObject("Checkpoints");
+            group.transform.SetParent(Root.transform, false);
+            for (int i = 1; i < count; i++)
+            {
+                float s = Profile.Length * i / count;
+                var f = Profile.FrameAt(s);
+                float yaw = f.HeadingRad * Mathf.Rad2Deg;
+                // Ground line across the road marking the checkpoint.
+                var line = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                line.name = $"Checkpoint{i}Line";
+                line.transform.SetParent(group.transform, false);
+                line.transform.position = f.Position + Vector3.up * 0.06f;
+                line.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                line.transform.localScale = new Vector3(f.HalfWidth * 2f, 0.04f, 0.55f);
+                line.GetComponent<MeshRenderer>().sharedMaterial = lineMat;
+                var lc = line.GetComponent<Collider>(); if (lc != null) Destroy(lc);
+                // Poles (collidable) with a flag on top each.
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    var polePos = f.Position + f.Right * (side * (f.HalfWidth + 0.7f));
+                    polePos.y = TerrainHeightAt(f, side * (f.HalfWidth + 0.7f), s);
+                    var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    pole.name = $"Checkpoint{i}Pole";
+                    pole.transform.SetParent(group.transform, false);
+                    pole.transform.position = polePos + Vector3.up * 2.1f;
+                    pole.transform.localScale = new Vector3(0.22f, 2.1f, 0.22f);
+                    pole.GetComponent<MeshRenderer>().sharedMaterial = poleMat;
+                    var flag = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    flag.name = $"Checkpoint{i}Flag";
+                    flag.transform.SetParent(group.transform, false);
+                    flag.transform.position = polePos + f.Right * (side * 0.55f) + Vector3.up * 3.95f;
+                    flag.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                    flag.transform.localScale = new Vector3(0.9f, 0.5f, 0.04f);
+                    flag.GetComponent<MeshRenderer>().sharedMaterial = flagMats[i % 3];
+                    var fc = flag.GetComponent<Collider>(); if (fc != null) Destroy(fc);
+                }
+                // Banner across the track.
+                var banner = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                banner.name = $"Checkpoint{i}Banner";
+                banner.transform.SetParent(group.transform, false);
+                banner.transform.position = f.Position + Vector3.up * 4.15f;
+                banner.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 1.8f, 0.55f, 0.18f);
+                banner.GetComponent<MeshRenderer>().sharedMaterial = bannerMat;
+                var bc = banner.GetComponent<Collider>(); if (bc != null) Destroy(bc);
+                // Bunting flags hanging under the banner.
+                int nFlags = Mathf.Max(5, Mathf.FloorToInt(f.HalfWidth * 2f / 1.1f));
+                for (int k = 0; k < nFlags; k++)
+                {
+                    float off = -f.HalfWidth + 0.6f + k * 1.1f;
+                    var bflag = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    bflag.name = $"Checkpoint{i}Bunting";
+                    bflag.transform.SetParent(group.transform, false);
+                    bflag.transform.position = f.Position + f.Right * off + Vector3.up * 3.55f;
+                    float tilt = k % 2 == 0 ? 9f : -9f;
+                    bflag.transform.rotation = Quaternion.Euler(0f, yaw, tilt);
+                    bflag.transform.localScale = new Vector3(0.62f, 0.68f, 0.04f);
+                    bflag.GetComponent<MeshRenderer>().sharedMaterial = flagMats[(k + i) % 3];
+                    var fc2 = bflag.GetComponent<Collider>(); if (fc2 != null) Destroy(fc2);
+                }
+            }
         }
 
         void BuildPitLane(TrackDef def)
@@ -415,47 +541,108 @@ namespace KareraSpec
 
         void BuildProps(TrackDef def, PaletteDef pal)
         {
-            var rng = new System.Random(def.propSeed);
+            // Dense roadside planting on the shaped terrain. Trunks and boulders keep
+            // their colliders (you hit them); canopies and bushes are visual only.
+            var rng = new System.Random(def.propSeed + 999);
             var trunkMat = Mat(new Color(0.38f, 0.27f, 0.18f));
-            var leafMat = Mat(def.theme == "peaks" ? new Color(0.18f, 0.38f, 0.2f) : new Color(0.28f, 0.5f, 0.24f));
-            var rockMat = Mat(new Color(0.55f, 0.42f, 0.34f));
+            var leafMats = new[]
+            {
+                Mat(def.theme == "peaks" ? new Color(0.16f, 0.36f, 0.19f) : new Color(0.24f, 0.48f, 0.22f)),
+                Mat(def.theme == "peaks" ? new Color(0.20f, 0.42f, 0.21f) : new Color(0.32f, 0.55f, 0.26f)),
+                Mat(def.theme == "canyon" ? new Color(0.42f, 0.48f, 0.24f) : new Color(0.20f, 0.44f, 0.28f)),
+            };
+            var bushMat = Mat(new Color(0.22f, 0.42f, 0.2f));
+            var rockMat = Mat(new Color(0.55f, 0.44f, 0.36f));
             var group = new GameObject("Props");
             group.transform.SetParent(Root.transform, false);
-            for (int i = 0; i < 90; i++)
+
+            bool InPitLane(float s, float side, float extra)
+            {
+                if (side <= 0f || def.pits == null || def.pits.Length == 0) return false;
+                var pit = def.pits[0];
+                return s > pit.start - 25f && s < pit.end + 25f && extra < 8f;
+            }
+            Vector3 GroundPos(TrackFrame f, float side, float offAbs, float s, out float groundY)
+            {
+                groundY = TerrainHeightAt(f, side * offAbs, s);
+                var p = f.Position + f.Right * (side * offAbs);
+                p.y = groundY;
+                return p;
+            }
+
+            // Trees: alternating sides so both verges fill evenly.
+            for (int i = 0; i < 190; i++)
             {
                 float s = (float)rng.NextDouble() * Profile.Length;
                 float side = i % 2 == 0 ? -1f : 1f;
                 var f = Profile.FrameAt(s);
-                float off = f.HalfWidth + 4f + (float)rng.NextDouble() * 18f;
-                var pos = f.Position + f.Right * (side * off);
-                bool isRock = def.theme == "canyon" && rng.NextDouble() < 0.55;
-                if (isRock)
-                {
-                    var rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    rock.name = "Rock";
-                    rock.transform.SetParent(group.transform, false);
-                    float sc = 1.2f + (float)rng.NextDouble() * 2.6f;
-                    rock.transform.position = pos + Vector3.up * sc * 0.32f;
-                    rock.transform.localScale = new Vector3(sc * 1.5f, sc * 0.85f, sc * 1.2f);
-                    rock.GetComponent<MeshRenderer>().sharedMaterial = rockMat;
-                }
-                else
-                {
-                    var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    trunk.name = "Trunk";
-                    trunk.transform.SetParent(group.transform, false);
-                    trunk.transform.position = pos + Vector3.up * 0.9f;
-                    trunk.transform.localScale = new Vector3(0.22f, 1.8f, 0.22f);
-                    trunk.GetComponent<MeshRenderer>().sharedMaterial = trunkMat;
-                    var top = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    top.name = "Foliage";
-                    top.transform.SetParent(group.transform, false);
-                    top.transform.position = pos + Vector3.up * 2.9f;
-                    float wdt = 1.6f + (float)rng.NextDouble() * 1.4f;
-                    top.transform.localScale = new Vector3(wdt, 2.6f, wdt);
-                    top.GetComponent<MeshRenderer>().sharedMaterial = leafMat;
-                }
-                foreach (var col in group.GetComponentsInChildren<Collider>(true)) Destroy(col);
+                float extra = 3f + Mathf.Pow((float)rng.NextDouble(), 1.4f) * 55f;
+                if (InPitLane(s, side, extra)) continue;
+                float offAbs = f.HalfWidth * 1.18f + extra;
+                var pos = GroundPos(f, side, offAbs, s, out float gy);
+                float treeScale = 0.85f + (float)rng.NextDouble() * 0.6f;
+                var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                trunk.name = "TreeTrunk"; // collider kept: solid trunk
+                trunk.transform.SetParent(group.transform, false);
+                trunk.transform.position = pos + Vector3.up * (1.15f * treeScale - 0.08f);
+                trunk.transform.localScale = new Vector3(0.26f * treeScale, 1.15f * treeScale, 0.26f * treeScale);
+                trunk.GetComponent<MeshRenderer>().sharedMaterial = trunkMat;
+                var leafMat = leafMats[rng.Next(leafMats.Length)];
+                var canopyLow = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                canopyLow.name = "Canopy";
+                canopyLow.transform.SetParent(group.transform, false);
+                canopyLow.transform.position = pos + Vector3.up * (2.7f * treeScale);
+                canopyLow.transform.localScale = new Vector3(2.3f, 1.9f, 2.3f) * treeScale;
+                canopyLow.GetComponent<MeshRenderer>().sharedMaterial = leafMat;
+                var cc = canopyLow.GetComponent<Collider>(); if (cc != null) Destroy(cc);
+                var canopyTop = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                canopyTop.name = "CanopyTop";
+                canopyTop.transform.SetParent(group.transform, false);
+                canopyTop.transform.position = pos + Vector3.up * (3.9f * treeScale);
+                canopyTop.transform.localScale = new Vector3(1.5f, 1.5f, 1.5f) * treeScale;
+                canopyTop.GetComponent<MeshRenderer>().sharedMaterial = leafMat;
+                var ct = canopyTop.GetComponent<Collider>(); if (ct != null) Destroy(ct);
+            }
+
+            // Boulders: solid, sunk into the terrain surface.
+            int rockCount = def.theme == "canyon" ? 70 : 50;
+            for (int i = 0; i < rockCount; i++)
+            {
+                float s = (float)rng.NextDouble() * Profile.Length;
+                float side = i % 2 == 0 ? 1f : -1f;
+                var f = Profile.FrameAt(s);
+                float extra = 2.5f + Mathf.Pow((float)rng.NextDouble(), 1.3f) * 45f;
+                if (InPitLane(s, side, extra)) continue;
+                float offAbs = f.HalfWidth * 1.18f + extra;
+                var pos = GroundPos(f, side, offAbs, s, out float gy);
+                float sc = (def.theme == "canyon" ? 1.1f : 0.8f) + (float)rng.NextDouble() * 2.2f;
+                var rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                rock.name = "Rock"; // collider kept: solid boulder
+                rock.transform.SetParent(group.transform, false);
+                rock.transform.position = pos + Vector3.up * (sc * 0.30f);
+                rock.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                rock.transform.localScale = new Vector3(sc * 1.6f, sc * 0.85f, sc * 1.2f);
+                rock.GetComponent<MeshRenderer>().sharedMaterial = rockMat;
+            }
+
+            // Bushes close to the road edge (visual only, drive-through).
+            for (int i = 0; i < 60; i++)
+            {
+                float s = (float)rng.NextDouble() * Profile.Length;
+                float side = i % 2 == 0 ? -1f : 1f;
+                var f = Profile.FrameAt(s);
+                float extra = 1.2f + (float)rng.NextDouble() * 7f;
+                if (InPitLane(s, side, extra)) continue;
+                float offAbs = f.HalfWidth * 1.18f + extra;
+                var pos = GroundPos(f, side, offAbs, s, out float gy);
+                float bsc = 0.7f + (float)rng.NextDouble() * 0.8f;
+                var bush = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                bush.name = "Bush";
+                bush.transform.SetParent(group.transform, false);
+                bush.transform.position = pos + Vector3.up * (0.35f * bsc);
+                bush.transform.localScale = new Vector3(1.1f, 0.75f, 1.1f) * bsc;
+                bush.GetComponent<MeshRenderer>().sharedMaterial = bushMat;
+                var bc = bush.GetComponent<Collider>(); if (bc != null) Destroy(bc);
             }
         }
     }
