@@ -245,6 +245,29 @@ namespace KareraSpec
             for (int i = 0; i < 4; i++)
                 foreach (var node in ordered[i].Nodes)
                     node.SetParent(built.SpinPivots[i], true);
+
+            // Centre each wheel group's geometry on its spin axis (perpendicular axes
+            // only; lateral track offset kept). Off-centre geometry orbits while
+            // spinning — visible as a turned-wheel wobble, worst on the steered fronts.
+            for (int i = 0; i < 4; i++)
+            {
+                var pivot = built.SpinPivots[i];
+                var groupBounds = new Bounds();
+                bool hasBounds = false;
+                foreach (var node in ordered[i].Nodes)
+                {
+                    var rend = node.GetComponent<Renderer>();
+                    if (rend == null) continue;
+                    if (!hasBounds) { groupBounds = rend.bounds; hasBounds = true; }
+                    else groupBounds.Encapsulate(rend.bounds);
+                }
+                if (!hasBounds) continue;
+                Vector3 centreLocal = pivot.InverseTransformPoint(groupBounds.center);
+                var delta = new Vector3(0f, centreLocal.y, centreLocal.z);
+                if (delta.sqrMagnitude < 0.0001f) continue;
+                foreach (var node in ordered[i].Nodes)
+                    node.localPosition -= delta;
+            }
         }
 
         static GameObject Box(GameObject parent, string name, Vector3 size, Vector3 pos, Material mat)

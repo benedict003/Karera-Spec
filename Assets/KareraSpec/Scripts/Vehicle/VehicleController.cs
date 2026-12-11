@@ -78,6 +78,8 @@ namespace KareraSpec
         readonly float[] _visualSteer = new float[4];
         readonly float[] _visualSpinVel = new float[4];
         float _betaFactor;
+        float _betaLockSmooth;
+        float _lockSmooth = -1f;
         float _handbrakeTimer;
         float _handbrakeAmount;
         float _counterPushTimer;
@@ -157,6 +159,8 @@ namespace KareraSpec
             _reversing = false;
             _pendingShift = 0;
             steerVisSmooth = 0f;
+            _betaLockSmooth = 0f;
+            _lockSmooth = -1f;
             for (int i = 0; i < _spinDeg.Length; i++) _spinDeg[i] = 0f;
         }
 
@@ -343,6 +347,9 @@ namespace KareraSpec
             Vector3 localVelEarly = transform.InverseTransformDirection(rb.linearVelocity);
             float betaEarly = Mathf.Atan2(localVelEarly.x, Mathf.Max(Mathf.Abs(localVelEarly.z), 1f));
             float betaRawDeg = Mathf.Abs(betaEarly) * Mathf.Rad2Deg;
+            // Filtered slide angle for the steering-lock calculation: raw beta jitters
+            // at physics rate, which made the front-wheel yaw target strobe (flutter).
+            _betaLockSmooth = Mathf.Lerp(_betaLockSmooth, betaRawDeg, 1f - Mathf.Exp(-12f * Time.fixedDeltaTime));
             float betaFactor = 0f;
             if (stabilityOn && !handbrake)
                 betaFactor = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
@@ -377,9 +384,18 @@ namespace KareraSpec
             float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + speed * 0.14f));
             // Countersteer lock: allow steering angle comparable to the slide angle
             // (capped at full low-speed lock) so front tyres can align with velocity.
-            // (+20% recovery: 0.85 -> 1.02 of slide angle.)
-            if (betaRawDeg > 14f)
-                lockDeg = Mathf.Max(lockDeg, Mathf.Min(config.maxSteerLowDeg, betaRawDeg * 1.02f));
+            // (+20% recovery: 0.85 -> 1.02 of slide angle.) Uses the filtered slide
+            // angle with a smooth 10->18 deg ramp instead of a hard 14 deg threshold —
+            // the threshold jump made steered front wheels flutter/wobble while spinning.
+            float betaRamp = Mathf.SmoothStep(10f, 18f, _betaLockSmooth);
+            if (betaRamp > 0f)
+            {
+                float betaLock = Mathf.Min(config.maxSteerLowDeg, _betaLockSmooth * 1.02f);
+                lockDeg = Mathf.Max(lockDeg, Mathf.Lerp(lockDeg, betaLock, betaRamp));
+            }
+            _lockSmooth = _lockSmooth < 0f ? lockDeg
+                : Mathf.Lerp(_lockSmooth, lockDeg, 1f - Mathf.Exp(-16f * Time.fixedDeltaTime));
+            lockDeg = _lockSmooth;
             float steerAngle = inp.Steer * lockDeg;
             SetSteer(wheels[0], steerAngle * (1f + config.ackermann));
             SetSteer(wheels[1], steerAngle * (1f - config.ackermann));
@@ -616,8 +632,8 @@ namespace KareraSpec
                 if (wc == null) continue;
                 // Smooth visual spin/steer (physics-rate values strobe/wobble at render rate).
                 _visualSpinVel[i] = Mathf.Lerp(_visualSpinVel[i], wc.rpm * 6f, 1f - Mathf.Exp(-13f * Time.deltaTime));
-                _spinDeg[i] += _visualSpinVel[i] * Time.deltaTime;
-                _visualSteer[i] = Mathf.Lerp(_visualSteer[i], wc.steerAngle, 1f - Mathf.Exp(-12f * Time.deltaTime));
+                _spinDeg[i] = Mathf.Repeat(_spinDeg[i] + _visualSpinVel[i] * Time.deltaTime, 360f);
+                _visualSteer[i] = Mathf.Lerp(_visualSteer[i], wc.steerAngle, 1f - Mathf.Exp(-10f * Time.deltaTime));
                 float steer = _visualSteer[i];
                 if (steerPivots != null && spinPivots != null && i < steerPivots.Length && steerPivots[i] != null && spinPivots[i] != null)
                 {
@@ -638,7 +654,7 @@ namespace KareraSpec
                     {
                         targetTravel = Mathf.Min(_lastTravel[i] + 0.04f, restTravel + 0.08f);
                     }
-                    float blend = 1f - Mathf.Exp(-11f * Time.deltaTime);
+                    float blend = 1f - Mathf.Exp(-9f * Time.deltaTime);
                     _visualTravel[i] = Mathf.Lerp(_visualTravel[i], targetTravel, blend);
                     _visualTravel[i] = Mathf.Clamp(_visualTravel[i],
                         Mathf.Max(0.02f, restTravel - 0.09f), restTravel + 0.12f);
