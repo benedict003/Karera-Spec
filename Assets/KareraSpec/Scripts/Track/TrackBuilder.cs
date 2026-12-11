@@ -207,6 +207,7 @@ namespace KareraSpec
     {
         public TrackProfile Profile { get; private set; }
         public GameObject Root { get; private set; }
+        public GameObject GroundPlane { get; private set; }
         readonly List<Material> _mats = new List<Material>();
 
         Material Mat(Color c, bool doubleSided = false)
@@ -273,6 +274,7 @@ namespace KareraSpec
             float cx = (Profile.MinX + Profile.MaxX) / 2f, cz = (Profile.MinZ + Profile.MaxZ) / 2f;
             float sx = (Profile.MaxX - Profile.MinX) + 260f, sz = (Profile.MaxZ - Profile.MinZ) + 260f;
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            GroundPlane = ground;
             ground.name = "Ground";
             ground.transform.SetParent(Root.transform, false);
             ground.transform.position = new Vector3(cx, Profile.MinY - 0.45f, cz);

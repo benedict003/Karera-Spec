@@ -61,6 +61,8 @@ namespace KareraSpec
         bool _playerFinished;
         bool _paidOut;
         bool _inPitZone;
+        float _farTimer;
+        bool _farWarned;
         readonly List<bool> _botFinished = new List<bool>();
 
         void Awake()
@@ -447,6 +449,8 @@ namespace KareraSpec
             _playerFinished = false;
             _paidOut = false;
             _inPitZone = false;
+            _farTimer = 0f;
+            _farWarned = false;
             RaceTimeSec = 0f;
             LastLapSec = 0f;
             BestLapSecSession = 0f;
@@ -501,7 +505,7 @@ namespace KareraSpec
             _ui.ShowResultsPanel(text);
         }
 
-        void RespawnPlayer()
+        void RespawnPlayer(string message = "Reset to track centre")
         {
             if (_playerBuilt == null || _playerBuilt.Root == null || CurrentProfile == null) return;
             CurrentProfile.ClosestS(_playerBuilt.Root.transform.position, _lastClosestS, out float s, out float _);
@@ -511,7 +515,7 @@ namespace KareraSpec
             var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
             if (rb != null) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
             _lastClosestS = s;
-            _ui.Notify("Reset to track centre");
+            _ui.Notify(message);
         }
 
         float WrapDelta(float d, float len)
@@ -526,12 +530,37 @@ namespace KareraSpec
             if (_playerBuilt == null || _playerBuilt.Root == null || PlayerCtrl == null || CurrentProfile == null) return;
             RaceTimeSec += dt;
             var pos = _playerBuilt.Root.transform.position;
-            if (pos.y < CurrentProfile.MinY - 30f) { RespawnPlayer(); return; }
+            // Keep the far ground plane centred under the player (it's featureless,
+            // so recentring is invisible) — there is no world edge to fall off.
+            if (_trackBuilder != null && _trackBuilder.GroundPlane != null)
+            {
+                var gp = _trackBuilder.GroundPlane.transform;
+                if (Mathf.Abs(pos.x - gp.position.x) > 200f || Mathf.Abs(pos.z - gp.position.z) > 200f)
+                    gp.position = new Vector3(pos.x, gp.position.y, pos.z);
+            }
+            if (pos.y < CurrentProfile.MinY - 6f) { RespawnPlayer("Returned to the road"); return; }
 
             CurrentProfile.ClosestS(pos, _lastClosestS, out float s, out float lateral);
             float delta = WrapDelta(s - _lastClosestS, CurrentProfile.Length);
             _lastClosestS = s;
             _playerDistance += delta;
+
+            // Open map with a safety net: no walls or edges anywhere, but if you
+            // get far from the centreline you are returned to the road.
+            float absLat = Mathf.Abs(lateral);
+            if (absLat > 70f)
+            {
+                if (!_farWarned) { _farWarned = true; _ui.Notify("Far from track — returning to road soon"); }
+                _farTimer += dt;
+            }
+            else { _farTimer = 0f; _farWarned = false; }
+            if (absLat > 90f || _farTimer > 2.5f)
+            {
+                _farTimer = 0f;
+                _farWarned = false;
+                RespawnPlayer("Returned to the road");
+                return;
+            }
 
             // Lap boundaries at 0, L, 2L ... finish at laps*L (spawn was behind the line).
             while (_playerDistance >= _nextLapBoundary)
