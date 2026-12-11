@@ -74,6 +74,8 @@ namespace KareraSpec
         readonly float[] _compression = new float[4];
         readonly float[] _visualTravel = new float[4];
         readonly float[] _lastTravel = new float[4];
+        readonly float[] _visualSteer = new float[4];
+        readonly float[] _visualSpinVel = new float[4];
         float _betaFactor;
         float _handbrakeTimer;
         float _handbrakeAmount;
@@ -269,9 +271,12 @@ namespace KareraSpec
             bool rearPedal = inp.RearBrake;
             bool handbrake = inp.Handbrake;
             bool stabilityOn = StabilityOn;
-            // Smoothed handbrake engagement: quick attack, gentler release (no jerk/stop).
-            float hbTarget = handbrake ? 1f : 0f;
-            _handbrakeAmount = Mathf.MoveTowards(_handbrakeAmount, hbTarget, (handbrake ? 6f : 4f) * Time.fixedDeltaTime);
+            // Two-stage handbrake engagement: fast bite to 60% (initiate — taps feel the same),
+            // then a very slow creep capped at 75% — holding past ~0.4 s no longer escalates
+            // to full lock, so a held handbrake stays a controllable slide instead of scrubbing to a stop.
+            float hbTarget = handbrake ? 0.75f : 0f;
+            float hbRate = handbrake ? (_handbrakeAmount < 0.6f ? 7f : 0.30f) : 3f;
+            _handbrakeAmount = Mathf.MoveTowards(_handbrakeAmount, hbTarget, hbRate * Time.fixedDeltaTime);
 
             // Hold the brake pedal at a standstill (or while rolling backward slowly) to reverse.
             float localVz = transform.InverseTransformDirection(rb.linearVelocity).z;
@@ -302,7 +307,16 @@ namespace KareraSpec
             // ESC grace window just after handbrake release so countersteering can recover the slide.
             if (handbrake) _handbrakeTimer = 1.2f;
             else _handbrakeTimer = Mathf.Max(0f, _handbrakeTimer - Time.fixedDeltaTime);
-            float escFactor = _handbrakeTimer > 0f ? betaFactor * 0.35f : betaFactor;
+            // Held-handbrake plateau assist: once a hold passes the initial bite (~0.4 s),
+            // fade in mild yaw damping so the slide stops escalating — taps (amount <= 0.65)
+            // feel exactly as before, long holds stay controllable. Grip shaping still uses
+            // _betaFactor (0 while handbrake held), so drift initiation is unchanged.
+            float betaEscHold = 0f;
+            if (handbrake && _handbrakeAmount > 0.65f && stabilityOn)
+                betaEscHold = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f) * 0.6f
+                            * Mathf.Clamp01((_handbrakeAmount - 0.65f) / 0.1f);
+            float escBase = Mathf.Max(betaFactor, betaEscHold);
+            float escFactor = _handbrakeTimer > 0f ? escBase * 0.35f : escBase;
             if (_counterSteering) escFactor *= 0.5f; // driver is actively catching it — assists step back
             // Forza-style throttle tap while countersteering: brief W pulses push the car
             // straight (longitudinal drive force aligns velocity with heading). The push
@@ -420,7 +434,7 @@ namespace KareraSpec
 
                 float brakeForce = isFront ? frontBrakeForce : rearBrakeForce;
                 float brakeT = brakeForce * wheelRadiusM * 0.5f;
-                float handT = !isFront ? 1440f * (massKg / 1200f) * _handbrakeAmount : 0f; // -10% handbrake torque
+                float handT = !isFront ? 1200f * (massKg / 1200f) * _handbrakeAmount : 0f; // gentler lock torque (controllable hold)
                 if (handbrake && !isFront) brakeT = Mathf.Max(brakeT, handT);
                 float pedalT = Mathf.Max(0f, brakeT - handT);
                 // ESC: while sliding, trim rear brake torque to restore rear lateral grip.
@@ -460,7 +474,7 @@ namespace KareraSpec
             // hard torque cap — at extreme yaw rates ESC alone cannot save the car, and
             // holding excess counter-lock will pendulum it into the opposite slide.
             // Recovery is therefore driver-limited, not automatic.
-            if (stabilityOn && !handbrake && escFactor > 0f)
+            if (stabilityOn && escFactor > 0f)
             {
                 float dampTorque = -rb.angularVelocity.y * 3.2f * escFactor * pushFactor * rb.inertiaTensor.y;
                 float maxEscTorque = massKg * 2.64f; // +20% recovery authority (still capped: driver-limited at extremes)
@@ -491,7 +505,7 @@ namespace KareraSpec
                 // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),
                 // which is what lets the car rotate and hold a drift angle on momentum.
                 if (i >= 2 && _handbrakeAmount > 0.01f)
-                    sideExt *= 1f - 0.378f * _handbrakeAmount; // -10% rear grip loss (less drift)
+                    sideExt *= 1f - 0.34f * _handbrakeAmount; // rear grip loss (less twitchy held handbrake)
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;
@@ -556,8 +570,11 @@ namespace KareraSpec
             {
                 var wc = wheels[i];
                 if (wc == null) continue;
-                _spinDeg[i] += wc.rpm * 6f * Time.deltaTime;
-                float steer = wc.steerAngle;
+                // Smooth visual spin/steer (physics-rate values strobe/wobble at render rate).
+                _visualSpinVel[i] = Mathf.Lerp(_visualSpinVel[i], wc.rpm * 6f, 1f - Mathf.Exp(-13f * Time.deltaTime));
+                _spinDeg[i] += _visualSpinVel[i] * Time.deltaTime;
+                _visualSteer[i] = Mathf.Lerp(_visualSteer[i], wc.steerAngle, 1f - Mathf.Exp(-12f * Time.deltaTime));
+                float steer = _visualSteer[i];
                 if (steerPivots != null && spinPivots != null && i < steerPivots.Length && steerPivots[i] != null && spinPivots[i] != null)
                 {
                     // Visual suspension travel, smoothed: grounded wheels sit on the
@@ -573,7 +590,7 @@ namespace KareraSpec
                     {
                         targetTravel = _lastTravel[i] + 0.06f;
                     }
-                    float blend = 1f - Mathf.Exp(-14f * Time.deltaTime);
+                    float blend = 1f - Mathf.Exp(-11f * Time.deltaTime);
                     _visualTravel[i] = Mathf.Lerp(_visualTravel[i], targetTravel, blend);
                     steerPivots[i].position = wc.transform.position - wc.transform.up * _visualTravel[i];
                     steerPivots[i].localRotation = Quaternion.Euler(0f, steer, 0f);
