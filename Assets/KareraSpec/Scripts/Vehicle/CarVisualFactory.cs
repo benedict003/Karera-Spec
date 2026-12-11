@@ -7,6 +7,7 @@ namespace KareraSpec
     public class BuiltCar
     {
         public GameObject Root;
+        public GameObject VisualRoot;
         public VehicleController Controller;
         public Transform[] SteerPivots;
         public Transform[] SpinPivots;
@@ -52,13 +53,18 @@ namespace KareraSpec
             var built = new BuiltCar();
             var root = new GameObject($"Car_{def.id}");
             built.Root = root;
+            // Visual container under the physics root: impact jiggle offsets this
+            // without touching physics/collider transforms.
+            var visualRoot = new GameObject("VisualRoot");
+            visualRoot.transform.SetParent(root.transform, false);
+            built.VisualRoot = visualRoot;
             Color paint = !string.IsNullOrEmpty(paintHex) ? GameData.Hex(paintHex, def.BodyColor()) : def.BodyColor();
 
             GameObject prefab = null;
             if (def.id == "trueno" || def.id == "civic")
                 prefab = Resources.Load<GameObject>($"Models/{def.id}");
-            if (prefab != null) BuildFromModel(root, prefab, def, paint, built);
-            else BuildProcedural(root, def, paint, built);
+            if (prefab != null) BuildFromModel(visualRoot, prefab, def, paint, built);
+            else BuildProcedural(visualRoot, def, paint, built);
 
             // Strip every visual collider (WheelColliders are added below and kept).
             foreach (var c in root.GetComponentsInChildren<Collider>(true))
@@ -84,6 +90,7 @@ namespace KareraSpec
                 ctrl.steerPivots = built.SteerPivots;
                 ctrl.spinPivots = built.SpinPivots;
                 ctrl.wheelRadiusM = built.WheelRadius;
+                ctrl.visualRoot = built.VisualRoot != null ? built.VisualRoot.transform : null;
                 ctrl.ApplyDef(def, tuning ?? new Tuning());
                 ctrl.ConfigureWheels();
                 built.Controller = ctrl;

@@ -29,7 +29,14 @@ namespace KareraSpec
         float _smoothYawDeg;
         float _smoothY;
         float _orbitAngle;
+        float _trauma;
         bool _hasSmooth;
+
+        /// <summary>Impact camera shake (0..1), decays over ~0.7 s. Called by VehicleController on hits.</summary>
+        public void AddTrauma(float amount)
+        {
+            _trauma = Mathf.Clamp01(_trauma + amount);
+        }
 
         public void SetTarget(Transform t)
         {
@@ -107,6 +114,15 @@ namespace KareraSpec
             Vector3 lookTarget = new Vector3(target.position.x, _smoothY + 1.1f, target.position.z);
             _lookSmooth = Vector3.SmoothDamp(_lookSmooth, lookTarget, ref _velLook, 0.12f, Mathf.Infinity, dt);
             transform.LookAt(_lookSmooth);
+            // Impact trauma shake (decays ~0.7 s), applied after the smoothed framing.
+            if (_trauma > 0.003f)
+            {
+                float sh = _trauma * _trauma;
+                float t = Time.time;
+                transform.position += (transform.right * Mathf.Sin(t * 61.7f) + transform.up * Mathf.Sin(t * 53.3f + 1.7f)) * (0.16f * sh);
+                transform.Rotate(Mathf.Sin(t * 71.3f) * 1.1f * sh, 0f, Mathf.Sin(t * 67.9f + 2.1f) * 1.4f * sh);
+                _trauma = Mathf.Max(0f, _trauma - dt * 1.5f);
+            }
         }
     }
 }

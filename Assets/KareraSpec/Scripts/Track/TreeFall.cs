@@ -96,6 +96,7 @@ namespace KareraSpec
             _axis = Vector3.Cross(Vector3.up, away).normalized;
             // Smooth decel: shed up to 20 mph over ~0.7 s instead of an instant cut.
             veh.ApplySlowdown(fallSpeedPenaltyMph * 0.44704f, 0.7f);
+            veh.PlayImpactFX(_root.position + Vector3.up * 1.2f, -away, Mathf.Clamp(impactSpeed / 16f, 0.35f, 1.5f));
             Debug.Log($"Tree hit at {impactSpeed * 3.6f:0} km/h — tree falling (1.7x), smoothing slowdown");
         }
 

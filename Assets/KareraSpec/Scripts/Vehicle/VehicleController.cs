@@ -23,6 +23,7 @@ namespace KareraSpec
         public Transform[] steerPivots;
         public Transform[] spinPivots;
         public Transform[] wheelMeshes;
+        public Transform visualRoot;
         public float wheelRadiusM = 0.32f;
         public float massKg = 900f;
         public Drivetrain drive = Drivetrain.Rear;
@@ -57,6 +58,9 @@ namespace KareraSpec
         Rigidbody rb;
         VehicleInput _input;
         VehiclePowertrain _powertrain;
+        VehicleImpactFX _impactFx;
+        ChaseCamera _chaseCam;
+        float _impactJiggle;
         float _rpm01, _throttle;
         float _grip = 1f, _aeroDrag, _downforce, _topSpeedLimit = 61f, _nitroBoostSpeed;
         int _maxNitroCharges = 3, _nitroCharges = 3;
@@ -85,6 +89,7 @@ namespace KareraSpec
             if (GetComponent<VehicleTelemetry>() == null) gameObject.AddComponent<VehicleTelemetry>();
             if (GetComponent<VehicleSmoke>() == null) gameObject.AddComponent<VehicleSmoke>();
             if (GetComponent<VehicleSkidMarks>() == null) gameObject.AddComponent<VehicleSkidMarks>();
+            if (_impactFx == null) _impactFx = GetComponent<VehicleImpactFX>() ?? gameObject.AddComponent<VehicleImpactFX>();
         }
 
         void Awake()
@@ -153,6 +158,26 @@ namespace KareraSpec
         }
 
         float steerVisSmooth; // kept for ResetRaceState compatibility; steering smoothing lives in VehicleInput
+
+        /// <summary>Visual impact: sparks/dust/debris + thud at a point, camera trauma, body jiggle.</summary>
+        public void PlayImpactFX(Vector3 point, Vector3 normal, float intensity)
+        {
+            EnsureComponents();
+            if (_impactFx != null) _impactFx.PlayImpact(point, normal, intensity);
+            _impactJiggle = Mathf.Min(1.2f, _impactJiggle + intensity * 0.7f);
+            if (_chaseCam == null && Camera.main != null) _chaseCam = Camera.main.GetComponent<ChaseCamera>();
+            if (_chaseCam != null) _chaseCam.AddTrauma(0.4f * intensity);
+        }
+
+        void OnCollisionEnter(Collision col)
+        {
+            if (!ControlsEnabled) return;
+            float impact = col.relativeVelocity.magnitude;
+            if (impact < 2f) return;
+            Vector3 point = col.contacts.Length > 0 ? col.contacts[0].point : transform.position;
+            Vector3 normal = col.contacts.Length > 0 ? col.contacts[0].normal : Vector3.up;
+            PlayImpactFX(point, normal, Mathf.Clamp(impact / 16f, 0.25f, 1.4f));
+        }
 
         /// <summary>Smoothly shed speed: decelerate by totalMps over duration seconds (queued/merged).</summary>
         public void ApplySlowdown(float totalMps, float duration)
@@ -505,6 +530,27 @@ namespace KareraSpec
 
         void LateUpdate()
         {
+            // Impact jiggle on the visual container only (physics untouched).
+            if (visualRoot != null)
+            {
+                _impactJiggle *= Mathf.Exp(-5f * Time.deltaTime);
+                if (_impactJiggle > 0.002f)
+                {
+                    float t = Time.time;
+                    visualRoot.localPosition = new Vector3(
+                        Mathf.Sin(t * 61f) * 0.03f,
+                        Mathf.Sin(t * 53f) * 0.02f,
+                        Mathf.Cos(t * 47f) * 0.03f) * _impactJiggle;
+                    visualRoot.localRotation = Quaternion.Euler(
+                        Mathf.Sin(t * 59f) * 1.3f * _impactJiggle, 0f,
+                        Mathf.Cos(t * 63f) * 1.3f * _impactJiggle);
+                }
+                else if (visualRoot.localPosition != Vector3.zero)
+                {
+                    visualRoot.localPosition = Vector3.zero;
+                    visualRoot.localRotation = Quaternion.identity;
+                }
+            }
             if (wheels == null || wheels.Length < 4) return;
             for (int i = 0; i < 4; i++)
             {
