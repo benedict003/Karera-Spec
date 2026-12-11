@@ -18,7 +18,7 @@ browse/buy/upgrade/paint cars on the podium.
 
 ## Controls
 
-`W` throttle · `S` front brake (hold at standstill = reverse) · `Space` rear brake ·
+`W` throttle · `S` front brake (hold at standstill = reverse) · `Space`/`H` handbrake (rear tyres lock & slide) ·
 `A/D` steer · `Shift` nitro · `H` handbrake · `E/Q` manual gear shifts ·
 `T` auto/manual gears · `B` ABS · `C` TCS · `V` stability ·
 `R` restart race · `F` reset to track centre · `Esc`/`P` pause · `M` mute

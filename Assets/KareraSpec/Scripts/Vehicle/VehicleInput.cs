@@ -47,7 +47,7 @@ namespace KareraSpec
                 Steer = steer,
                 FrontBrake = Input.GetKey(KeyCode.S) || Input.GetAxisRaw("Vertical") < 0,
                 RearBrake = Input.GetKey(KeyCode.Space),
-                Handbrake = Input.GetKey(KeyCode.H),
+                Handbrake = Input.GetKey(KeyCode.H) || Input.GetKey(KeyCode.Space), // Space = handbrake: rears lock & slide
                 Nitro = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift),
             };
 

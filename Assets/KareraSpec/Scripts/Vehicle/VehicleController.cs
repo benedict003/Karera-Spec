@@ -13,7 +13,7 @@ namespace KareraSpec
     /// nitro, and wheel visuals.
     ///
     /// Wheel order everywhere: 0 = FL, 1 = FR, 2 = RL, 3 = RR.
-    /// Split pedals: S = front brake, Space = rear brake, H = handbrake.
+    /// Split pedals: S = front brake, Space/H = handbrake (rear tyres lock &amp; slide).
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     public class VehicleController : MonoBehaviour
@@ -317,6 +317,7 @@ namespace KareraSpec
 
             // Brake bias with per-axle traction caps (see notes): S = front (62%),
             // Space = rear only (38%), both = full demand, each axle capped to load x grip.
+            // (Space also engages the handbrake, whose torque/grip effects dominate the rear.)
             // Per-axle surface grip (previous step's wheel surfaces) scales the caps,
             // so braking demand drops on dirt/grass instead of locking instantly.
             float frontAxleMax = _grip * massKg * 9.81f * 0.58f

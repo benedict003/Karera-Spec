@@ -223,7 +223,7 @@ namespace KareraSpec
 
             _helpPanel = At(root.transform, "HelpPanel", C, C, Vector2.zero, new Vector2(700, 470), PanelDark).gameObject;
             TxtAt(_helpPanel.transform,
-                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — rear brake\nA / D — steer\nShift — nitro\nH — handbrake\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — mute\n\nRace: 3 laps, 5 rivals.\nGarage: buy cars and upgrades with race credits.",
+                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — handbrake (rear tyres slide)\nA / D — steer\nShift — nitro\nH — handbrake (also)\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — mute\n\nRace: 3 laps, 5 rivals.\nGarage: buy cars and upgrades with race credits.",
                 19, TextAnchor.UpperLeft, Txt, TL, new Vector2(28, -18), new Vector2(644, 350));
             BtnAt(_helpPanel.transform, "CLOSE", ToggleHelp, BL, new Vector2(230, 18), new Vector2(240, 44), Accent, 20);
             _helpPanel.SetActive(false);
@@ -308,7 +308,7 @@ namespace KareraSpec
             _hudNitroText = TxtAt(br, "", 18, TextAnchor.MiddleLeft, new Color(0.45f, 0.8f, 1f), BL, new Vector2(16, 66), new Vector2(136, 28), true);
             _hudAssists = TxtAt(br, "", 13, TextAnchor.MiddleRight, TxtDim, BR, new Vector2(-16, 66), new Vector2(216, 28));
 
-            TxtAt(root.transform, "W throttle · S front brake · Space rear brake · H handbrake · Shift nitro · Esc pause",
+            TxtAt(root.transform, "W throttle · S front brake · Space/H handbrake · Shift nitro · Esc pause",
                 15, TextAnchor.MiddleLeft, new Color(1, 1, 1, 0.6f), BL, new Vector2(24, 18), new Vector2(760, 26));
 
             _countdownText = TxtAt(root.transform, "", 110, TextAnchor.MiddleCenter, Accent, new Vector2(0.5f, 0.62f), Vector2.zero, new Vector2(600, 180), true);
