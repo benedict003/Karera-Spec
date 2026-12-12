@@ -110,7 +110,7 @@ namespace KareraSpec
                 {
                     Vector3 dir = toRock / dist;
                     float extent = CarExtentAlong(_veh, dir);
-                    float contactDist = radius + extent + 0.35f;
+                    float contactDist = radius + extent + 0.12f; // at the bumper, not before it
                     if (dist < contactDist)
                     {
                         var rb = _veh.GetComponent<Rigidbody>();

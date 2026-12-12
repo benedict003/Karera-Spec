@@ -783,6 +783,13 @@ namespace KareraSpec
                     rend.shadowCastingMode = ShadowCastingMode.On;
                     var mc = go.AddComponent<MeshCollider>();
                     mc.sharedMesh = variant.Mesh;
+                    // Solid core sphere matched to the rock's bulk: guarantees
+                    // bumper contact for every rock (mesh concavities and
+                    // sub-chassis-height rocks otherwise let the car roll
+                    // through/over them with no collision at all).
+                    var core = go.AddComponent<SphereCollider>();
+                    core.radius = variant.Width * 0.5f;
+                    core.center = new Vector3(0f, variant.Height * 0.45f, 0f);
                     // No trigger sphere: solid mesh contact + the continuous
                     // drag check handle hits (triggers here caused phantom
                     // slowdowns while still on the asphalt).
@@ -810,7 +817,7 @@ namespace KareraSpec
                 while (rs < Profile.Length - 5f)
                 {
                     float side = rIdx % 2 == 0 ? -1f : 1f;
-                    AddRock(rs, side, 2.4f + R01() * 1.4f, 0.35f + R01() * 0.55f, false);
+                    AddRock(rs, side, 2.4f + R01() * 1.4f, 0.5f + R01() * 0.55f, false);
                     rs += 6.5f + R01() * 5f;
                     rIdx++;
                 }
