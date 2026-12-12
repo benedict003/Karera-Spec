@@ -61,6 +61,7 @@ namespace KareraSpec
         float _notifyUntil;
         float _resetConfirmUntil;
         float _mapMinX, _mapMaxX, _mapMinZ, _mapMaxZ;
+        float _mapMidX, _mapMidZ, _mapScale;
         bool _built;
 
         void Awake()
@@ -504,12 +505,18 @@ namespace KareraSpec
             tex.SetPixels32(px);
             _mapMinX = profile.MinX - 12f; _mapMaxX = profile.MaxX + 12f;
             _mapMinZ = profile.MinZ - 12f; _mapMaxZ = profile.MaxZ + 12f;
+            // Uniform scale + centring (NOT per-axis stretch): elongated
+            // loops stay elongated instead of squashing into a round blob.
+            _mapMidX = (profile.MinX + profile.MaxX) * 0.5f;
+            _mapMidZ = (profile.MinZ + profile.MaxZ) * 0.5f;
+            float maxRange = Mathf.Max(_mapMaxX - _mapMinX, _mapMaxZ - _mapMinZ);
+            _mapScale = (S - 1) / Mathf.Max(maxRange, 0.01f);
             var road = new Color(0.92f, 0.92f, 0.9f, 1f);
             for (int i = 0; i < profile.Count; i += 2)
             {
                 var p = profile.Points[i];
-                int tx = Mathf.RoundToInt((p.x - _mapMinX) / (_mapMaxX - _mapMinX) * (S - 1));
-                int ty = Mathf.RoundToInt((p.z - _mapMinZ) / (_mapMaxZ - _mapMinZ) * (S - 1));
+                int tx = Mathf.RoundToInt((p.x - _mapMidX) * _mapScale + (S - 1) * 0.5f);
+                int ty = Mathf.RoundToInt((p.z - _mapMidZ) * _mapScale + (S - 1) * 0.5f);
                 for (int dy = -2; dy <= 2; dy++)
                     for (int dx = -2; dx <= 2; dx++)
                     {
@@ -532,9 +539,9 @@ namespace KareraSpec
         void PlaceDot(int i, Vector3 world)
         {
             if (i >= _mapDots.Count) return;
-            float xn = (world.x - _mapMinX) / Mathf.Max(_mapMaxX - _mapMinX, 0.01f);
-            float zn = (world.z - _mapMinZ) / Mathf.Max(_mapMaxZ - _mapMinZ, 0.01f);
-            _mapDots[i].anchoredPosition = new Vector2((xn - 0.5f) * 200f, (zn - 0.5f) * 200f);
+            float pxOff = (world.x - _mapMidX) * _mapScale * (200f / 256f);
+            float pyOff = (world.z - _mapMidZ) * _mapScale * (200f / 256f);
+            _mapDots[i].anchoredPosition = new Vector2(pxOff, pyOff);
             _mapDots[i].gameObject.SetActive(true);
         }
 
