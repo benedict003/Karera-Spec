@@ -338,15 +338,18 @@ namespace KareraSpec
             // drift flicks/donuts when tapping Space), settling back to the
             // 75% plateau for long holds so a held handbrake stays a
             // controllable slide instead of escalating to a scrubbed stop.
-            if (handbrake && !_prevHandbrake) _handbrakeTapTimer = 0.3f;
+            float spdNow = rb.linearVelocity.magnitude;
+            // Low/mid speed (donut territory, <~40 mph): longer, stronger tap
+            // so a Space tap there can break the rear loose and hold the slide.
+            if (handbrake && !_prevHandbrake) _handbrakeTapTimer = spdNow < 18f ? 0.55f : 0.3f;
             _prevHandbrake = handbrake;
             _handbrakeTapTimer = Mathf.Max(0f, _handbrakeTapTimer - Time.fixedDeltaTime);
             bool hbTapping = handbrake && _handbrakeTapTimer > 0f;
-            float hbTarget = handbrake ? (hbTapping ? 0.92f : 0.75f) : 0f;
+            float hbTarget = handbrake ? (hbTapping ? (spdNow < 18f ? 0.95f : 0.85f) : 0.75f) : 0f;
             float hbRate;
             if (!handbrake) hbRate = 3f;
             else if (_handbrakeAmount < hbTarget) hbRate = _handbrakeAmount < 0.6f ? 10f : (hbTapping ? 5f : 0.30f);
-            else hbRate = 2.5f; // settling from tap peak back to the held plateau
+            else hbRate = 1.4f; // settling from tap peak back to the held plateau
             _handbrakeAmount = Mathf.MoveTowards(_handbrakeAmount, hbTarget, hbRate * Time.fixedDeltaTime);
 
             // Hold the brake pedal at a standstill (or while rolling backward slowly) to reverse.
@@ -389,6 +392,9 @@ namespace KareraSpec
             if (handbrake && _handbrakeAmount > 0.65f && stabilityOn)
                 betaEscHold = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f) * 0.6f
                             * Mathf.Clamp01((_handbrakeAmount - 0.65f) / 0.1f);
+            // Steering INTO the rotation = donut intent: don't let the plateau
+            // damping fight a deliberate donut/drift hold.
+            if (inp.Steer * rb.angularVelocity.y > 0.05f) betaEscHold *= 0.25f;
             float escBase = Mathf.Max(betaFactor, betaEscHold);
             float escFactor = _handbrakeTimer > 0f ? escBase * 0.35f : escBase;
             if (_counterSteering) escFactor *= 0.5f; // driver is actively catching it — assists step back
@@ -572,9 +578,11 @@ namespace KareraSpec
             // held-handbrake control stay driver-led, not assist-led.
             if (_handbrakeAmount > 0.3f && Mathf.Abs(inp.Steer) > 0.05f)
             {
-                float sf = Mathf.Clamp(1.2f - speed * 0.018f, 0.25f, 1.2f);
-                float tq = inp.Steer * _handbrakeAmount * sf * massKg * 1.15f;
-                tq = Mathf.Clamp(tq, -massKg * 2.2f, massKg * 2.2f);
+                // Full authority up to ~40 mph (donuts at 30 mph included),
+                // then a gentle fade so higher-speed drifts stay driver-led.
+                float sf = speed < 18f ? 1.25f : Mathf.Clamp(1.25f - (speed - 18f) * 0.03f, 0.3f, 1.25f);
+                float tq = inp.Steer * _handbrakeAmount * sf * massKg * 1.35f;
+                tq = Mathf.Clamp(tq, -massKg * 2.6f, massKg * 2.6f);
                 rb.AddTorque(new Vector3(0f, tq, 0f), ForceMode.Force);
             }
         }
@@ -601,7 +609,12 @@ namespace KareraSpec
                 // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),
                 // which is what lets the car rotate and hold a drift angle on momentum.
                 if (i >= 2 && _handbrakeAmount > 0.01f)
-                    sideExt *= 1f - 0.34f * _handbrakeAmount; // rear grip loss (less twitchy held handbrake)
+                {
+                    // Rear grip loss: stronger at low/mid speed (donut breakaway
+                    // at ~30 mph), tapering to the controllable 0.34 at pace.
+                    float hbLoss = 0.34f + 0.18f * Mathf.Clamp01(1f - speed / 25f);
+                    sideExt *= 1f - hbLoss * _handbrakeAmount;
+                }
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;
