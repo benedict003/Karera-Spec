@@ -5,41 +5,45 @@ namespace KareraSpec
     /// <summary>
     /// Pushable rock (Forza-style object physics): whether the rock budges and
     /// how much speed the car sheds scales with impact speed and the
-    /// car-vs-rock mass ratio. Below ~20 mph nothing moves (the static mesh
-    /// collider simply stops the car). Small rocks shove easily and shed a
-    /// fixed 10 mph; big rocks are very heavy — they only slide meaningfully
-    /// at speed and shed speed proportional to their mass share. Sliding
-    /// follows the terrain; the rock respawns at its spawn point once the
-    /// hitting vehicle is >150 m away.
+    /// car-vs-rock mass ratio. Contact is measured from the actual car/rock
+    /// extents along the approach direction (plus a small margin), so hits
+    /// register at bumper contact — never in mid-air — and a car can shove a
+    /// rock at any speed: ram it for a knock-on slide, or grind against it
+    /// with the throttle and the rock creeps ahead of the bumper. Impact
+    /// speed comes from Collision.relativeVelocity (pre-solver approach
+    /// speed); reading Rigidbody.velocity inside the collision callback
+    /// under-reads badly because speculative contacts have already absorbed
+    /// most of it. Sliding follows the terrain; the rock respawns at its
+    /// spawn point once the hitting vehicle is >150 m away.
     /// </summary>
     public class RockPush : MonoBehaviour
     {
         public bool isBig;
         public float massKg = 60f;
-        public float pushThresholdMps = 9f; // ~20 mph, Forza-style break threshold
+        public float pushThresholdMps = 3f; // min approach speed along the hit dir for FX/slowdown registration
         public float respawnDistance = 150f;
-        public float contactDistance = 2.6f; // car-centre distance at which dragging applies
+        public float contactDistance = 3.2f; // fallback centre distance when no vehicle is known
+        public float radiusWorld = 0f; // horizontal rock radius (set by builder; bounds fallback in Awake)
 
         Vector3 _spawnPos;
         Quaternion _spawnRot;
         Vector3 _vel;
         float _groundOffset;
         float _cooldown;
-        float _triggerRadiusWorld = 0.8f;
-        float _rockRadiusWorld = 0.5f;
+        float _boundsRadius = 0.5f;
         VehicleController _veh;
         Collider[] _ownColliders;
+
+        float RockRadius => radiusWorld > 0f ? radiusWorld : _boundsRadius;
 
         void Awake()
         {
             _spawnPos = transform.position;
             _spawnRot = transform.rotation;
             _ownColliders = GetComponents<Collider>();
-            var trig = GetComponent<SphereCollider>();
-            if (trig != null) _triggerRadiusWorld = trig.radius * transform.localScale.x;
             var mc = GetComponent<MeshCollider>();
             if (mc != null)
-                _rockRadiusWorld = Mathf.Max(mc.bounds.extents.x, mc.bounds.extents.z);
+                _boundsRadius = Mathf.Max(mc.bounds.extents.x, mc.bounds.extents.z);
             _groundOffset = -0.05f;
             if (TryGroundY(transform.position, out float gy))
                 _groundOffset = transform.position.y - gy;
@@ -66,58 +70,72 @@ namespace KareraSpec
             return true;
         }
 
+        // Car half-extents projected on the horizontal approach direction:
+        // touching distance = rock radius + this (+ margin). Car body box is
+        // ~1.8 m wide x ~4.4 m long, so the extent varies 0.9 (side) .. 2.2
+        // (nose) with approach angle — a fixed centre-distance gate either
+        // fires ~1 m before bumper contact from the side or never fires at
+        // all head-on.
+        static float CarExtentAlong(VehicleController veh, Vector3 dir)
+        {
+            Vector3 fwd = veh.transform.forward; fwd.y = 0f;
+            if (fwd.sqrMagnitude < 1e-4f) return 2.25f;
+            fwd.Normalize();
+            Vector3 right = veh.transform.right; right.y = 0f;
+            if (right.sqrMagnitude < 1e-4f) right = Vector3.Cross(Vector3.up, fwd);
+            right.Normalize();
+            return Mathf.Abs(Vector3.Dot(dir, fwd)) * 2.25f + Mathf.Abs(Vector3.Dot(dir, right)) * 0.95f;
+        }
+
         void FixedUpdate()
         {
             _cooldown = Mathf.Max(0f, _cooldown - Time.fixedDeltaTime);
 
             // Dragging: while the car stays in contact the rock moves WITH the
             // push every physics step (no wait-for-slide-animation, no inert
-            // rock in front of the car). Discrete hits (slowdown/FX) still go
-            // through ApplyHit on its cooldown. Movement runs in FixedUpdate
-            // so the collider stays in step with physics (no pass-through).
+            // rock in front of the car). The contact gate uses the true
+            // bumper-contact centre distance for the approach angle (plus a
+            // small margin), so shoves start at contact, not before. A car
+            // grinding on the throttle against the rock (toward-speed ~0
+            // because the rock blocks it) still creeps the rock ahead —
+            // otherwise car and rock deadlock each other forever.
             if (_veh != null)
             {
                 Vector3 toRock = transform.position - _veh.transform.position;
                 toRock.y = 0f;
                 float dist = toRock.magnitude;
-                if (dist > 0.01f && dist < contactDistance)
+                float radius = RockRadius;
+                if (dist > 0.01f)
                 {
-                    Vector3 dir = toRock.normalized;
-                    var rb = _veh.GetComponent<Rigidbody>();
-                    float spd = rb != null ? Vector3.Dot(rb.linearVelocity, dir) : 0f;
-                    if (spd > pushThresholdMps)
+                    Vector3 dir = toRock / dist;
+                    float extent = CarExtentAlong(_veh, dir);
+                    float contactDist = radius + extent + 0.35f;
+                    if (dist < contactDist)
                     {
-                        float carMass = Mathf.Max(_veh.massKg, 1f);
-                        float ratio = carMass / (carMass + massKg);
-                        float carSpeed = rb != null ? rb.linearVelocity.magnitude : 0f;
-                        bool headOn = carSpeed > 0.1f && Vector3.Dot(rb.linearVelocity, dir) / carSpeed > 0.45f;
-                        if (isBig)
+                        var rb = _veh.GetComponent<Rigidbody>();
+                        float toward = rb != null ? Vector3.Dot(rb.linearVelocity, dir) : 0f;
+                        float throttleInto = 0f;
+                        if (_veh.ThrottleInput > 0.15f && Vector3.Dot(_veh.transform.forward, dir) > 0.3f)
+                            throttleInto = _veh.ThrottleInput;
+                        else if (_veh.IsReversing && Vector3.Dot(_veh.transform.forward, dir) < -0.3f)
+                            throttleInto = 0.5f;
+                        bool touching = dist < radius + extent + 0.12f;
+                        bool pushing = toward > 0.35f || (throttleInto > 0f && touching);
+                        if (pushing)
                         {
-                            // Big rocks: only drag when actually heading into
-                            // them (a graze leaves the solid collider to block
-                            // the car — no sideways teleport opening a gap).
-                            // In deep contact match near car speed so the rock
-                            // stays ahead of the bumper: shoved, never entered.
-                            if (headOn)
-                            {
-                                float drag = Mathf.Clamp(spd * ratio * 3f, 0.7f, 5f);
-                                float minDist = _rockRadiusWorld + 2.15f;
-                                if (dist < minDist) drag = Mathf.Max(drag, spd * 0.9f);
-                                _vel = dir * drag;
-                            }
+                            float carMass = Mathf.Max(_veh.massKg, 1f);
+                            float ratio = carMass / (carMass + massKg);
+                            float creep = isBig ? 0.9f : 1.6f;
+                            float rs = isBig
+                                ? Mathf.Clamp(toward * ratio * 3f, creep, 6f)
+                                : Mathf.Clamp(toward * 0.9f, creep, 16f);
+                            // In touching range the rock must stay at least as
+                            // fast as the car closing on it, or the car would
+                            // burrow into the mesh between physics steps.
+                            if (touching) rs = Mathf.Max(rs, toward * 0.92f);
+                            _vel = dir * rs;
                         }
-                        else
-                        {
-                            _vel = dir * (spd * 0.9f);
-                        }
-                        // Discrete hit (slowdown/FX) only at bumper-contact range,
-                        // never from the wider drag zone (invisible hits).
-                        if (_cooldown <= 0f && dist < _rockRadiusWorld + 2.15f)
-                            ApplyHit(_veh, _veh.transform.position);
                     }
-                    // Below the gate the rock does not move at all: its solid
-                    // collider blocks the car (big rocks are never passable,
-                    // and no creep lets slow cars grind through them).
                 }
             }
 
@@ -142,8 +160,8 @@ namespace KareraSpec
                 transform.position = new Vector3(transform.position.x, gy + _groundOffset, transform.position.z);
             // Gentle tumble while sliding (small rocks roll; big rocks slide
             // without rotating so their collider never sweeps through the car).
-            float radius = Mathf.Max(0.2f, transform.localScale.y * 0.5f);
-            float rollDeg = (newSpeed / radius) * Mathf.Rad2Deg * Time.fixedDeltaTime * (isBig ? 0f : 0.55f);
+            float radiusRoll = Mathf.Max(0.2f, transform.localScale.y * 0.5f);
+            float rollDeg = (newSpeed / radiusRoll) * Mathf.Rad2Deg * Time.fixedDeltaTime * (isBig ? 0f : 0.55f);
             if (rollDeg > 0.001f && _vel.sqrMagnitude > 0.01f)
             {
                 Vector3 axis = Vector3.Cross(Vector3.up, _vel.normalized);
@@ -151,55 +169,54 @@ namespace KareraSpec
             }
         }
 
-        void ApplyHit(VehicleController veh, Vector3 hitPos)
+        void ApplyHit(VehicleController veh, Vector3 hitPoint, Vector3 hitDir, float impactAlong)
         {
-            if (_cooldown > 0f || veh == null) return;
-            var rb = veh.GetComponent<Rigidbody>();
-            if (rb == null) return;
-            Vector3 carVel = rb.linearVelocity;
-            Vector3 away = transform.position - hitPos;
-            away.y = 0f;
-            if (away.sqrMagnitude < 0.01f) away = carVel;
-            away.y = 0f;
-            if (away.sqrMagnitude < 0.01f) return;
-            Vector3 dir = away.normalized;
-            float impact = Vector3.Dot(carVel, dir);
-            if (impact < pushThresholdMps) return; // too slow: rock doesn't budge (Forza rule)
+            if (veh == null) return;
+            _veh = veh;
+            if (_cooldown > 0f) return;
+            if (impactAlong < pushThresholdMps) return; // gentle touch: drag/creep can still shove it, no FX/slowdown
 
             _cooldown = 0.35f;
-            _veh = veh;
             float carMass = Mathf.Max(veh.massKg, 1f);
+            float massShare = massKg / (carMass + massKg);
             float ratio = carMass / (carMass + massKg);
             float rockSpeed = isBig
-                ? Mathf.Clamp(impact * ratio * 3f, 0.7f, 5f) // very heavy: grinds along slowly, car must shove it
-                : Mathf.Min(impact * ratio * 1.7f, impact * 0.95f);
-            Vector3 desired = dir * rockSpeed;
+                ? Mathf.Clamp(impactAlong * ratio * 3f, 0.7f, 6f) // very heavy: grinds along slowly, car must shove it
+                : Mathf.Clamp(impactAlong * ratio * 1.7f, 0.8f, impactAlong * 0.95f + 0.5f);
+            Vector3 desired = hitDir * rockSpeed;
             // Keep the stronger of existing slide vs new shove along dir.
-            _vel = Vector3.Dot(_vel, dir) > rockSpeed ? _vel : desired;
+            _vel = Vector3.Dot(_vel, hitDir) > rockSpeed ? _vel : desired;
 
             float shed = isBig
-                ? Mathf.Clamp(impact * (massKg / (carMass + massKg)) * 0.55f, 2f, 14f)
-                : 4.47f; // small rocks: fixed 10 mph shed
+                ? Mathf.Clamp(impactAlong * massShare * 0.55f, 1.2f, 13f)
+                : Mathf.Min(4.47f, impactAlong * 0.75f + 0.5f); // small rocks: ~10 mph shed, capped by approach speed
             veh.ApplySlowdown(shed, isBig ? 0.7f : 0.6f);
-            veh.PlayImpactFX(transform.position + Vector3.up * 0.4f, -dir,
-                Mathf.Clamp(impact / 16f, 0.3f, 1.4f));
+            veh.PlayImpactFX(transform.position + Vector3.up * 0.4f, -hitDir,
+                Mathf.Clamp(impactAlong / 16f, 0.3f, 1.4f));
         }
 
         void OnCollisionEnter(Collision col)
         {
             var veh = col.collider.GetComponentInParent<VehicleController>();
-            if (veh != null && col.contacts.Length > 0)
-                ApplyHit(veh, col.contacts[0].point);
+            if (veh == null || col.contacts.Length == 0) return;
+            _veh = veh;
+            Vector3 dir = transform.position - col.contacts[0].point;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.01f) dir = col.relativeVelocity;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.01f) return;
+            dir.Normalize();
+            // relativeVelocity is the pre-solver approach speed of the car
+            // (rock is static) — unlike rb.linearVelocity inside this
+            // callback, which speculative contacts have already damped.
+            float impactAlong = Vector3.Dot(col.relativeVelocity, dir);
+            ApplyHit(veh, col.contacts[0].point, dir, impactAlong);
         }
 
-        void OnTriggerEnter(Collider other)
+        void OnCollisionStay(Collision col)
         {
-            // Big rocks only react to solid contact (no early trigger shove that
-            // would slide them aside and let the car slip through).
-            if (isBig) return;
-            var veh = other.GetComponentInParent<VehicleController>();
-            if (veh != null)
-                ApplyHit(veh, other.transform.position);
+            var veh = col.collider.GetComponentInParent<VehicleController>();
+            if (veh != null) _veh = veh;
         }
     }
 }

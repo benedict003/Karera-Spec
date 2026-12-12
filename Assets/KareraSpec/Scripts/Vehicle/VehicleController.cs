@@ -180,11 +180,20 @@ namespace KareraSpec
         void OnCollisionEnter(Collision col)
         {
             if (!ControlsEnabled) return;
-            float impact = col.relativeVelocity.magnitude;
-            if (impact < 2f) return;
-            Vector3 point = col.contacts.Length > 0 ? col.contacts[0].point : transform.position;
-            Vector3 normal = col.contacts.Length > 0 ? col.contacts[0].normal : Vector3.up;
-            PlayImpactFX(point, normal, Mathf.Clamp(impact / 16f, 0.25f, 1.4f));
+            if (col.contacts.Length == 0) return;
+            // WheelCollider ground contacts dispatch here too (callbacks go
+            // to behaviours on the rigidbody root), and their
+            // relativeVelocity is the car's full travel speed — magnitude
+            // alone fired full impact FX on every wheel touchdown over
+            // crests and bumps (~40x/lap on a flat road: sparks/thud/shake
+            // with nothing there). Gate on closing speed along the contact
+            // normal instead: rolling wheel contacts approach at ~0, hard
+            // landings register proportionally, and real obstacle hits
+            // (normal facing the car) register at closing speed.
+            Vector3 normal = col.contacts[0].normal;
+            float approach = -Vector3.Dot(col.relativeVelocity, normal);
+            if (approach < 2.5f) return;
+            PlayImpactFX(col.contacts[0].point, normal, Mathf.Clamp(approach / 16f, 0.25f, 1.4f));
         }
 
         /// <summary>Smoothly shed speed: decelerate by totalMps over duration seconds (queued/merged).</summary>

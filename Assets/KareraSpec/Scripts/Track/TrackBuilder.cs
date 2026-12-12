@@ -451,16 +451,18 @@ namespace KareraSpec
                 line.transform.localScale = new Vector3(f.HalfWidth * 2f, 0.04f, 0.55f);
                 line.GetComponent<MeshRenderer>().sharedMaterial = lineMat;
                 var lc = line.GetComponent<Collider>(); if (lc != null) Destroy(lc);
-                // Poles (collidable) with a flag on top each.
+                // Poles (collidable) with a flag on top each. Kept 2.2 m beyond
+                // the edge and thick enough to see: a car hugging the kerb
+                // (side ~0.9 m past the edge) can never clip one invisibly.
                 foreach (float side in new[] { -1f, 1f })
                 {
-                    var polePos = f.Position + f.Right * (side * (f.HalfWidth + 1.4f));
-                    polePos.y = TerrainHeightAt(f, side * (f.HalfWidth + 1.4f), s);
+                    var polePos = f.Position + f.Right * (side * (f.HalfWidth + 2.2f));
+                    polePos.y = TerrainHeightAt(f, side * (f.HalfWidth + 2.2f), s);
                     var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                     pole.name = $"Checkpoint{i}Pole";
                     pole.transform.SetParent(group.transform, false);
                     pole.transform.position = polePos + Vector3.up * 2.1f;
-                    pole.transform.localScale = new Vector3(0.22f, 2.1f, 0.22f);
+                    pole.transform.localScale = new Vector3(0.34f, 2.1f, 0.34f);
                     pole.GetComponent<MeshRenderer>().sharedMaterial = poleMat;
                     var flag = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     flag.name = $"Checkpoint{i}Flag";
@@ -477,7 +479,7 @@ namespace KareraSpec
                 banner.transform.SetParent(group.transform, false);
                 banner.transform.position = f.Position + Vector3.up * 4.15f;
                 banner.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-                banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 3.0f, 0.55f, 0.18f);
+                banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 4.8f, 0.55f, 0.18f);
                 banner.GetComponent<MeshRenderer>().sharedMaterial = bannerMat;
                 var bc = banner.GetComponent<Collider>(); if (bc != null) Destroy(bc);
                 // Bunting flags hanging under the banner.
@@ -580,6 +582,47 @@ namespace KareraSpec
                 return p;
             }
 
+            // Euclidean clearance enforcement against the centreline curve.
+            // A prop placed perpendicular at its own s can land far closer to
+            // the *adjacent arm* of a tight bend than its lateral offset
+            // suggests (the inside of the bend chords across), which put
+            // trunks and rocks almost on the asphalt at apexes despite metres
+            // of intended offset. Push each prop out until its true distance
+            // to the curve clears the edge by the requested margin.
+            var centreSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < Profile.Length; qs += 1f)
+            {
+                var qf = Profile.FrameAt(qs);
+                centreSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            Vector3 PushOut(Vector3 pos, float minBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            {
+                nearFrame = default; nearS = 0f;
+                for (int iter = 0; iter < 3; iter++)
+                {
+                    float best = float.MaxValue; int bi = 0;
+                    for (int i = 0; i < centreSamples.Count; i++)
+                    {
+                        var d = centreSamples[i].pos - pos; d.y = 0f;
+                        float sq = d.sqrMagnitude;
+                        if (sq < best) { best = sq; bi = i; }
+                    }
+                    var smp = centreSamples[bi];
+                    nearFrame = smp.frame; nearS = smp.s;
+                    float dist = Mathf.Sqrt(best);
+                    float need = smp.hw + minBeyondEdge;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                return pos;
+            }
+            float AdjustedY(Vector3 pos, TrackFrame f, float s)
+            {
+                return TerrainHeightAt(f, Vector3.Dot(f.Right, pos - f.Position), s);
+            }
+
             // Scots pines (decimated model variants, shared meshes/materials): dense
             // roadside rows just off the edge + extra-dense checkpoint/corner clusters
             // so shortcut attempts meet trunks immediately (TreeFall sheds up to
@@ -600,6 +643,12 @@ namespace KareraSpec
                 float offAbs = f.HalfWidth * 1.15f + extra;
                 if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
                 var pos = GroundPos(f, side, offAbs, sw, out float gy);
+                // Bend chords can pull the true road clearance well below the
+                // intended offset — enforce it in Euclidean terms. 2.8 m past
+                // the edge keeps the trunk trigger (<=0.45 m wide) plus a
+                // kerb-hugging car's side (~0.9 m) well clear of the asphalt.
+                pos = PushOut(pos, 2.8f, out var nf, out float ns);
+                pos.y = AdjustedY(pos, nf, ns);
                 pinePositions.Add(pos);
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
                 var treeRoot = new GameObject("PineTree");
@@ -623,10 +672,14 @@ namespace KareraSpec
                 var cap = colGo.AddComponent<CapsuleCollider>();
                 cap.radius = 0.16f;
                 cap.height = 2.2f;
-                // Wide trigger detects the car before solid contact (smooth pass-through).
+                // Trigger detects the car just before solid contact (smooth
+                // pass-through) without a wide invisible zone around the
+                // trunk: 0.30 local (~0.45 m worst case at max tree scale)
+                // vs the 0.16 solid — earlier 0.5 read as hitting thin air
+                // beside the visible trunk.
                 var trig = colGo.AddComponent<CapsuleCollider>();
                 trig.isTrigger = true;
-                trig.radius = 0.5f; // keep trigger well off the asphalt (no invisible hits at the edge)
+                trig.radius = 0.3f;
                 trig.height = 2.8f;
                 trig.center = new Vector3(0f, 0.2f, 0f);
                 var fall = colGo.AddComponent<TreeFall>();
@@ -677,9 +730,10 @@ namespace KareraSpec
 
             // Pushable rocks (low-poly rock set): small ones line the road edge
             // (easy to shove, 10 mph shed per hit); big ones block the shortcut
-            // lines at checkpoint gates and corner insides (very heavy: only
-            // budge at speed, shed speed by momentum share). All rocks slide
-            // when shoved and respawn once the player is far away (RockPush).
+            // lines at checkpoint gates and corner insides (very heavy: budge
+            // slowly under a shove, shed speed by momentum share, but a car
+            // can always grind one along). All rocks slide when shoved and
+            // respawn once the player is far away (RockPush).
             var rockVariants = RockFactory.GetVariants();
             if (rockVariants != null && rockVariants.Length > 0)
             {
@@ -702,6 +756,11 @@ namespace KareraSpec
                         offAbs = f.HalfWidth * 1.15f + extra;
                         if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
                         pos = GroundPos(f, side, offAbs, sw, out float gy);
+                        // Same bend-chord clearance as the pines: big rocks
+                        // (radius up to ~1.8 m) get a wider margin so their
+                        // surface still clears the edge at apexes.
+                        pos = PushOut(pos, big ? 3.4f : 2.6f, out var nf, out float ns);
+                        pos.y = AdjustedY(pos, nf, ns);
                         placed = true;
                         foreach (var pp in pinePositions)
                         {
@@ -731,10 +790,14 @@ namespace KareraSpec
                     push.massKg = big
                         ? 2600f * Mathf.Pow(targetH, 1.5f) // smaller than before but denser/heavier per size
                         : 320f * Mathf.Pow(targetH, 3f) + 25f;
-                    // Small rocks: previous behaviour (25 km/h gate, easy shove,
-                    // no blocker wall). Big rocks: gate >=40 km/h and solid.
-                    push.pushThresholdMps = big ? Mathf.Max(11.1f, 9f + targetH * 1.5f) : 7f;
-                    push.contactDistance = variant.Width * sc * 0.5f + 2.1f;
+                    // FX/slowdown registration needs a real approach speed
+                    // (measured pre-solver via relativeVelocity in RockPush);
+                    // slower contact still shoves via drag/creep, so every
+                    // rock is pushable — the old hard speed gates made big
+                    // rocks feel unhittable/unpushable at normal ram speeds.
+                    push.pushThresholdMps = big ? 4f : 2.5f;
+                    push.radiusWorld = variant.Width * sc * 0.5f;
+                    push.contactDistance = push.radiusWorld + 2.6f;
                     placedRocks++;
                 }
 
