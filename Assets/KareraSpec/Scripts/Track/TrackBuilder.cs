@@ -616,8 +616,9 @@ namespace KareraSpec
 
         // Street props + nature fill for Quirino (Kenney CC0 City Kit Roads
         // + Nature Kit): streetlights along village segments, warning signs
-        // on bend outsides, cone clusters, and visual-only broadleaf/palm
-        // tree + rock scatter across the fields (no colliders/scripts).
+        // on bend outsides, cone clusters, and broadleaf/palm tree + rock
+        // scatter across the fields (lamps/signs/rocks visual-only; trees are
+        // trigger-only pass-through with TreeFall, never solid).
         void BuildStreetProps(TrackDef def)
         {
             var group = new GameObject("StreetProps");
@@ -694,8 +695,11 @@ namespace KareraSpec
                     if (PlaceProp(cone, group.transform, pos, R01() * 360f, 0.75f, false, false) != null) cones++;
                 }
             }
-            // Visual-only nature scatter across the fields (palms/oaks/rocks),
-            // no colliders, no shadow casting, distance-culled like other props.
+            // Nature scatter across the fields (palms/oaks/rocks), no shadow
+            // casting, distance-culled like other props. Rocks stay visual-only;
+            // trees get a trigger-only TreeFall (prefab colliders stripped):
+            // pass-through like the pines, toppling and shedding 15 mph on a
+            // firm hit instead of ghosting through silently or blocking.
             for (float s = 8f; s < Profile.Length - 8f; s += 18f + R01() * 16f)
             {
                 float side = R01() < 0.5f ? -1f : 1f;
@@ -706,7 +710,21 @@ namespace KareraSpec
                 if (isTree)
                 {
                     pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.25f;
-                    if (PlaceProp(trees[rng.Next(trees.Count)], group.transform, pos, R01() * 360f, 6f + R01() * 3.5f, false, false) != null) scatter++;
+                    var placedTree = PlaceProp(trees[rng.Next(trees.Count)], group.transform, pos, R01() * 360f, 6f + R01() * 3.5f, false, false);
+                    if (placedTree != null)
+                    {
+                        scatter++;
+                        foreach (var c in placedTree.GetComponentsInChildren<Collider>(true)) Destroy(c);
+                        float inv = 1f / Mathf.Max(placedTree.lossyScale.x, 0.01f);
+                        var tcol = new GameObject("TrunkTrigger");
+                        tcol.transform.SetParent(placedTree, false);
+                        var trig = tcol.AddComponent<CapsuleCollider>();
+                        trig.isTrigger = true;
+                        trig.radius = 0.4f * inv;
+                        trig.height = 3.2f * inv;
+                        trig.center = new Vector3(0f, 1.6f * inv, 0f);
+                        tcol.AddComponent<TreeFall>();
+                    }
                 }
                 else if (rocks.Count > 0)
                 {
@@ -1415,8 +1433,8 @@ namespace KareraSpec
 
             // Scots pines (decimated model variants, shared meshes/materials): dense
             // roadside rows just off the edge + extra-dense checkpoint/corner clusters
-            // so shortcut attempts meet trunks immediately (TreeFall sheds up to
-            // 20 mph per hit). Performance: shared mesh/material per variant, GPU
+            // so shortcut attempts meet trunks immediately (TreeFall: pass-through,
+            // sheds 15 mph per hit). Performance: shared mesh/material per variant, GPU
             // instancing on, shadow casting off, per-tree frustum culling, ~8k tris.
             var pineVariants = PineTreeFactory.GetVariants();
             int pineCount = 0;
@@ -1456,20 +1474,18 @@ namespace KareraSpec
                     rend.sharedMaterials = part.Materials;
                     rend.shadowCastingMode = ShadowCastingMode.On; // cascades cull casters beyond 170 m; low-poly tris are cheap
                 }
-                var colGo = new GameObject("TrunkCollider");
+                var colGo = new GameObject("TrunkTrigger");
                 colGo.transform.SetParent(treeRoot.transform, false);
                 colGo.transform.localPosition = Vector3.up * 1.0f;
-                var cap = colGo.AddComponent<CapsuleCollider>();
-                cap.radius = 0.16f;
-                cap.height = 2.2f;
-                // Trigger detects the car just before solid contact (smooth
-                // pass-through) without a wide invisible zone around the
-                // trunk: 0.30 local (~0.45 m worst case at max tree scale)
-                // vs the 0.16 solid — earlier 0.5 read as hitting thin air
+                // Trigger ONLY — no solid trunk collider: trees are pass-through
+                // (the car can never get stuck on a trunk), TreeFall topples the
+                // tree and sheds 15 mph on a firm hit. Radius 0.36 local
+                // (~0.35-0.55 m at tree scales) reads as trunk contact without
+                // a wide invisible zone — earlier 0.5 read as hitting thin air
                 // beside the visible trunk.
                 var trig = colGo.AddComponent<CapsuleCollider>();
                 trig.isTrigger = true;
-                trig.radius = 0.3f;
+                trig.radius = 0.36f;
                 trig.height = 2.8f;
                 trig.center = new Vector3(0f, 0.2f, 0f);
                 var fall = colGo.AddComponent<TreeFall>();

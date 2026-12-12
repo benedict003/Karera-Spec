@@ -96,6 +96,10 @@ namespace KareraSpec
         float _counterPushTimer;
         float _slowAmount;
         float _slowRate;
+        float _stuckTimer;      // trying to move but barely moving (wedged on a solid prop)
+        float _unstickTimer;    // active reverse/forward escape pulse
+        float _unstickCooldown;
+        int _unstickDir;        // -1 = pulse backward (nose-in), +1 = pulse forward (backed-in)
         bool _counterSteering;
 
         void EnsureComponents()
@@ -400,6 +404,40 @@ namespace KareraSpec
             _throttle = throttle;
 
             float speed = rb.linearVelocity.magnitude;
+
+            // Anti-stuck escape: trees/lamps/signs/cones are pass-through, but solid
+            // roadside objects (houses, fences, parked vehicles, big rocks,
+            // checkpoint poles) can wedge the car nose-in with the driver holding
+            // throttle and going nowhere. After ~1.25 s of trying (<1.2 m/s, no
+            // handbrake — donuts excluded — and not already rotating), fire a
+            // 0.9 s escape pulse opposite the intent plus a separating impulse
+            // (works even with no wheel grip, e.g. high-centred). Cooldown 2.5 s.
+            _unstickCooldown = Mathf.Max(0f, _unstickCooldown - Time.fixedDeltaTime);
+            bool tryingToMove = throttle > 0.1f || _reversing;
+            if (_unstickTimer > 0f)
+            {
+                _unstickTimer -= Time.fixedDeltaTime;
+                if (_unstickDir < 0) { _reversing = true; throttle = 0f; frontPedal = 0f; }
+                else { _reversing = false; throttle = 0.65f; }
+                _throttle = throttle;
+            }
+            else if (tryingToMove && !handbrake && speed < 1.2f
+                     && Mathf.Abs(rb.angularVelocity.y) < 0.6f && _unstickCooldown <= 0f)
+            {
+                _stuckTimer += Time.fixedDeltaTime;
+                if (_stuckTimer > 1.25f)
+                {
+                    _stuckTimer = 0f;
+                    _unstickTimer = 0.9f;
+                    _unstickCooldown = 2.5f;
+                    _unstickDir = _reversing ? 1 : -1;
+                    _slowAmount = 0f; _slowRate = 0f; // don't let a queued tree shed fight the escape
+                    if (!rb.isKinematic)
+                        rb.AddForce(transform.forward * (_unstickDir * massKg * 3f), ForceMode.Impulse);
+                    Debug.Log($"Vehicle unstuck pulse (dir {_unstickDir}) at {transform.position}");
+                }
+            }
+            else _stuckTimer = 0f;
 
             // Slide angle (beta) for stability assist + ESC cuts, computed before steering.
             // Raw beta is always computed (even with handbrake) so countersteer lock can use it.
