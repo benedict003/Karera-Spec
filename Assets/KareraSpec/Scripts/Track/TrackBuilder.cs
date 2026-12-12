@@ -405,7 +405,7 @@ namespace KareraSpec
                 while (s < sEnd)
                 {
                     var f = Profile.FrameAt(Profile.Wrap(s));
-                    float lat = side * (f.HalfWidth + 5f + (float)rng.NextDouble() * 6f);
+                    float lat = side * (f.HalfWidth + 3.5f + (float)rng.NextDouble() * 5f);
                     Vector3 pos = f.Position + f.Right * lat;
                     pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.30f;
                     var prefab = prefabs[rng.Next(prefabs.Count)];
@@ -422,7 +422,7 @@ namespace KareraSpec
                     bc.center = bounds.center;
                     // Preserve authored proportions: native height clamped to a
                     // realistic house range (3.6-7.2 m) with +-8% variation.
-                    float targetH = Mathf.Clamp(bounds.size.y * (0.92f + (float)rng.NextDouble() * 0.16f), 3.6f, 7.2f);
+                    float targetH = Mathf.Clamp(bounds.size.y * (0.92f + (float)rng.NextDouble() * 0.16f), 4.6f, 8.0f);
                     float sf = Mathf.Clamp(targetH / bounds.size.y, 0.5f, 2.5f);
                     house.transform.position = pos;
                     float headingDeg = f.HeadingRad * Mathf.Rad2Deg;
@@ -546,7 +546,7 @@ namespace KareraSpec
                 for (float s = 45f; s < 200f; s += 26f)
                 {
                     float side = ai % 2 == 0 ? -1f : 1f;
-                    var r = RootAt(s, side * (hw + 4.2f));
+                    var r = RootAt(s, side * (hw + 2.4f));
                     Box(r, "StallCounter", new Vector3(0f, 1f, 0f), new Vector3(3f, 2f, 2.2f), wood, collide: true);
                     Box(r, "StallAwning", new Vector3(0f, 2.9f, 0f), new Vector3(3.6f, 0.15f, 3f), awnings[ai % 3], Quaternion.Euler(0f, 0f, 10f));
                     ai++;
@@ -652,7 +652,7 @@ namespace KareraSpec
             {
                 float side = (lamps % 2 == 0) ? -1f : 1f;
                 var f = Profile.FrameAt(Profile.Wrap(s));
-                float lat = side * (f.HalfWidth + 2.4f);
+                float lat = side * (f.HalfWidth + 1.4f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.1f;
                 var prefab = (lamps % 2 == 0 ? lampA : lampB) ?? lampA ?? lampB;
@@ -661,7 +661,7 @@ namespace KareraSpec
             // Stop sign near start + street sign at the hub.
             {
                 var f = Profile.FrameAt(18f);
-                float lat = f.HalfWidth + 2.2f;
+                float lat = f.HalfWidth + 1.6f;
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, 18f) - 0.1f;
                 if (PlaceProp(signStop, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + 180f, 2.6f, false, false) != null) signs++;
@@ -675,7 +675,7 @@ namespace KareraSpec
                 if (Mathf.Abs(dh) < 25f) continue;
                 float outside = dh > 0f ? -1f : 1f;
                 var f = Profile.FrameAt(Profile.Wrap(s));
-                float lat = outside * (f.HalfWidth + 3.2f);
+                float lat = outside * (f.HalfWidth + 1.8f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.1f;
                 if (PlaceProp(signWarn, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + 180f, 2.8f, false, false) != null) signs++;
@@ -757,12 +757,12 @@ namespace KareraSpec
             {
                 foreach (var (f0, f1) in clusters)
                 {
-                    for (float s = f0 * Profile.Length + 25f; s < f1 * Profile.Length; s += 34f + R01() * 30f)
+                    for (float s = f0 * Profile.Length + 60f; s < f1 * Profile.Length; s += 34f + R01() * 30f)
                     {
                         if (R01() < 0.3f) continue;
                         float side = R01() < 0.5f ? -1f : 1f;
                         var f = Profile.FrameAt(Profile.Wrap(s));
-                        float lat = side * (f.HalfWidth + 2.0f + R01() * 0.9f);
+                        float lat = side * (f.HalfWidth + 2.4f + R01() * 0.6f);
                         Vector3 pos = f.Position + f.Right * lat;
                         pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.05f;
                         var (prefab, th) = carPrefabs[rng.Next(carPrefabs.Count)];
@@ -814,7 +814,7 @@ namespace KareraSpec
                     if (R01() < 0.45f) continue;
                     float side = R01() < 0.5f ? -1f : 1f;
                     var f = Profile.FrameAt(Profile.Wrap(s));
-                    float lat = side * (f.HalfWidth + 1.3f + R01() * 1.3f);
+                    float lat = side * (f.HalfWidth + 0.9f + R01() * 0.9f);
                     Vector3 pos = f.Position + f.Right * lat;
                     pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.03f;
                     bool trike = R01() < 0.3f;
@@ -1025,9 +1025,23 @@ namespace KareraSpec
             Debug.Log($"TrackBuilder: scenery side roads on {def.id}: {built} OSM ways, {totalLen:0} m");
         }
 
+        // Per-segment asphalt tint by real road class (kept in sync with
+        // the widthScale mapping in the Quirino generator): secondary
+        // provincial roads darker/fresher, village residential warmer/faded.
+        static Color RoadTint(float frac)
+        {
+            if (frac < 0.02f) return new Color(1f, 0.96f, 0.90f);
+            if (frac < 0.135f) return new Color(0.96f, 0.98f, 1f);
+            if (frac < 0.49f) return new Color(0.85f, 0.88f, 0.95f);
+            if (frac < 0.90f) return new Color(1f, 1f, 1f);
+            if (frac < 0.97f) return new Color(1f, 0.96f, 0.90f);
+            return new Color(1f, 1f, 1f);
+        }
+
         void BuildRoad(PaletteDef pal)
         {
             var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
+            var tints = new List<Color>();
             int n = Mathf.CeilToInt(Profile.Length / 2f);
             for (int i = 0; i < n; i++)
             {
@@ -1038,12 +1052,15 @@ namespace KareraSpec
                 float v0 = i * 2f / 12f, v1 = (i + 1) * 2f / 12f;
                 uv.Add(new Vector2(0f, v0)); uv.Add(new Vector2(0f, v1));
                 uv.Add(new Vector2(1f, v1)); uv.Add(new Vector2(1f, v0));
+                var tint = RoadTint(i * 2f / Mathf.Max(Profile.Length, 0.01f));
+                for (int k = 0; k < 4; k++) tints.Add(tint);
             }
             var roadMat = RoadMaterial(pal);
             var roadGo = MeshObj("Road", v, t, roadMat, true);
             roadGo.tag = "SurfaceDry";
             var roadMesh = roadGo.GetComponent<MeshFilter>().sharedMesh;
             if (roadMesh != null && uv.Count == v.Count) roadMesh.uv = uv.ToArray();
+            if (roadMesh != null && tints.Count == v.Count) roadMesh.colors = tints.ToArray();
         }
 
         void BuildKerbsAndLines(PaletteDef pal)
@@ -1314,7 +1331,7 @@ namespace KareraSpec
                     cube.name = "StartLine";
                     cube.transform.SetParent(Root.transform, false);
                     var p = f.Position + f.Right * (-f.HalfWidth + (c + 0.5f) * w) + f.ForwardXZ * ((r - 0.5f) * 1.1f);
-                    cube.transform.position = p + Vector3.up * 0.07f;
+                    cube.transform.position = p + Vector3.up * 0.045f;
                     cube.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
                     cube.transform.localScale = new Vector3(w * 0.96f, 0.05f, 1.05f);
                     cube.GetComponent<MeshRenderer>().sharedMaterial = (r + c) % 2 == 0 ? black : white;
@@ -1327,7 +1344,7 @@ namespace KareraSpec
                 var post = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 post.name = "GantryPost";
                 post.transform.SetParent(Root.transform, false);
-                post.transform.position = f.Position + f.Right * (side * (f.HalfWidth + 0.8f)) + Vector3.up * 2.6f;
+                post.transform.position = f.Position + f.Right * (side * (f.HalfWidth + 2.2f)) + Vector3.up * 2.6f;
                 post.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
                 post.transform.localScale = new Vector3(0.35f, 5.2f, 0.35f);
                 post.GetComponent<MeshRenderer>().sharedMaterial = postMat;
@@ -1338,7 +1355,7 @@ namespace KareraSpec
             banner.transform.SetParent(Root.transform, false);
             banner.transform.position = f.Position + Vector3.up * 5.1f;
             banner.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-            banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 2f, 0.9f, 0.3f);
+            banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 4.8f, 0.9f, 0.3f);
             banner.GetComponent<MeshRenderer>().sharedMaterial = Mat(pal.Accent());
             var bcol = banner.GetComponent<Collider>(); if (bcol != null) Destroy(bcol);
         }
@@ -1437,7 +1454,7 @@ namespace KareraSpec
                 // intended offset — enforce it in Euclidean terms. 2.8 m past
                 // the edge keeps the trunk trigger (<=0.45 m wide) plus a
                 // kerb-hugging car's side (~0.9 m) well clear of the asphalt.
-                pos = PushOut(pos, sw, 2.8f, out var nf, out float ns);
+                pos = PushOut(pos, sw, 1.7f, out var nf, out float ns);
                 pos.y = AdjustedY(pos, nf, ns);
                 pinePositions.Add(pos);
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
@@ -1485,7 +1502,7 @@ namespace KareraSpec
             while (sCursor < Profile.Length - 4f)
             {
                 float side = rowIndex % 2 == 0 ? -1f : 1f;
-                AddPine(sCursor, side, 2.6f + R01() * 2.8f, 0.85f + R01() * 0.55f);
+                AddPine(sCursor, side, 1.4f + R01() * 2.2f, 0.85f + R01() * 0.55f);
                 sCursor += rowStep * (0.82f + R01() * 0.36f);
                 rowIndex++;
             }
@@ -1498,7 +1515,7 @@ namespace KareraSpec
                 float sc = Profile.Length * ci / cpCount;
                 for (float ds = -20f; ds <= 20f; ds += 3.1f + R01() * 1.2f)
                     foreach (float side in new[] { -1f, 1f })
-                        AddPine(sc + ds, side, 2.6f + R01() * 4.2f, 0.85f + R01() * 0.6f);
+                        AddPine(sc + ds, side, 1.8f + R01() * 3f, 0.85f + R01() * 0.6f);
             }
 
             // 3) Corner clusters on bends (heading change over ±12 m): apex cutting
@@ -1510,7 +1527,7 @@ namespace KareraSpec
                 if (Mathf.Abs(Mathf.DeltaAngle(h1, h2)) < 20f) continue;
                 for (float ds = -8f; ds <= 8f; ds += 3.6f + R01())
                     foreach (float side in new[] { -1f, 1f })
-                        AddPine(s + ds, side, 2.4f + R01() * 4.6f, 0.85f + R01() * 0.6f);
+                        AddPine(s + ds, side, 1.6f + R01() * 3.2f, 0.85f + R01() * 0.6f);
             }
 
             // 4) Background scatter for depth (sparser, larger, farther out).
