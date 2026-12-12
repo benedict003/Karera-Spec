@@ -680,7 +680,7 @@ namespace KareraSpec
                 // sooner. The torque cap below still bounds authority.
                 float dampGain = Mathf.Lerp(2.6f, 3.8f, driftSpeed01);
                 float dampTorque = -rb.angularVelocity.y * dampGain * escFactor * pushFactor * rb.inertiaTensor.y;
-                float maxEscTorque = massKg * (2.64f + 1.1f * _recoveryFactor * _counterSmooth); // long-drift recovery boost, still capped
+                float maxEscTorque = massKg * (2.64f + 1.21f * _recoveryFactor * _counterSmooth); // long-drift recovery boost (+10%), still capped
                 dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
                 rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
             }
@@ -693,7 +693,7 @@ namespace KareraSpec
             // Assist source: handbrake bite for initiation, or armed recovery
             // while countersteering (keeps helping just after release, when
             // fast deep-angle catches actually happen).
-            float assistAmt = Mathf.Max(_handbrakeAmount, _counterSmooth * _recoveryFactor * 0.85f);
+            float assistAmt = Mathf.Max(_handbrakeAmount, _counterSmooth * _recoveryFactor * 0.935f); // recovery source +10%
             if (assistAmt > 0.3f && Mathf.Abs(inp.Steer) > 0.05f)
             {
                 // Full donut authority at ANY speed (formerly faded
@@ -729,7 +729,7 @@ namespace KareraSpec
                 // Sqrt curve = tire load sensitivity (grip gains diminish with
                 // load), so most of the benefit arrives early in the window.
                 if (i < 2 && _counterSmooth > 0.01f)
-                    sideExt *= 1f + 0.35f * Mathf.Sqrt(_recoveryFactor) * (0.7f + 0.6f * Mathf.Max(_betaFactor, _betaFactorSmooth)) * _counterSmooth;
+                    sideExt *= 1f + 0.385f * Mathf.Sqrt(_recoveryFactor) * (0.7f + 0.6f * Mathf.Max(_betaFactor, _betaFactorSmooth)) * _counterSmooth; // front recovery boost +10% (0.35 -> 0.385)
                 // Drift shaping: as slide angle builds, rear lateral grip falls off
                 // progressively so the car holds a controllable angle (and recovers
                 // smoothly as beta drops) instead of snapping grip on/off.
@@ -776,16 +776,16 @@ namespace KareraSpec
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;
-                // Rear slip +20% while the handbrake is held: stretch the
-                // rear sideways slip axis (normalized to the 0.75 plateau,
-                // so any sustained hold gets the full +20%) so the back
-                // tyres need ~20% more slip velocity for the same lateral
-                // force — the rear slides further and the car yaws more.
-                // Front tyres unchanged; fades back to 1.0 within ~0.3s of
-                // release as the handbrake amount decays.
+                // Rear slip +10% while the handbrake is held (reduced from
+                // +20%): stretch the rear sideways slip axis (normalized
+                // to the 0.75 plateau, so any sustained hold gets the full
+                // +10%) so the back tyres need ~10% more slip velocity for
+                // the same lateral force. Front tyres unchanged; fades
+                // back to 1.0 within ~0.3s of release as the handbrake
+                // amount decays.
                 if (i >= 2)
                 {
-                    float rearSlipScale = 1f + 0.20f * Mathf.Clamp01(_handbrakeAmount / 0.75f);
+                    float rearSlipScale = 1f + 0.10f * Mathf.Clamp01(_handbrakeAmount / 0.75f);
                     sc.extremumSlip = config.peakSlipRad * rearSlipScale;
                     sc.asymptoteSlip = (config.peakSlipRad + 0.45f) * rearSlipScale;
                 }
