@@ -15,6 +15,7 @@ namespace KareraSpec
     {
         public PinePart[] Parts;
         public float Height = 7f;
+        public Vector3 Size; // normalized native bounds (houses/buildings/banana; zero for pines)
     }
 
     /// <summary>

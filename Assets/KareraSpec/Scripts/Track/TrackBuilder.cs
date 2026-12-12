@@ -260,7 +260,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
+            if (def.id == "quirino") { BuildVillageHouses(def); BuildTownBuildings(def); BuildBananaPlants(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -354,9 +354,211 @@ namespace KareraSpec
         // the Quirino loop (Gundaway/Zamora near start, Burgos south,
         // Santo Domingo east), sized to ~5-6.5 m tall with bounds-fitted
         // box colliders so they cannot be driven through.
+        // Village houses from the LowPoly House 20 Pack (fallback: Kenney houses).
+        // Densified frontage in the village clusters + second rows behind, rural
+        // scatter along the whole lap, and frontage along the non-playable OSM
+        // scenery side streets — every house kept Euclidean-clear of the playable
+        // road (any arm) and of the road it fronts, deduped on a 9 m grid.
         void BuildVillageHouses(TrackDef def)
         {
             _houseRoots.Clear();
+            var rng = new System.Random(def.propSeed + 4242);
+            float R01() => (float)rng.NextDouble();
+            var group = new GameObject("VillageHouses");
+            group.transform.SetParent(Root.transform, false);
+            var variants = HousePackFactory.GetVariants();
+            if (variants == null || variants.Length == 0)
+            {
+                BuildVillageHousesKenney(def, group, rng);
+                return;
+            }
+
+            float L = Profile.Length;
+            // 1 m centreline samples for Euclidean road clearance (any arm).
+            var centreSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < L; qs += 1f)
+            {
+                var qf = Profile.FrameAt(qs);
+                centreSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            ((Vector3 pos, float hw, TrackFrame frame, float s) smp, float dist) NearestSample(Vector3 pos, int stride = 1)
+            {
+                int bi = 0; float best = float.MaxValue;
+                for (int i = 0; i < centreSamples.Count; i += stride)
+                {
+                    var d = centreSamples[i].pos - pos; d.y = 0f;
+                    float sq = d.sqrMagnitude;
+                    if (sq < best) { best = sq; bi = i; }
+                }
+                return (centreSamples[bi], Mathf.Sqrt(best));
+            }
+            Vector3 PushClearOfRoad(Vector3 pos, float needBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            {
+                nearFrame = default; nearS = 0f;
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    var (smp, dist) = NearestSample(pos);
+                    nearFrame = smp.frame; nearS = smp.s;
+                    float need = smp.hw + needBeyondEdge;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                return pos;
+            }
+            float GroundYAt(Vector3 wp)
+            {
+                var (smp, _) = NearestSample(wp, 5);
+                float latOff = Vector3.Dot(smp.frame.Right, wp - smp.frame.Position);
+                return TerrainHeightAt(smp.frame, latOff, smp.s);
+            }
+
+            // Dedupe on a 9 m grid so main-road / rural / scenery houses never overlap.
+            var occupied = new HashSet<long>();
+            long CellKey(int cx, int cz) => ((long)cx << 32) | (uint)cz;
+            bool CellFree(Vector3 p)
+            {
+                int cx = Mathf.RoundToInt(p.x / 9f), cz = Mathf.RoundToInt(p.z / 9f);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (occupied.Contains(CellKey(cx + dx, cz + dz))) return false;
+                return true;
+            }
+            void MarkCell(Vector3 p) => occupied.Add(CellKey(Mathf.RoundToInt(p.x / 9f), Mathf.RoundToInt(p.z / 9f)));
+
+            int placed = 0;
+            // avoidPt/avoidBase: also keep the footprint clear of this point
+            // (the centreline point of the road being fronted).
+            bool PlaceHouse(Vector3 pos, float yawDeg, float targetH, Vector3 avoidPt, float avoidBase)
+            {
+                var v = variants[rng.Next(variants.Length)];
+                float sf = targetH / Mathf.Max(v.Height, 0.1f);
+                sf = Mathf.Min(sf, 12f / Mathf.Max(v.Size.x, 0.1f), 15f / Mathf.Max(v.Size.z, 0.1f));
+                sf = Mathf.Clamp(sf, 0.15f, 3f);
+                float boundR = 0.5f * Mathf.Sqrt(v.Size.x * v.Size.x + v.Size.z * v.Size.z) * sf;
+                pos = PushClearOfRoad(pos, boundR + 1.0f, out _, out _);
+                {
+                    var away = pos - avoidPt; away.y = 0f;
+                    float needD = avoidBase + boundR + 1.2f;
+                    float d = away.magnitude;
+                    if (d < needD && d > 0.01f) pos += away.normalized * (needD - d);
+                }
+                if (!CellFree(pos)) return false;
+                pos.y = GroundYAt(pos) - 0.25f;
+                var go = new GameObject("House");
+                go.transform.SetParent(group.transform, false);
+                go.transform.position = pos;
+                go.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                go.transform.localScale = Vector3.one * sf;
+                foreach (var part in v.Parts)
+                {
+                    var ch = new GameObject("HousePart");
+                    ch.transform.SetParent(go.transform, false);
+                    ch.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
+                    var r = ch.AddComponent<MeshRenderer>();
+                    r.sharedMaterials = part.Materials;
+                    r.shadowCastingMode = ShadowCastingMode.Off; // scenery shadow pass is the big iGPU cost
+                }
+                var bc = go.AddComponent<BoxCollider>();
+                bc.size = v.Size;
+                bc.center = new Vector3(0f, v.Size.y * 0.5f, 0f);
+                _houseRoots.Add(go.transform);
+                MarkCell(pos);
+                placed++;
+                return true;
+            }
+
+            // 1) Village frontages (Gundaway hub / Zamora / Burgos / Santo Domingo):
+            //    dense alternating rows close to the kerb + a second row behind.
+            var clusters = new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
+            foreach (var (f0, f1) in clusters)
+            {
+                float s = f0 * L + 12f;
+                float sEnd = f1 * L;
+                int side = rng.Next(2) == 0 ? -1 : 1;
+                while (s < sEnd)
+                {
+                    float sw = Profile.Wrap(s);
+                    var f = Profile.FrameAt(sw);
+                    float headingDeg = f.HeadingRad * Mathf.Rad2Deg;
+                    float lat = side * (f.HalfWidth + 5f + R01() * 4.5f);
+                    Vector3 pos = f.Position + f.Right * lat;
+                    pos.y = TerrainHeightAt(f, lat, sw) - 0.25f;
+                    PlaceHouse(pos, headingDeg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 14f, 4.8f + R01() * 2.8f, f.Position, f.HalfWidth);
+                    if (R01() < 0.4f)
+                    {
+                        float lat2 = side * (f.HalfWidth + 11f + R01() * 6f);
+                        Vector3 pos2 = f.Position + f.Right * lat2 + f.ForwardXZ * (5f + R01() * 6f);
+                        pos2.y = TerrainHeightAt(f, lat2, sw) - 0.25f;
+                        PlaceHouse(pos2, headingDeg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 30f, 4.8f + R01() * 2.8f, f.Position, f.HalfWidth);
+                    }
+                    side = -side;
+                    s += 11f + R01() * 7f;
+                }
+            }
+
+            // 2) Rural scatter along the whole lap (isolated farmhouses in the fields).
+            for (float s = 20f; s < L - 10f; s += 38f + R01() * 30f)
+            {
+                if (R01() < 0.3f) continue;
+                float sw = Profile.Wrap(s);
+                var f = Profile.FrameAt(sw);
+                float side = R01() < 0.5f ? -1f : 1f;
+                float lat = side * (f.HalfWidth + 8f + R01() * 14f);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, sw) - 0.25f;
+                PlaceHouse(pos, f.HeadingRad * Mathf.Rad2Deg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 40f, 4.6f + R01() * 2.6f, f.Position, f.HalfWidth);
+            }
+
+            // 3) Scenery (non-playable) OSM side streets: houses fronting them,
+            //    denser near the playable loop / village clusters, sparser far out.
+            int sceneryPlaced = 0;
+            var sceneryAsset = Resources.Load<TextAsset>("Data/scenery_roads");
+            if (sceneryAsset != null)
+            {
+                var data = JsonUtility.FromJson<SceneryRoadData>(sceneryAsset.text);
+                if (data != null && data.roads != null)
+                {
+                    foreach (var road in data.roads)
+                    {
+                        if (road.coords == null || road.coords.Length < 4) continue;
+                        float halfWs = Mathf.Max(road.width, 2f) * 0.5f;
+                        var pts = new List<Vector3>();
+                        for (int i = 0; i + 1 < road.coords.Length; i += 2)
+                            pts.Add(new Vector3(road.coords[i], 0f, road.coords[i + 1]));
+                        if (pts.Count < 2) continue;
+                        var cum = new List<float> { 0f };
+                        for (int i = 1; i < pts.Count; i++) cum.Add(cum[i - 1] + Vector3.Distance(pts[i - 1], pts[i]));
+                        float total = cum[cum.Count - 1];
+                        int seg = 1;
+                        for (float d = 14f + R01() * 12f; d < total - 6f; d += 20f + R01() * 16f)
+                        {
+                            while (seg < pts.Count - 1 && cum[seg] < d) seg++;
+                            float segLen = Mathf.Max(cum[seg] - cum[seg - 1], 0.01f);
+                            float t = Mathf.Clamp01((d - cum[seg - 1]) / segLen);
+                            Vector3 p = Vector3.Lerp(pts[seg - 1], pts[seg], t);
+                            Vector3 dir = pts[seg] - pts[seg - 1]; dir.y = 0f;
+                            if (dir.sqrMagnitude < 1e-6f) continue;
+                            dir.Normalize();
+                            var perp = new Vector3(-dir.z, 0f, dir.x);
+                            float sideSign = R01() < 0.5f ? -1f : 1f;
+                            Vector3 cand = p + perp * (sideSign * (halfWs + 4.5f + R01() * 4f));
+                            var (_, distToRoad) = NearestSample(cand, 3);
+                            float prob = distToRoad < 55f ? 0.8f : distToRoad < 130f ? 0.5f : 0.22f;
+                            if (R01() > prob) continue;
+                            cand.y = GroundYAt(cand) - 0.25f;
+                            float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg + (sideSign > 0 ? -90f : 90f) + (R01() - 0.5f) * 16f;
+                            if (PlaceHouse(cand, yaw, 4.6f + R01() * 2.8f, p, halfWs)) sceneryPlaced++;
+                        }
+                    }
+                }
+            }
+            Debug.Log($"TrackBuilder: placed {placed} village houses on {def.id} ({sceneryPlaced} along scenery roads)");
+        }
+
+        void BuildVillageHousesKenney(TrackDef def, GameObject group, System.Random rng)
+        {
             string[] modelNames =
             {
                 "building-type-a", "building-type-c", "building-type-e", "building-type-g",
@@ -390,9 +592,6 @@ namespace KareraSpec
                 for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
                 Debug.Log($"HouseSize {p.name}: native {b.size.x:F2} x {b.size.y:F2} x {b.size.z:F2} m (W x H x D)");
             }
-            var group = new GameObject("VillageHouses");
-            group.transform.SetParent(Root.transform, false);
-            var rng = new System.Random(def.propSeed + 4242);
             float L = Profile.Length;
             // (startFrac, endFrac) village clusters along the lap.
             var clusters = new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
@@ -435,6 +634,124 @@ namespace KareraSpec
                 }
             }
             Debug.Log($"TrackBuilder: placed {placed} village houses on {def.id}");
+        }
+
+        // Banana plants (Banana Plant 01 pack, LOD0): groves beside the road in
+        // the fields + scattered singles. Pass-through like all trees: trigger-only
+        // TreeFall (topples, sheds 15 mph), never a solid trunk.
+        void BuildBananaPlants(TrackDef def)
+        {
+            var variant = BananaFactory.GetVariant();
+            if (variant == null) return;
+            var group = new GameObject("BananaPlants");
+            group.transform.SetParent(Root.transform, false);
+            var rng = new System.Random(def.propSeed + 555);
+            float R01() => (float)rng.NextDouble();
+            float L = Profile.Length;
+            int placed = 0;
+            void PlaceBanana(float s, float lat)
+            {
+                float sw = Profile.Wrap(s);
+                var f = Profile.FrameAt(sw);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, sw) - 0.05f;
+                float targetH = 3f + R01() * 1.4f;
+                float sf = targetH / Mathf.Max(variant.Height, 0.1f);
+                var root = new GameObject("BananaPlant");
+                root.transform.SetParent(group.transform, false);
+                root.transform.position = pos;
+                root.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
+                root.transform.localScale = Vector3.one * sf;
+                foreach (var part in variant.Parts)
+                {
+                    var ch = new GameObject("BananaPart");
+                    ch.transform.SetParent(root.transform, false);
+                    ch.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
+                    var r = ch.AddComponent<MeshRenderer>();
+                    r.sharedMaterials = part.Materials;
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                }
+                var tcol = new GameObject("TrunkTrigger");
+                tcol.transform.SetParent(root.transform, false);
+                var trig = tcol.AddComponent<CapsuleCollider>();
+                trig.isTrigger = true;
+                trig.radius = 0.45f / sf;
+                trig.height = 2.2f / sf;
+                trig.center = new Vector3(0f, 1.1f / sf, 0f);
+                var fall = tcol.AddComponent<TreeFall>();
+                fall.treeHeight = targetH;
+                placed++;
+            }
+            // Groves beside the road (banana stands in the fields / behind homes).
+            for (float s = 30f; s < L - 20f; s += 55f + R01() * 35f)
+            {
+                if (R01() < 0.4f) continue;
+                var f0 = Profile.FrameAt(Profile.Wrap(s));
+                float side = R01() < 0.5f ? -1f : 1f;
+                float baseLatAbs = f0.HalfWidth + 5.5f + R01() * 7f;
+                int n = 3 + (int)(R01() * 4f);
+                for (int k = 0; k < n; k++)
+                    PlaceBanana(s + (R01() - 0.5f) * 10f, side * (baseLatAbs + (R01() - 0.5f) * 3.5f));
+            }
+            // Scattered singles deeper in the fields.
+            for (float s = 15f; s < L - 10f; s += 26f)
+            {
+                if (R01() < 0.74f) continue;
+                var f = Profile.FrameAt(Profile.Wrap(s));
+                float side = R01() < 0.5f ? -1f : 1f;
+                PlaceBanana(s, side * (f.HalfWidth + 14f + R01() * 38f));
+            }
+            Debug.Log($"TrackBuilder: planted {placed} banana plants on {def.id}");
+        }
+
+        // Town buildings from fbx_files (flat-tinted blocks): a few larger
+        // buildings set back in each settlement cluster as skyline/backdrop.
+        void BuildTownBuildings(TrackDef def)
+        {
+            var variants = BuildingFactory.GetVariants();
+            if (variants == null || variants.Length == 0) return;
+            var group = new GameObject("TownBuildings");
+            group.transform.SetParent(Root.transform, false);
+            var rng = new System.Random(def.propSeed + 777);
+            float R01() => (float)rng.NextDouble();
+            float L = Profile.Length;
+            var spots = new[] { 0.03f, 0.10f, 0.18f, 0.27f, 0.47f, 0.52f, 0.55f, 0.83f, 0.88f, 0.93f };
+            int placed = 0;
+            for (int i = 0; i < spots.Length; i++)
+            {
+                float s = spots[i] * L;
+                var f = Profile.FrameAt(Profile.Wrap(s));
+                float side = i % 2 == 0 ? -1f : 1f;
+                var v = variants[rng.Next(variants.Length)];
+                float targetH = 8.5f + R01() * 5f;
+                float sf = targetH / Mathf.Max(v.Height, 0.1f);
+                sf = Mathf.Min(sf, 20f / Mathf.Max(v.Size.x, 0.1f), 24f / Mathf.Max(v.Size.z, 0.1f));
+                float boundR = 0.5f * Mathf.Sqrt(v.Size.x * v.Size.x + v.Size.z * v.Size.z) * sf;
+                float latAbs = Mathf.Max(f.HalfWidth + 10f + R01() * 5f, f.HalfWidth + boundR + 1.5f);
+                float lat = side * latAbs;
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.3f;
+                var go = new GameObject("TownBuilding");
+                go.transform.SetParent(group.transform, false);
+                go.transform.position = pos;
+                go.transform.rotation = Quaternion.Euler(0f, f.HeadingRad * Mathf.Rad2Deg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 20f, 0f);
+                go.transform.localScale = Vector3.one * sf;
+                foreach (var part in v.Parts)
+                {
+                    var ch = new GameObject("BuildingPart");
+                    ch.transform.SetParent(go.transform, false);
+                    ch.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
+                    var r = ch.AddComponent<MeshRenderer>();
+                    r.sharedMaterials = part.Materials;
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                }
+                var bc = go.AddComponent<BoxCollider>();
+                bc.size = v.Size;
+                bc.center = new Vector3(0f, v.Size.y * 0.5f, 0f);
+                _houseRoots.Add(go.transform);
+                placed++;
+            }
+            Debug.Log($"TrackBuilder: placed {placed} town buildings (fbx_files) on {def.id}");
         }
 
         // Landmarks + guide props for the Quirino loop (procedural low-poly,
