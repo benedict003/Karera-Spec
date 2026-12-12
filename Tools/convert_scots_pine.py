@@ -2,10 +2,12 @@
 
 Run: blender --background --python Tools/convert_scots_pine.py
 
-Source: 5 tree variants (~400k tris each, cm units) in
-Downloads/Christmas_Scots+Pine-vray-FBX.rar, with real textures in the
-accompanying Downloads/Map.rar (extracted to the temp scots_pine/Map folder
-next to the FBX). Each variant is flattened (pivot at base, ~7 m tall) and
+Source: 5 tree variants (~400k tris each, cm units) originally from
+Downloads/Christmas_Scots+Pine-vray-FBX.rar, now replaced by the OBJ export
+(Downloads/Christmas_Scots+Pine-obj.rar — verified identical geometry:
+same verts/polys/tris per variant), with real textures from the accompanying
+Downloads/Map.rar (extracted to the temp scots_pine/Map folder).
+Each variant is flattened (pivot at base, ~7 m tall) and
 reduced by deleting whole needle cards/clusters at random (KEEP_FRACTION):
 the foliage is ~149k disconnected card components, and collapse-decimation
 merges neighbouring cards into paper-like shards, while deleting whole
@@ -31,7 +33,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 SRC_DIR = r"C:\Users\benedict\AppData\Local\Temp\opencode\scots_pine"
-SRC = os.path.join(SRC_DIR, "Christmas_Scots Pine-vray.FBX")
+SRC = r"C:\Users\benedict\AppData\Local\Temp\opencode\scots_pine_obj\Christmas_Scots Pine.obj"
 MAP_DIR = os.path.join(SRC_DIR, "Map")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FBX_OUT = os.path.join(ROOT, "Assets", "KareraSpec", "Resources", "Models", "pine.fbx")
@@ -101,9 +103,15 @@ def make_material(name, image, alpha_clip):
 
 
 def world_bounds(ob):
-    pts = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
-    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
-    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    # True vertex bounds (bound_box corners inflate under the OBJ importer's
+    # axis-conversion rotation, which skewed height/centre on the OBJ source).
+    import numpy as _np
+    co = _np.empty((len(ob.data.vertices), 3), dtype=_np.float32)
+    ob.data.vertices.foreach_get("co", co.ravel())
+    m = _np.array(ob.matrix_world)
+    world = co @ m[:3, :3].T + m[:3, 3]
+    mn = Vector(world.min(axis=0).tolist())
+    mx = Vector(world.max(axis=0).tolist())
     return mn, mx
 
 
@@ -115,7 +123,7 @@ os.makedirs(TEX_DIR, exist_ok=True)
 os.makedirs(RES_DIR, exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.fbx(filepath=SRC)
+bpy.ops.wm.obj_import(filepath=SRC)
 
 # Real textures from Map.rar: diffuse + opacity composited to RGBA.
 tex_specs = {
@@ -225,6 +233,16 @@ for idx, ob in enumerate(trees, 1):
         bmesh.ops.delete(bm, geom=loose, context='VERTS')
     bm.to_mesh(me)
     bm.free()
+
+    # Random thinning may delete the lowest skirt tips; re-align the base to
+    # the pivot so trees sit on the ground.
+    _co = np.empty((len(me.vertices), 3), dtype=np.float32)
+    me.vertices.foreach_get("co", _co.ravel())
+    _minz = float(_co[:, 2].min()) if len(_co) else 0.0
+    if abs(_minz) > 1e-5:
+        _co[:, 2] -= _minz
+        me.vertices.foreach_set("co", _co.ravel())
+        print(f"  base-align: shifted z by {-_minz:.3f} m")
 
     ob.name = f"Pine{idx}"
     ob.data.name = f"Pine{idx}Mesh"
