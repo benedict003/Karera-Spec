@@ -26,6 +26,7 @@ namespace KareraSpec
         float _groundOffset;
         float _cooldown;
         float _triggerRadiusWorld = 0.8f;
+        float _rockRadiusWorld = 0.5f;
         VehicleController _veh;
         Collider[] _ownColliders;
 
@@ -36,6 +37,9 @@ namespace KareraSpec
             _ownColliders = GetComponents<Collider>();
             var trig = GetComponent<SphereCollider>();
             if (trig != null) _triggerRadiusWorld = trig.radius * transform.localScale.x;
+            var mc = GetComponent<MeshCollider>();
+            if (mc != null)
+                _rockRadiusWorld = Mathf.Max(mc.bounds.extents.x, mc.bounds.extents.z);
             _groundOffset = -0.05f;
             if (TryGroundY(transform.position, out float gy))
                 _groundOffset = transform.position.y - gy;
@@ -71,6 +75,7 @@ namespace KareraSpec
             // rock in front of the car). Discrete hits (slowdown/FX) still go
             // through ApplyHit on its cooldown. Movement runs in FixedUpdate
             // so the collider stays in step with physics (no pass-through).
+            bool inContact = false;
             if (_veh != null)
             {
                 Vector3 toRock = transform.position - _veh.transform.position;
@@ -78,6 +83,7 @@ namespace KareraSpec
                 float dist = toRock.magnitude;
                 if (dist > 0.01f && dist < contactDistance)
                 {
+                    inContact = true;
                     Vector3 dir = toRock.normalized;
                     var rb = _veh.GetComponent<Rigidbody>();
                     float spd = rb != null ? Vector3.Dot(rb.linearVelocity, dir) : 0f;
@@ -88,15 +94,22 @@ namespace KareraSpec
                         float drag = isBig
                             ? Mathf.Clamp(spd * ratio * 3f, 0.7f, 5f)
                             : spd * 0.9f;
+                        // Never let the car enter the rock's space: if the gap
+                        // closes below bumper+rock-radius, reposition the rock
+                        // ahead of the car this step (it can be shoved along,
+                        // never passed through).
+                        float minDist = _rockRadiusWorld + 2.15f;
+                        if (dist < minDist)
+                        {
+                            Vector3 ahead = _veh.transform.position + dir * minDist;
+                            transform.position = new Vector3(ahead.x, transform.position.y, ahead.z);
+                        }
                         _vel = dir * drag;
                         if (_cooldown <= 0f) ApplyHit(_veh, _veh.transform.position);
                     }
-                    else if (isBig && spd > 2f)
-                    {
-                        // Slow bulldoze creep below the shove gate (big rocks only):
-                        // the car grinds it along instead of passing through.
-                        _vel = dir * Mathf.Min(0.7f, spd * 0.3f);
-                    }
+                    // Below the gate the rock does not move at all: its solid
+                    // collider blocks the car (big rocks are never passable,
+                    // and no creep lets slow cars grind through them).
                 }
             }
 
@@ -119,10 +132,11 @@ namespace KareraSpec
             transform.position += step;
             if (TryGroundY(transform.position, out float gy))
                 transform.position = new Vector3(transform.position.x, gy + _groundOffset, transform.position.z);
-            // Gentle tumble while sliding (small rocks roll more, big ones mostly slide).
+            // Gentle tumble while freely sliding (never while the car is in
+            // contact — a rotating collider sweeps corners through the car).
             float radius = Mathf.Max(0.2f, transform.localScale.y * 0.5f);
-            float rollDeg = (newSpeed / radius) * Mathf.Rad2Deg * Time.fixedDeltaTime * (isBig ? 0.15f : 0.55f);
-            if (rollDeg > 0.001f && _vel.sqrMagnitude > 0.01f)
+            float rollDeg = (newSpeed / radius) * Mathf.Rad2Deg * Time.fixedDeltaTime * (isBig ? 0f : 0.55f);
+            if (!inContact && rollDeg > 0.001f && _vel.sqrMagnitude > 0.01f)
             {
                 Vector3 axis = Vector3.Cross(Vector3.up, _vel.normalized);
                 transform.Rotate(axis, rollDeg, Space.World);
