@@ -210,6 +210,19 @@ namespace KareraSpec
         public static float DistanceTo(this Vector3 a, Vector3 b) => Vector3.Distance(a, b);
     }
 
+    [Serializable]
+    public class SceneryRoad
+    {
+        public float width;
+        public float[] coords; // flat [x0,z0,x1,z1,...] scaled metres
+    }
+
+    [Serializable]
+    public class SceneryRoadData
+    {
+        public SceneryRoad[] roads;
+    }
+
     /// <summary>Builds the drivable road mesh (with colliders), kerbs, rails, ground, props and start line from a TrackProfile.</summary>
     public class TrackBuilder : MonoBehaviour
     {
@@ -247,7 +260,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); }
+            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildSceneryRoads(def, pal); }
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -704,6 +717,145 @@ namespace KareraSpec
             Debug.Log($"TrackBuilder: street props on {def.id}: {lamps} lamps, {signs} signs, {cones} cones, {scatter} nature scatter");
         }
 
+        Material RoadMaterial(PaletteDef pal)
+        {
+            var roadMat = Mat(pal.Road(), true);
+            var tex = AsphaltTex();
+            if (tex != null)
+            {
+                roadMat.mainTexture = tex;
+                if (roadMat.HasProperty("_Smoothness")) roadMat.SetFloat("_Smoothness", 0.25f);
+                // Per-track tint from the (darkened) palette hue at near-full
+                // texture brightness — avoids the washed-out pale road.
+                var rc = pal.Road();
+                float lum = (rc.r + rc.g + rc.b) / 3f;
+                if (lum > 0.001f) roadMat.color = new Color(rc.r / lum * 0.92f, rc.g / lum * 0.92f, rc.b / lum * 0.92f);
+            }
+            return roadMat;
+        }
+
+        // Non-playable scenery roads (display only, no colliders): village
+        // side streets and junction branches that continue past the race
+        // loop into the barangays, ending at fences/trees so the world
+        // reads as a connected road network while the race route stays
+        // the obvious main line. Built as (s, lateral) ribbons off the
+        // main centreline, textured like the main road.
+        void BuildSceneryRoads(TrackDef def, PaletteDef pal)
+        {
+            var group = new GameObject("SceneryRoads");
+            group.transform.SetParent(Root.transform, false);
+            var mat = RoadMaterial(pal);
+            void RibbonWorld(string name, List<Vector3> centres, float halfW)
+            {
+                if (centres.Count < 2) return;
+                var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
+                float dist = 0f;
+                for (int i = 0; i < centres.Count; i++)
+                {
+                    Vector3 dir = i == 0 ? centres[1] - centres[0]
+                        : i == centres.Count - 1 ? centres[i] - centres[i - 1]
+                        : centres[i + 1] - centres[i - 1];
+                    dir.y = 0f;
+                    if (dir.sqrMagnitude < 1e-6f) dir = Vector3.forward;
+                    dir.Normalize();
+                    Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
+                    if (i > 0) dist += Vector3.Distance(centres[i - 1], centres[i]);
+                    float vv = dist / 12f;
+                    v.Add(centres[i] - perp * halfW);
+                    v.Add(centres[i] + perp * halfW);
+                    uv.Add(new Vector2(0f, vv));
+                    uv.Add(new Vector2(1f, vv));
+                    if (i > 0)
+                    {
+                        int a = (i - 1) * 2, b = a + 1, c2 = i * 2, d2 = c2 + 1;
+                        t.Add(a); t.Add(b); t.Add(c2);
+                        t.Add(b); t.Add(d2); t.Add(c2);
+                    }
+                }
+                var mesh = new Mesh { name = name };
+                mesh.SetVertices(v);
+                mesh.SetTriangles(t, 0);
+                mesh.uv = uv.ToArray();
+                var cols = new Color[v.Count];
+                for (int i = 0; i < cols.Length; i++) cols[i] = Color.white;
+                mesh.colors = cols;
+                mesh.RecalculateNormals();
+                var go = new GameObject(name);
+                go.transform.SetParent(group.transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var rend = go.AddComponent<MeshRenderer>();
+                rend.sharedMaterial = mat;
+                rend.shadowCastingMode = ShadowCastingMode.Off;
+                // No collider: display only (terrain underneath stays drivable).
+            }
+
+            // (Invented branches replaced by real OSM side roads below.)
+
+            // Real side roads from OpenStreetMap (baked to
+            // Data/scenery_roads.json at the same 0.5x scale/origin as the
+            // Quirino centreline): neighbouring highway ways near the loop,
+            // ribbon-built at true alignment as display-only roads.
+            int built = 0; float totalLen = 0f;
+            var sceneryAsset = Resources.Load<TextAsset>("Data/scenery_roads");
+            if (sceneryAsset != null)
+            {
+                var data = JsonUtility.FromJson<SceneryRoadData>(sceneryAsset.text);
+                if (data != null && data.roads != null)
+                {
+                    float GroundY(Vector3 wp)
+                    {
+                        int bestI = 0; float bestD2 = float.MaxValue;
+                        for (int k = 0; k < Profile.Count; k += 5)
+                        {
+                            float dx = Profile.Points[k].x - wp.x, dz = Profile.Points[k].z - wp.z;
+                            float d2 = dx * dx + dz * dz;
+                            if (d2 < bestD2) { bestD2 = d2; bestI = k; }
+                        }
+                        float cs = bestI * Profile.Ds;
+                        var f = Profile.FrameAt(cs);
+                        float latOff = Vector3.Dot(f.Right, wp - f.Position);
+                        return TerrainHeightAt(f, latOff, cs) + 0.04f;
+                    }
+                    foreach (var road in data.roads)
+                    {
+                        if (road.coords == null || road.coords.Length < 4) continue;
+                        var raw = new List<Vector3>();
+                        for (int i = 0; i + 1 < road.coords.Length; i += 2)
+                            raw.Add(new Vector3(road.coords[i], 0f, road.coords[i + 1]));
+                        // Subdivide long segments (<=6 m) with per-point terrain
+                        // heights so the ribbon hugs the ground instead of
+                        // chord-ing over dips as a floating slab.
+                        var centres = new List<Vector3>();
+                        for (int i = 0; i < raw.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                float segLen = Vector3.Distance(raw[i - 1], raw[i]);
+                                int steps = Mathf.Max(1, Mathf.CeilToInt(segLen / 6f));
+                                for (int k = 1; k < steps; k++)
+                                {
+                                    var mid = Vector3.Lerp(raw[i - 1], raw[i], k / (float)steps);
+                                    mid.y = GroundY(mid);
+                                    centres.Add(mid);
+                                }
+                            }
+                            var wp = raw[i];
+                            wp.y = GroundY(wp);
+                            centres.Add(wp);
+                        }
+                        if (centres.Count >= 2)
+                        {
+                            RibbonWorld("SceneryRoad", centres, Mathf.Max(road.width, 2f) * 0.5f);
+                            built++;
+                            for (int i = 1; i < centres.Count; i++) totalLen += Vector3.Distance(centres[i - 1], centres[i]);
+                        }
+                    }
+                }
+            }
+            else Debug.LogWarning("TrackBuilder: scenery_roads.json missing");
+            Debug.Log($"TrackBuilder: scenery side roads on {def.id}: {built} OSM ways, {totalLen:0} m");
+        }
+
         void BuildRoad(PaletteDef pal)
         {
             var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
@@ -718,18 +870,7 @@ namespace KareraSpec
                 uv.Add(new Vector2(0f, v0)); uv.Add(new Vector2(0f, v1));
                 uv.Add(new Vector2(1f, v1)); uv.Add(new Vector2(1f, v0));
             }
-            var roadMat = Mat(pal.Road(), true);
-            var tex = AsphaltTex();
-            if (tex != null)
-            {
-                roadMat.mainTexture = tex;
-                if (roadMat.HasProperty("_Smoothness")) roadMat.SetFloat("_Smoothness", 0.25f);
-                // Per-track tint from the (darkened) palette hue at near-full
-                // texture brightness — avoids the washed-out pale road.
-                var rc = pal.Road();
-                float lum = (rc.r + rc.g + rc.b) / 3f;
-                if (lum > 0.001f) roadMat.color = new Color(rc.r / lum * 0.92f, rc.g / lum * 0.92f, rc.b / lum * 0.92f);
-            }
+            var roadMat = RoadMaterial(pal);
             var roadGo = MeshObj("Road", v, t, roadMat, true);
             roadGo.tag = "SurfaceDry";
             var roadMesh = roadGo.GetComponent<MeshFilter>().sharedMesh;
@@ -777,22 +918,22 @@ namespace KareraSpec
         }
 
         /// <summary>Shaped roadside ground height: matches road elevation at the kerb,
-        /// rolls gently mid-shoulder, and settles to the far ground plane by ~70 m out.
+        /// rolls gently mid-shoulder, and settles to the far ground plane by ~34 m out.
         /// Used by both the terrain mesh and prop placement so nothing floats or sinks.</summary>
         // Ribbon reach scale by curvature: on tight bends the far terrain
         // columns would fan across the neighbouring leg/road if they kept
         // full width, so the falloff compresses toward the road there.
         static float FarScale(float curv)
         {
-            float c = Mathf.Clamp01((Mathf.Abs(curv) - 0.008f) / 0.03f);
-            return 1f - 0.75f * c;
+            float c = Mathf.Clamp01((Mathf.Abs(curv) - 0.004f) / 0.022f);
+            return 1f - 0.88f * c;
         }
 
         public float TerrainHeightAt(TrackFrame f, float signedOffset, float s)
         {
             float edge = f.HalfWidth * 1.18f;
             float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
-            float blendDist = 70f * FarScale(f.Curvature);
+            float blendDist = 34f * FarScale(f.Curvature);
             float t = Mathf.Clamp01(d / blendDist);
             float smooth = t * t * (3f - 2f * t);
             // Start from the banked road-edge height so road->shoulder is a
@@ -807,6 +948,12 @@ namespace KareraSpec
             float nf = Mathf.Clamp01(d / 18f);
             nf = nf * nf * (3f - 2f * nf);
             y += TerrainNoise(s, signedOffset) * mid * 0.18f * nf;
+            // Sink far columns on bends: chord triangles between frames fan
+            // across the inside of tight bends and can poke over the road;
+            // dropping them (same function for mesh + placement) prevents it.
+            float bendC = Mathf.Clamp01((Mathf.Abs(f.Curvature) - 0.008f) / 0.03f);
+            float sinkFade = Mathf.Clamp01(d / 25f);
+            y -= bendC * 0.45f * sinkFade;
             return y;
         }
 
@@ -814,7 +961,7 @@ namespace KareraSpec
         {
             // Extra columns at -1.2/-2.4 m (inside the kerb edge, tucked under the road
             // mesh) overlap the road/kerb colliders so there is never a gap at the edge.
-            float[] extras = { 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
+            float[] extras = { 34f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
             var verts = new List<Vector3>();
             var cols = new List<Color>();
             var tris = new List<int>();
@@ -841,7 +988,7 @@ namespace KareraSpec
                 float variation = 0.82f + 0.18f * (0.5f + 0.5f * Mathf.Sin(s * 0.11f + signedOff * 0.23f));
                 // Converge to the exact far-plane colour at the ribbon edge
                 // so the terrain/ground seam disappears.
-                float farT = Mathf.Clamp01((edgeDist - 40f) / 36f);
+                float farT = Mathf.Clamp01((edgeDist - 20f) / 18f);
                 farT = farT * farT * (3f - 2f * farT);
                 variation = Mathf.Lerp(variation, 1f, farT);
                 var c = baseGround * variation;
