@@ -79,6 +79,8 @@ namespace KareraSpec
         readonly float[] _visualSpinVel = new float[4];
         float _betaFactor;
         float _betaLockSmooth;
+        float _driftTime;
+        float _recoveryFactor;
         float _lockSmooth = -1f;
         float _handbrakeTimer;
         float _handbrakeAmount;
@@ -163,6 +165,8 @@ namespace KareraSpec
             _pendingShift = 0;
             steerVisSmooth = 0f;
             _betaLockSmooth = 0f;
+            _driftTime = 0f;
+            _recoveryFactor = 0f;
             _handbrakeTapTimer = 0f;
             _prevHandbrake = false;
             _lockSmooth = -1f;
@@ -381,6 +385,15 @@ namespace KareraSpec
                 betaFactor = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
             _betaFactor = betaFactor;
             _counterSteering = inp.Steer * rb.angularVelocity.y < -0.05f;
+            // Long-drift recovery arming: sustained slide past ~0.8s arms it,
+            // full by 1.2s; it only pays out while countersteering (driver-led).
+            // Factor itself moves smoothly (fast attack, gentle release) so
+            // assists don't snap off mid-catch and pendulum the car.
+            if (betaRawDeg > 12f) _driftTime += Time.fixedDeltaTime;
+            else if (betaRawDeg < 8f) _driftTime = 0f;
+            float recTarget = Mathf.Clamp01((_driftTime - 0.8f) / 0.4f);
+            float recRate = recTarget > _recoveryFactor ? 2.5f : 1.2f;
+            _recoveryFactor = Mathf.MoveTowards(_recoveryFactor, recTarget, recRate * Time.fixedDeltaTime);
             // ESC grace window just after handbrake release so countersteering can recover the slide.
             if (handbrake) _handbrakeTimer = 1.2f;
             else _handbrakeTimer = Mathf.Max(0f, _handbrakeTimer - Time.fixedDeltaTime);
@@ -566,7 +579,7 @@ namespace KareraSpec
             if (stabilityOn && escFactor > 0f)
             {
                 float dampTorque = -rb.angularVelocity.y * 3.2f * escFactor * pushFactor * rb.inertiaTensor.y;
-                float maxEscTorque = massKg * 2.64f; // +20% recovery authority (still capped: driver-limited at extremes)
+                float maxEscTorque = massKg * (2.64f + (_counterSteering ? 1.1f * _recoveryFactor : 0f)); // long-drift recovery boost, still capped
                 dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
                 rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
             }
@@ -601,11 +614,23 @@ namespace KareraSpec
                 fc.asymptoteValue = 0.72f * fwdExt;
                 wc.forwardFriction = fc;
                 float sideExt = _baseSide[i] * sd.GripMult * df;
+                // Long-drift recovery: countersteering after a sustained slide
+                // plants the front axle (front downforce grip boost) so the
+                // catch rotates the car back instead of scrubbing wide.
+                // Sqrt curve = tire load sensitivity (grip gains diminish with
+                // load), so most of the benefit arrives early in the window.
+                if (i < 2 && _counterSteering)
+                    sideExt *= 1f + 0.35f * Mathf.Sqrt(_recoveryFactor);
                 // Drift shaping: as slide angle builds, rear lateral grip falls off
                 // progressively so the car holds a controllable angle (and recovers
                 // smoothly as beta drops) instead of snapping grip on/off.
                 if (i >= 2 && drive == Drivetrain.Rear && _betaFactor > 0.3f && speed > 7f)
-                    sideExt *= 1f - (_counterSteering ? 0.10f : 0.28f) * _betaFactor; // restore rear grip while catching the slide
+                {
+                    // Restore rear grip while catching the slide — stronger
+                    // after a long drift (recovery factor armed past ~1s).
+                    float rearLoss = _counterSteering ? Mathf.Lerp(0.10f, 0.02f, _recoveryFactor) : 0.28f;
+                    sideExt *= 1f - rearLoss * _betaFactor;
+                }
                 // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),
                 // which is what lets the car rotate and hold a drift angle on momentum.
                 if (i >= 2 && _handbrakeAmount > 0.01f)
