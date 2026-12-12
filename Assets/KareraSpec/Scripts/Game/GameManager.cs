@@ -56,6 +56,7 @@ namespace KareraSpec
         float _lapStartTime;
         float _countdownTimer;
         float _returnToRoadTimer = -1f; // >=0: counting down (3.00s) to return-to-road via R
+        bool _returnKeyLatched; // ignores OS key-repeat so one press = one toggle
         float _goFlashTimer;
         float _finishDist;
         int _finishedCount;
@@ -447,6 +448,20 @@ namespace KareraSpec
                 RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
                 RenderSettings.ambientLight = Color.Lerp(pal.Sky(), Color.white, 0.35f);
                 SetSky(pal.Sky());
+                // Procedural cloud sky (from Clouds.blend look), palette-driven.
+                var skyShader = Shader.Find("Karera/SkyClouds");
+                if (skyShader != null)
+                {
+                    var skyMat = new Material(skyShader);
+                    skyMat.SetColor("_Zenith", pal.Sky());
+                    skyMat.SetColor("_Horizon", pal.Fog());
+                    var sun = FindFirstObjectByType<Light>(FindObjectsInactive.Include);
+                    Vector3 sunDir = sun != null && sun.type == LightType.Directional
+                        ? -sun.transform.forward
+                        : new Vector3(0.4f, 0.6f, 0.3f);
+                    skyMat.SetVector("_SunDir", sunDir.normalized);
+                    RenderSettings.skybox = skyMat;
+                }
             }
 
             TotalLaps = def.laps;
@@ -720,9 +735,12 @@ namespace KareraSpec
             }
 
             // R: timed return to road (3.00s decimal countdown, press again to cancel).
-            // (Race restart now lives in the pause menu.)
-            if (Input.GetKeyDown(KeyCode.R) && _state == State.Racing)
+            // (Race restart now lives in the pause menu.) Latched until key release
+            // so OS auto-repeat can't toggle it multiple times per press.
+            if (Input.GetKeyUp(KeyCode.R)) _returnKeyLatched = false;
+            if (Input.GetKeyDown(KeyCode.R) && _state == State.Racing && !_returnKeyLatched)
             {
+                _returnKeyLatched = true;
                 if (_returnToRoadTimer >= 0f) CancelReturnToRoad();
                 else StartReturnToRoad();
                 return;

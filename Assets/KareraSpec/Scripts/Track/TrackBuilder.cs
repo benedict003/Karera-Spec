@@ -1183,9 +1183,9 @@ namespace KareraSpec
 
             // Fruit trees (Mango / Sampalok / Duhat / Star Apple / Kamanchile)
             // near settlements and farm edges along the road.
-            for (float s = 8f; s < L - 8f; s += 17f + R01() * 10f)
+            for (float s = 8f; s < L - 8f; s += 12f + R01() * 7f)
             {
-                if (R01() < 0.42f) continue;
+                if (R01() < 0.30f) continue;
                 var f0 = Profile.FrameAt(Profile.Wrap(s));
                 float side = R01() < 0.5f ? -1f : 1f;
                 float roll = R01();
@@ -1199,9 +1199,9 @@ namespace KareraSpec
                 placedFruit++;
             }
             // Shade trees (Rain Tree / Mahogany) along the road.
-            for (float s = 25f; s < L - 20f; s += 48f + R01() * 30f)
+            for (float s = 25f; s < L - 20f; s += 36f + R01() * 24f)
             {
-                if (R01() < 0.45f) continue;
+                if (R01() < 0.35f) continue;
                 var f0 = Profile.FrameAt(Profile.Wrap(s));
                 float side = R01() < 0.5f ? -1f : 1f;
                 bool rain = R01() < 0.55f;
@@ -1212,9 +1212,9 @@ namespace KareraSpec
                 placedShade++;
             }
             // Flowering bushes at the verge (visual only).
-            for (float s = 14f; s < L - 10f; s += 29f)
+            for (float s = 14f; s < L - 10f; s += 19f)
             {
-                if (R01() < 0.6f) continue;
+                if (R01() < 0.45f) continue;
                 var f0 = Profile.FrameAt(Profile.Wrap(s));
                 float side = R01() < 0.5f ? -1f : 1f;
                 RoadsideTree(s, side, f0.HalfWidth + 2.8f + R01() * 2.2f,
@@ -1225,9 +1225,9 @@ namespace KareraSpec
             int placedPalm = 0;
             if (palm != null)
             {
-                for (float s = 12f; s < L - 10f; s += 24f + R01() * 18f)
+                for (float s = 12f; s < L - 10f; s += 19f + R01() * 13f)
                 {
-                    if (R01() < 0.45f) continue;
+                    if (R01() < 0.35f) continue;
                     var f0 = Profile.FrameAt(Profile.Wrap(s));
                     float side = R01() < 0.5f ? -1f : 1f;
                     RoadsideTree(s, side, f0.HalfWidth + 4.5f + R01() * 5.5f, palm, 9f, 14f, 2.2f);
@@ -1237,7 +1237,7 @@ namespace KareraSpec
             // Native forest scatter deep in the fields.
             for (float s = 10f; s < L - 10f; s += 13f + R01() * 8f)
             {
-                if (R01() < 0.62f) continue;
+                if (R01() < 0.48f) continue;
                 var f0 = Profile.FrameAt(Profile.Wrap(s));
                 float side = R01() < 0.5f ? -1f : 1f;
                 float roll = R01();
@@ -1255,11 +1255,11 @@ namespace KareraSpec
                 placedForest++;
             }
             // Forest groves (Capitol Forest-style patches).
-            for (int g = 0; g < 6; g++)
+            for (int g = 0; g < 9; g++)
             {
                 float cs = R01() * L;
                 float side = R01() < 0.5f ? -1f : 1f;
-                int n = 12 + (int)(R01() * 8f);
+                int n = 14 + (int)(R01() * 10f);
                 for (int k = 0; k < n; k++)
                 {
                     float ss = cs + (R01() - 0.5f) * 50f;
