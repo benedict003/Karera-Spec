@@ -98,6 +98,7 @@ namespace KareraSpec
                 m.EnableKeyword("_ALPHATEST_ON");
                 if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.35f);
                 m.renderQueue = 2450;
+                if (m.HasProperty("_Cull")) m.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
             }
         }
 
