@@ -351,10 +351,10 @@ namespace KareraSpec
             // plateau, then creeping up gradually the longer the hold lasts
             // (see hold ramp below) so a held handbrake progressively
             // deepens the drift at a controllable rate.
-            float spdNow = rb.linearVelocity.magnitude;
-            // Low/mid speed (donut territory, <~40 mph): longer, stronger tap
-            // so a Space tap there can break the rear loose and hold the slide.
-            if (handbrake && !_prevHandbrake) _handbrakeTapTimer = spdNow < 18f ? 0.55f : 0.3f;
+            // Donut tap at ANY speed (formerly <~40 mph only): longer,
+            // stronger tap so a Space tap breaks the rear loose and holds
+            // the slide whatever the speed.
+            if (handbrake && !_prevHandbrake) _handbrakeTapTimer = 0.55f;
             _prevHandbrake = handbrake;
             _handbrakeTapTimer = Mathf.Max(0f, _handbrakeTapTimer - Time.fixedDeltaTime);
             bool hbTapping = handbrake && _handbrakeTapTimer > 0f;
@@ -370,7 +370,7 @@ namespace KareraSpec
             float rampTarget = handbrake ? Mathf.Clamp01((_handbrakeHoldTime - 0.35f) / rampDur) : 0f;
             float rampRate = rampTarget > _holdRamp ? 1.2f : 2.0f;
             _holdRamp = Mathf.MoveTowards(_holdRamp, rampTarget, rampRate * Time.fixedDeltaTime);
-            float hbTarget = handbrake ? (hbTapping ? (spdNow < 18f ? 0.95f : 0.85f) : 0.75f + 0.17f * _holdRamp) : 0f;
+            float hbTarget = handbrake ? (hbTapping ? 0.95f : 0.75f + 0.17f * _holdRamp) : 0f;
             float hbRate;
             if (!handbrake) hbRate = 3f;
             else if (_handbrakeAmount < hbTarget) hbRate = _handbrakeAmount < 0.6f ? 10f : (hbTapping ? 5f : 0.30f);
@@ -647,22 +647,21 @@ namespace KareraSpec
 
             // Handbrake yaw assist (donut initiation): while the handbrake is
             // bitten down, steer input also gets a direct yaw torque around
-            // the locked rears — strongest at low speed (donuts from a
-            // standstill or slow drift), fading at pace so fast drifts and
-            // held-handbrake control stay driver-led, not assist-led.
+            // the locked rears at full donut authority at any speed (the
+            // overshoot taper at pace below keeps it from spinning past a
+            // catchable angle).
             // Assist source: handbrake bite for initiation, or armed recovery
             // while countersteering (keeps helping just after release, when
             // fast deep-angle catches actually happen).
             float assistAmt = Mathf.Max(_handbrakeAmount, _counterSteering ? _recoveryFactor * 0.85f : 0f);
             if (assistAmt > 0.3f && Mathf.Abs(inp.Steer) > 0.05f)
             {
-                // Full authority up to ~43 km/h (donuts included), then a
-                // smooth fade to 0.45 by 137 km/h so fast initiation is
-                // tyre/driver-led — except a long-drift countersteer catch,
-                // which keeps a floor. (Replaces the old linear fade that
-                // saturated at 18 m/s.)
-                float sf = Mathf.Lerp(1.25f, 0.45f, Mathf.SmoothStep(12f, 38f, speed));
-                if (_counterSteering && _recoveryFactor > 0.5f) sf = Mathf.Max(sf, 0.65f);
+                // Full donut authority at ANY speed (formerly faded
+                // with speed above ~40 mph): initiation rotation is as
+                // strong at pace as in the donut zone. The overshoot
+                // taper below still stops the assist pushing past a
+                // big angle at speed, keeping fast drifts catchable.
+                float sf = 1.25f;
                 // Overshoot guard: at pace, once initiation has reached a big
                 // angle, stop pushing the rotation further (assist fades to
                 // 25% by 40deg) — untapered assist spun fast flicks past any
@@ -726,14 +725,14 @@ namespace KareraSpec
                 // which is what lets the car rotate and hold a drift angle on momentum.
                 if (i >= 2 && _handbrakeAmount > 0.01f)
                 {
-                    // Rear grip loss: strongest at low speed (donut breakaway
-                    // at ~30 mph), easing with speed to 0.32 at pace — a
-                    // locked rear at high speed must not shed so much lateral
-                    // grip that the car rotates past any catchable angle.
-                    // Sustained-hold ramp: grip loss also creeps up (+18% at
-                    // full hold) alongside the rising handbrake amount, so
-                    // the angle builds gradually the longer Space is held.
-                    float hbLoss = Mathf.Lerp(0.52f, 0.32f, _driftSpeed01) * (1f + 0.18f * _holdRamp);
+                    // Rear grip loss: 0.42 at ANY speed — the value the old
+                    // speed curve had at ~40 mph (18 m/s), now applied
+                    // uniformly so the back slips as readily at pace as in
+                    // the donut zone. Sustained-hold ramp: grip loss also
+                    // creeps up (+18% at full hold) alongside the rising
+                    // handbrake amount, so the angle builds gradually the
+                    // longer Space is held.
+                    float hbLoss = 0.42f * (1f + 0.18f * _holdRamp);
                     // Catching while still holding the handbrake: let an armed
                     // recovery partially restore rear lateral grip so the
                     // countersteer can actually settle the angle.
