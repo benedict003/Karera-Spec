@@ -384,7 +384,7 @@ namespace KareraSpec
                     var f = Profile.FrameAt(Profile.Wrap(s));
                     float lat = side * (f.HalfWidth + 5f + (float)rng.NextDouble() * 6f);
                     Vector3 pos = f.Position + f.Right * lat;
-                    pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.05f;
+                    pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.30f;
                     var prefab = prefabs[rng.Next(prefabs.Count)];
                     var house = Instantiate(prefab, group.transform, false);
                     house.name = "House";
@@ -459,7 +459,7 @@ namespace KareraSpec
                 var root = new GameObject("Landmark");
                 root.transform.SetParent(group.transform, false);
                 Vector3 pos = f.Position + f.Right * lat;
-                pos.y = TerrainHeightAt(f, lat, s);
+                pos.y = TerrainHeightAt(f, lat, s) - 0.15f;
                 root.transform.position = pos;
                 root.transform.rotation = Quaternion.Euler(0f, f.HeadingRad * Mathf.Rad2Deg + yawExtraDeg, 0f);
                 _houseRoots.Add(root.transform); // culler-managed like houses
@@ -544,7 +544,7 @@ namespace KareraSpec
                         var f = Profile.FrameAt(fs);
                         float lat = outside * (f.HalfWidth + 2.3f);
                         Vector3 pos = f.Position + f.Right * lat;
-                        pos.y = TerrainHeightAt(f, lat, fs) + 0.55f;
+                        pos.y = TerrainHeightAt(f, lat, fs) + 0.45f;
                         var seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
                         seg.name = "GuideFence";
                         seg.transform.SetParent(fenceGroup.transform, false);
@@ -635,11 +635,21 @@ namespace KareraSpec
         /// <summary>Shaped roadside ground height: matches road elevation at the kerb,
         /// rolls gently mid-shoulder, and settles to the far ground plane by ~70 m out.
         /// Used by both the terrain mesh and prop placement so nothing floats or sinks.</summary>
+        // Ribbon reach scale by curvature: on tight bends the far terrain
+        // columns would fan across the neighbouring leg/road if they kept
+        // full width, so the falloff compresses toward the road there.
+        static float FarScale(float curv)
+        {
+            float c = Mathf.Clamp01((Mathf.Abs(curv) - 0.008f) / 0.03f);
+            return 1f - 0.75f * c;
+        }
+
         public float TerrainHeightAt(TrackFrame f, float signedOffset, float s)
         {
             float edge = f.HalfWidth * 1.18f;
             float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
-            float t = Mathf.Clamp01(d / 70f);
+            float blendDist = 70f * FarScale(f.Curvature);
+            float t = Mathf.Clamp01(d / blendDist);
             float smooth = t * t * (3f - 2f * t);
             // Start from the banked road-edge height so road->shoulder is a
             // single smooth falloff with no step at the kerb line.
@@ -647,11 +657,12 @@ namespace KareraSpec
             float edgeY = f.Position.y - edgeSigned * f.BankSlope;
             float y = Mathf.Lerp(edgeY, GroundBaseY, smooth);
             float mid = Mathf.Sin(t * Mathf.PI); // 0 at kerb and far edge, peak mid-shoulder
-            // Gentler noise, faded in away from the edge (no bumps right at
-            // the shoulder where the car crosses onto the dirt).
+            // Gentle noise, faded in away from the edge (no bumps right at
+            // the shoulder where the car crosses onto the dirt, and small
+            // enough that mesh interpolation never leaves props floating).
             float nf = Mathf.Clamp01(d / 18f);
             nf = nf * nf * (3f - 2f * nf);
-            y += TerrainNoise(s, signedOffset) * mid * 0.35f * nf;
+            y += TerrainNoise(s, signedOffset) * mid * 0.18f * nf;
             return y;
         }
 
@@ -659,7 +670,7 @@ namespace KareraSpec
         {
             // Extra columns at -1.2/-2.4 m (inside the kerb edge, tucked under the road
             // mesh) overlap the road/kerb colliders so there is never a gap at the edge.
-            float[] extras = { 110f, 92f, 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
+            float[] extras = { 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
             var verts = new List<Vector3>();
             var cols = new List<Color>();
             var tris = new List<int>();
@@ -686,7 +697,7 @@ namespace KareraSpec
                 float variation = 0.82f + 0.18f * (0.5f + 0.5f * Mathf.Sin(s * 0.11f + signedOff * 0.23f));
                 // Converge to the exact far-plane colour at the ribbon edge
                 // so the terrain/ground seam disappears.
-                float farT = Mathf.Clamp01((edgeDist - 50f) / 40f);
+                float farT = Mathf.Clamp01((edgeDist - 40f) / 36f);
                 farT = farT * farT * (3f - 2f * farT);
                 variation = Mathf.Lerp(variation, 1f, farT);
                 var c = baseGround * variation;
@@ -707,8 +718,21 @@ namespace KareraSpec
                 // collision from above there, and the car fell through to under the road.)
                 var offs0 = new List<float>();
                 var offs1 = new List<float>();
-                for (int k = 0; k < extras.Length; k++) { offs0.Add(-(edge0 + extras[k])); offs1.Add(-(edge1 + extras[k])); }
-                for (int k = extras.Length - 1; k >= 0; k--) { offs0.Add(edge0 + extras[k]); offs1.Add(edge1 + extras[k]); }
+                // Far columns compressed on tight bends (FarScale) so the
+                // ribbon never fans across the neighbouring leg/road.
+                float fs0 = FarScale(f0.Curvature), fs1 = FarScale(f1.Curvature);
+                for (int k = 0; k < extras.Length; k++)
+                {
+                    float ex0 = extras[k] > 0f ? extras[k] * fs0 : extras[k];
+                    float ex1 = extras[k] > 0f ? extras[k] * fs1 : extras[k];
+                    offs0.Add(-(edge0 + ex0)); offs1.Add(-(edge1 + ex1));
+                }
+                for (int k = extras.Length - 1; k >= 0; k--)
+                {
+                    float ex0 = extras[k] > 0f ? extras[k] * fs0 : extras[k];
+                    float ex1 = extras[k] > 0f ? extras[k] * fs1 : extras[k];
+                    offs0.Add(edge0 + ex0); offs1.Add(edge1 + ex1);
+                }
                 for (int j = 0; j < offs0.Count - 1; j++)
                 {
                     QuadC(
@@ -959,7 +983,7 @@ namespace KareraSpec
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
                 var treeRoot = new GameObject("PineTree");
                 treeRoot.transform.SetParent(group.transform, false);
-                treeRoot.transform.position = pos - Vector3.up * 0.06f;
+                treeRoot.transform.position = pos - Vector3.up * 0.30f; // sunk into mesh: analytic height vs mesh interpolation can differ ~0.2m
                 treeRoot.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
                 float scaleY = treeScale * (0.92f + R01() * 0.16f);
                 treeRoot.transform.localScale = new Vector3(treeScale, scaleY, treeScale);
@@ -1084,7 +1108,7 @@ namespace KareraSpec
                     float sc = targetH / Mathf.Max(variant.Height, 0.01f);
                     var go = new GameObject(big ? "BigRock" : "Rock");
                     go.transform.SetParent(group.transform, false);
-                    go.transform.position = pos - Vector3.up * (0.16f * targetH);
+                    go.transform.position = pos - Vector3.up * (0.16f * targetH + 0.12f);
                     go.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
                     go.transform.localScale = Vector3.one * sc;
                     go.AddComponent<MeshFilter>().sharedMesh = variant.Mesh;
