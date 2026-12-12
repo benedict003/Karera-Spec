@@ -218,6 +218,7 @@ namespace KareraSpec
         public GameObject GroundPlane { get; private set; }
         readonly List<Material> _mats = new List<Material>();
         readonly List<Transform> _houseRoots = new List<Transform>();
+        readonly HashSet<string> _propSizeLogged = new HashSet<string>();
 
         Material Mat(Color c, bool doubleSided = false)
         {
@@ -246,7 +247,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); }
+            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); }
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -367,6 +368,15 @@ namespace KareraSpec
                 foreach (var r in p.GetComponentsInChildren<Renderer>(true))
                     foreach (var m in r.sharedMaterials)
                         if (m != null) m.enableInstancing = true;
+            // Native-size verification (logged once per prefab at build).
+            foreach (var p in prefabs)
+            {
+                var rends = p.GetComponentsInChildren<Renderer>(true);
+                if (rends.Length == 0) continue;
+                var b = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+                Debug.Log($"HouseSize {p.name}: native {b.size.x:F2} x {b.size.y:F2} x {b.size.z:F2} m (W x H x D)");
+            }
             var group = new GameObject("VillageHouses");
             group.transform.SetParent(Root.transform, false);
             var rng = new System.Random(def.propSeed + 4242);
@@ -397,7 +407,9 @@ namespace KareraSpec
                     var bc = house.AddComponent<BoxCollider>();
                     bc.size = bounds.size;
                     bc.center = bounds.center;
-                    float targetH = 5f + (float)rng.NextDouble() * 1.5f;
+                    // Preserve authored proportions: native height clamped to a
+                    // realistic house range (3.6-7.2 m) with +-8% variation.
+                    float targetH = Mathf.Clamp(bounds.size.y * (0.92f + (float)rng.NextDouble() * 0.16f), 3.6f, 7.2f);
                     float sf = Mathf.Clamp(targetH / bounds.size.y, 0.5f, 2.5f);
                     house.transform.position = pos;
                     float headingDeg = f.HeadingRad * Mathf.Rad2Deg;
@@ -558,6 +570,138 @@ namespace KareraSpec
                 }
                 Debug.Log($"TrackBuilder: placed {fences} guide fence segments on {def.id}");
             }
+        }
+
+        // Measured-prop placement: instantiate at origin, measure native
+        // bounds (logged once per prefab for real-size verification), fit
+        // collider/shadow by mode, scale to a real-world target height.
+        Transform PlaceProp(GameObject prefab, Transform parent, Vector3 pos, float yawDeg, float targetH, bool collide, bool castShadow)
+        {
+            if (prefab == null) return null;
+            var go = Instantiate(prefab, parent, false);
+            var rends = go.GetComponentsInChildren<Renderer>(true);
+            if (rends.Length == 0) { Destroy(go); return null; }
+            var bounds = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++) bounds.Encapsulate(rends[i].bounds);
+            if (bounds.size.y < 0.05f) { Destroy(go); return null; }
+            if (_propSizeLogged.Add(go.name))
+                Debug.Log($"PropSize {go.name}: native {bounds.size.x:F2} x {bounds.size.y:F2} x {bounds.size.z:F2} m (W x H x D)");
+            foreach (var r in rends) r.shadowCastingMode = castShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (collide)
+            {
+                var bc = go.AddComponent<BoxCollider>();
+                bc.size = bounds.size;
+                bc.center = bounds.center;
+            }
+            float sf = targetH / bounds.size.y;
+            go.transform.position = pos;
+            go.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            go.transform.localScale = Vector3.one * sf;
+            _houseRoots.Add(go.transform); // culler-managed
+            return go.transform;
+        }
+
+        // Street props + nature fill for Quirino (Kenney CC0 City Kit Roads
+        // + Nature Kit): streetlights along village segments, warning signs
+        // on bend outsides, cone clusters, and visual-only broadleaf/palm
+        // tree + rock scatter across the fields (no colliders/scripts).
+        void BuildStreetProps(TrackDef def)
+        {
+            var group = new GameObject("StreetProps");
+            group.transform.SetParent(Root.transform, false);
+            GameObject Load(string n)
+            {
+                var p = Resources.Load<GameObject>("Models/Props/" + n);
+                if (p == null) Debug.LogWarning($"TrackBuilder: prop prefab missing Props/{n}");
+                else foreach (var r in p.GetComponentsInChildren<Renderer>(true))
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null) m.enableInstancing = true;
+                return p;
+            }
+            var lampA = Load("light-curved");
+            var lampB = Load("light-square");
+            var signStop = Load("road-sign-stop");
+            var signWarn = Load("road-sign-warning");
+            var cone = Load("construction-cone");
+            var treeNames = new[] { "tree_palm", "tree_palmTall", "tree_palmBend", "tree_oak", "tree_default", "tree_fat", "tree_tall", "tree_simple" };
+            var trees = new List<GameObject>();
+            foreach (var n in treeNames) { var p = Load(n); if (p != null) trees.Add(p); }
+            var rockNames = new[] { "rock_largeA", "rock_largeB", "rock_largeC", "rock_smallA", "rock_smallB", "rock_smallC" };
+            var rocks = new List<GameObject>();
+            foreach (var n in rockNames) { var p = Load(n); if (p != null) rocks.Add(p); }
+
+            var rng = new System.Random(def.propSeed + 777);
+            float R01() => (float)rng.NextDouble();
+            int lamps = 0, signs = 0, cones = 0, scatter = 0;
+
+            // Streetlights along the whole loop (village + rural), alternating.
+            for (float s = 25f; s < Profile.Length - 10f; s += 44f)
+            {
+                float side = (lamps % 2 == 0) ? -1f : 1f;
+                var f = Profile.FrameAt(Profile.Wrap(s));
+                float lat = side * (f.HalfWidth + 2.4f);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.1f;
+                var prefab = (lamps % 2 == 0 ? lampA : lampB) ?? lampA ?? lampB;
+                if (PlaceProp(prefab, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + (side > 0 ? -90f : 90f), 5.5f, false, false) != null) lamps++;
+            }
+            // Stop sign near start + street sign at the hub.
+            {
+                var f = Profile.FrameAt(18f);
+                float lat = f.HalfWidth + 2.2f;
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, 18f) - 0.1f;
+                if (PlaceProp(signStop, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + 180f, 2.6f, false, false) != null) signs++;
+            }
+            // Warning signs on bend outsides (same bend detection as fences).
+            for (float s = 14f; s < Profile.Length - 14f; s += 10f)
+            {
+                float h1 = Profile.FrameAt(s - 14f).HeadingRad * Mathf.Rad2Deg;
+                float h2 = Profile.FrameAt(s + 14f).HeadingRad * Mathf.Rad2Deg;
+                float dh = Mathf.DeltaAngle(h1, h2);
+                if (Mathf.Abs(dh) < 25f) continue;
+                float outside = dh > 0f ? -1f : 1f;
+                var f = Profile.FrameAt(Profile.Wrap(s));
+                float lat = outside * (f.HalfWidth + 3.2f);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.1f;
+                if (PlaceProp(signWarn, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + 180f, 2.8f, false, false) != null) signs++;
+                s += 30f;
+            }
+            // Cone clusters (roadworks chicane) at two spots.
+            foreach (float frac in new[] { 0.25f, 0.62f })
+            {
+                for (int k = 0; k < 5; k++)
+                {
+                    float cs = Profile.Wrap(frac * Profile.Length + k * 3.2f);
+                    var f = Profile.FrameAt(cs);
+                    float lat = -f.HalfWidth * 0.6f + k * 0.9f;
+                    Vector3 pos = f.Position + f.Right * lat;
+                    pos.y = f.Position.y + 0.02f;
+                    if (PlaceProp(cone, group.transform, pos, R01() * 360f, 0.75f, false, false) != null) cones++;
+                }
+            }
+            // Visual-only nature scatter across the fields (palms/oaks/rocks),
+            // no colliders, no shadow casting, distance-culled like other props.
+            for (float s = 8f; s < Profile.Length - 8f; s += 18f + R01() * 16f)
+            {
+                float side = R01() < 0.5f ? -1f : 1f;
+                var f = Profile.FrameAt(Profile.Wrap(s));
+                float lat = side * (f.HalfWidth + 12f + Mathf.Pow(R01(), 1.3f) * 70f);
+                Vector3 pos = f.Position + f.Right * lat;
+                bool isTree = R01() < 0.68f && trees.Count > 0;
+                if (isTree)
+                {
+                    pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.25f;
+                    if (PlaceProp(trees[rng.Next(trees.Count)], group.transform, pos, R01() * 360f, 6f + R01() * 3.5f, false, false) != null) scatter++;
+                }
+                else if (rocks.Count > 0)
+                {
+                    pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.15f;
+                    if (PlaceProp(rocks[rng.Next(rocks.Count)], group.transform, pos, R01() * 360f, 0.7f + R01() * 1.5f, false, false) != null) scatter++;
+                }
+            }
+            Debug.Log($"TrackBuilder: street props on {def.id}: {lamps} lamps, {signs} signs, {cones} cones, {scatter} nature scatter");
         }
 
         void BuildRoad(PaletteDef pal)
