@@ -303,14 +303,14 @@ namespace KareraSpec
             _minimapRaw = mm.gameObject.AddComponent<RawImage>();
             _minimapRaw.raycastTarget = false;
 
-            var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 148), new Color(0.05f, 0.06f, 0.09f, 0.62f));
-            _hudGear = TxtAt(br, "", 26, TextAnchor.MiddleRight, Accent, TR, new Vector2(-16, -8), new Vector2(140, 40), true);
-            _hudSpeed = TxtAt(br, "", 48, TextAnchor.MiddleRight, Txt, TR, new Vector2(-16, -44), new Vector2(180, 52), true);
-            var rpmBg = At(br, "RpmBg", BL, BL, new Vector2(16, 38), new Vector2(374, 12), new Color(0.2f, 0.2f, 0.22f, 0.9f));
-            _rpmFill = At(rpmBg, "Fill", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(374, 12), Accent);
+            var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 80), new Color(0.05f, 0.06f, 0.09f, 0.62f));
+            _hudGear = TxtAt(br, "", 24, TextAnchor.MiddleRight, Accent, TR, new Vector2(-12, -6), new Vector2(90, 30), true);
+            _hudSpeed = TxtAt(br, "", 34, TextAnchor.MiddleRight, Txt, TR, new Vector2(-108, -6), new Vector2(120, 34), true);
+            var rpmBg = At(br, "RpmBg", BL, BL, new Vector2(12, 30), new Vector2(382, 10), new Color(0.2f, 0.2f, 0.22f, 0.9f));
+            _rpmFill = At(rpmBg, "Fill", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(382, 10), Accent);
             _rpmFill.pivot = new Vector2(0f, 0.5f);
-            _hudNitroText = TxtAt(br, "", 18, TextAnchor.MiddleLeft, new Color(0.45f, 0.8f, 1f), BL, new Vector2(16, 8), new Vector2(140, 24), true);
-            _hudAssists = TxtAt(br, "", 13, TextAnchor.MiddleRight, TxtDim, BR, new Vector2(-16, 8), new Vector2(220, 24));
+            _hudNitroText = TxtAt(br, "", 16, TextAnchor.MiddleLeft, new Color(0.45f, 0.8f, 1f), BL, new Vector2(12, 7), new Vector2(120, 20), true);
+            _hudAssists = TxtAt(br, "", 11, TextAnchor.MiddleRight, TxtDim, BR, new Vector2(-10, 7), new Vector2(230, 20));
 
             // AE86 (Trueno) analog cluster over the supplied dashboard artwork —
             // shown only while driving the Trueno (replaces digital speed + RPM bar).
@@ -364,8 +364,8 @@ namespace KareraSpec
         {
             const float pw = 620f;
             float ph = pw * 440f / 1000f; // HUD SVG viewBox aspect
-            // Bottom-right, stacked just above the (thinned) gear/nitro/assists panel.
-            var panel = At(parent, "Ae86Cluster", BR, BR, new Vector2(-24f, 184f), new Vector2(pw, ph));
+            // Bottom-right, stacked just above the (80px) gear/nitro/assists panel.
+            var panel = At(parent, "Ae86Cluster", BR, BR, new Vector2(-24f, 116f), new Vector2(pw, ph));
             var tex = Resources.Load<Texture2D>("Textures/ae86_cluster");
             if (tex != null)
             {
