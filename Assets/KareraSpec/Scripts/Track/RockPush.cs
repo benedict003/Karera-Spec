@@ -18,6 +18,7 @@ namespace KareraSpec
         public float massKg = 60f;
         public float pushThresholdMps = 9f; // ~20 mph, Forza-style break threshold
         public float respawnDistance = 150f;
+        public float contactDistance = 2.6f; // car-centre distance at which dragging applies
 
         Vector3 _spawnPos;
         Quaternion _spawnRot;
@@ -61,26 +62,41 @@ namespace KareraSpec
             return true;
         }
 
-        void Update()
+        void FixedUpdate()
         {
-            _cooldown = Mathf.Max(0f, _cooldown - Time.deltaTime);
+            _cooldown = Mathf.Max(0f, _cooldown - Time.fixedDeltaTime);
 
-            // Repeatable hits: while the car stays in contact, keep shoving.
-            // (Trigger/collision enter events fire only once per entry, so a
-            // rock that stops in front of the car would otherwise go inert.)
-            if (_veh != null && _cooldown <= 0f)
+            // Dragging: while the car stays in contact the rock moves WITH the
+            // push every physics step (no wait-for-slide-animation, no inert
+            // rock in front of the car). Discrete hits (slowdown/FX) still go
+            // through ApplyHit on its cooldown. Movement runs in FixedUpdate
+            // so the collider stays in step with physics (no pass-through).
+            if (_veh != null)
             {
                 Vector3 toRock = transform.position - _veh.transform.position;
                 toRock.y = 0f;
                 float dist = toRock.magnitude;
-                if (dist > 0.01f && dist < _triggerRadiusWorld + 1.1f)
+                if (dist > 0.01f && dist < contactDistance)
                 {
+                    Vector3 dir = toRock.normalized;
                     var rb = _veh.GetComponent<Rigidbody>();
-                    float spd = rb != null ? Vector3.Dot(rb.linearVelocity, toRock.normalized) : 0f;
+                    float spd = rb != null ? Vector3.Dot(rb.linearVelocity, dir) : 0f;
                     if (spd > pushThresholdMps)
-                        ApplyHit(_veh, _veh.transform.position);
-                    else if (isBig && spd > 2f && _vel.sqrMagnitude < 0.36f)
-                        _vel = toRock.normalized * 0.6f; // slow bulldoze creep below the shove gate
+                    {
+                        float carMass = Mathf.Max(_veh.massKg, 1f);
+                        float ratio = carMass / (carMass + massKg);
+                        float drag = isBig
+                            ? Mathf.Clamp(spd * ratio * 3f, 0.7f, 5f)
+                            : spd * 0.9f;
+                        _vel = dir * drag;
+                        if (_cooldown <= 0f) ApplyHit(_veh, _veh.transform.position);
+                    }
+                    else if (isBig && spd > 2f)
+                    {
+                        // Slow bulldoze creep below the shove gate (big rocks only):
+                        // the car grinds it along instead of passing through.
+                        _vel = dir * Mathf.Min(0.7f, spd * 0.3f);
+                    }
                 }
             }
 
@@ -97,15 +113,15 @@ namespace KareraSpec
             // Slide with Coulomb friction, following terrain height below.
             float decel = isBig ? 7f : 5.5f;
             float speed = _vel.magnitude;
-            float newSpeed = Mathf.Max(0f, speed - decel * Time.deltaTime);
+            float newSpeed = Mathf.Max(0f, speed - decel * Time.fixedDeltaTime);
             _vel = _vel.normalized * newSpeed;
-            Vector3 step = _vel * Time.deltaTime;
+            Vector3 step = _vel * Time.fixedDeltaTime;
             transform.position += step;
             if (TryGroundY(transform.position, out float gy))
                 transform.position = new Vector3(transform.position.x, gy + _groundOffset, transform.position.z);
             // Gentle tumble while sliding (small rocks roll more, big ones mostly slide).
             float radius = Mathf.Max(0.2f, transform.localScale.y * 0.5f);
-            float rollDeg = (newSpeed / radius) * Mathf.Rad2Deg * Time.deltaTime * (isBig ? 0.15f : 0.55f);
+            float rollDeg = (newSpeed / radius) * Mathf.Rad2Deg * Time.fixedDeltaTime * (isBig ? 0.15f : 0.55f);
             if (rollDeg > 0.001f && _vel.sqrMagnitude > 0.01f)
             {
                 Vector3 axis = Vector3.Cross(Vector3.up, _vel.normalized);
@@ -133,7 +149,7 @@ namespace KareraSpec
             float carMass = Mathf.Max(veh.massKg, 1f);
             float ratio = carMass / (carMass + massKg);
             float rockSpeed = isBig
-                ? Mathf.Min(impact * ratio * 0.55f, impact * 0.18f) // very heavy: grinds along slowly, car must shove it
+                ? Mathf.Clamp(impact * ratio * 3f, 0.7f, 5f) // very heavy: grinds along slowly, car must shove it
                 : Mathf.Min(impact * ratio * 1.7f, impact * 0.95f);
             Vector3 desired = dir * rockSpeed;
             // Keep the stronger of existing slide vs new shove along dir.
@@ -156,6 +172,9 @@ namespace KareraSpec
 
         void OnTriggerEnter(Collider other)
         {
+            // Big rocks only react to solid contact (no early trigger shove that
+            // would slide them aside and let the car slip through).
+            if (isBig) return;
             var veh = other.GetComponentInParent<VehicleController>();
             if (veh != null)
                 ApplyHit(veh, other.transform.position);

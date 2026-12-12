@@ -15,7 +15,7 @@ namespace KareraSpec
         public float treeHeight = 6f;
         public float fallSpeedPenaltyMph = 20f;
         public float respawnDistance = 150f;
-        public float fallRateMultiplier = 2.55f; // 50% faster than the previous 1.7x
+        public float fallRateMultiplier = 3.06f; // 20% faster than the previous 2.55x
 
         Transform _root;
         Quaternion _baseRot;
@@ -97,7 +97,7 @@ namespace KareraSpec
             // Smooth decel: shed up to 20 mph over ~0.7 s instead of an instant cut.
             veh.ApplySlowdown(fallSpeedPenaltyMph * 0.44704f, 0.7f);
             veh.PlayImpactFX(_root.position + Vector3.up * 1.2f, -away, Mathf.Clamp(impactSpeed / 16f, 0.35f, 1.5f));
-            Debug.Log($"Tree hit at {impactSpeed * 3.6f:0} km/h — tree falling (1.7x), smoothing slowdown");
+            Debug.Log($"Tree hit at {impactSpeed * 3.6f:0} km/h — tree falling ({fallRateMultiplier:0.##}x), smoothing slowdown");
         }
 
         void OnTriggerEnter(Collider other)

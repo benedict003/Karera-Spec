@@ -728,7 +728,7 @@ namespace KareraSpec
                     // to actually shove them, they don't slide away early).
                     var trig = go.AddComponent<SphereCollider>();
                     trig.isTrigger = true;
-                    trig.radius = variant.Width * (big ? 0.55f : 0.8f);
+                    trig.radius = variant.Width * (big ? 0.4f : 0.8f);
                     trig.center = new Vector3(0f, variant.Height * 0.45f, 0f);
                     var push = go.AddComponent<RockPush>();
                     push.isBig = big;
@@ -736,6 +736,7 @@ namespace KareraSpec
                         ? 2600f * Mathf.Pow(targetH, 1.5f) // smaller than before but denser/heavier per size
                         : 320f * Mathf.Pow(targetH, 3f) + 25f;
                     push.pushThresholdMps = big ? 9f + targetH * 1.5f : 7f;
+                    push.contactDistance = variant.Width * sc * 0.5f + 2.1f;
                     placedRocks++;
                 }
 
