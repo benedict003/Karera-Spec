@@ -89,25 +89,31 @@ namespace KareraSpec
                     {
                         float carMass = Mathf.Max(_veh.massKg, 1f);
                         float ratio = carMass / (carMass + massKg);
-                        float drag = isBig
-                            ? Mathf.Clamp(spd * ratio * 3f, 0.7f, 5f)
-                            : spd * 0.9f;
-                        // Big rocks are never passable: if the gap closes below
-                        // bumper+rock-radius while actually heading into the
-                        // rock, reposition it ahead of the car this step
-                        // (shoved along, never entered — and never teleported
-                        // sideways on a graze, which would open a pass-through).
-                        float minDist = _rockRadiusWorld + 2.15f;
                         float carSpeed = rb != null ? rb.linearVelocity.magnitude : 0f;
                         bool headOn = carSpeed > 0.1f && Vector3.Dot(rb.linearVelocity, dir) / carSpeed > 0.45f;
-                        if (isBig && dist < minDist && headOn)
+                        if (isBig)
                         {
-                            Vector3 ahead = _veh.transform.position + dir * minDist;
-                            transform.position = new Vector3(ahead.x, transform.position.y, ahead.z);
-                            drag = Mathf.Max(drag, spd * 0.85f);
+                            // Big rocks: only drag when actually heading into
+                            // them (a graze leaves the solid collider to block
+                            // the car — no sideways teleport opening a gap).
+                            // In deep contact match near car speed so the rock
+                            // stays ahead of the bumper: shoved, never entered.
+                            if (headOn)
+                            {
+                                float drag = Mathf.Clamp(spd * ratio * 3f, 0.7f, 5f);
+                                float minDist = _rockRadiusWorld + 2.15f;
+                                if (dist < minDist) drag = Mathf.Max(drag, spd * 0.9f);
+                                _vel = dir * drag;
+                            }
                         }
-                        _vel = dir * drag;
-                        if (_cooldown <= 0f) ApplyHit(_veh, _veh.transform.position);
+                        else
+                        {
+                            _vel = dir * (spd * 0.9f);
+                        }
+                        // Discrete hit (slowdown/FX) only at near-contact range,
+                        // never from the wider drag zone (invisible hits).
+                        if (_cooldown <= 0f && dist < _rockRadiusWorld + 2.3f)
+                            ApplyHit(_veh, _veh.transform.position);
                     }
                     // Below the gate the rock does not move at all: its solid
                     // collider blocks the car (big rocks are never passable,

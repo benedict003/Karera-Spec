@@ -626,7 +626,7 @@ namespace KareraSpec
                 // Wide trigger detects the car before solid contact (smooth pass-through).
                 var trig = colGo.AddComponent<CapsuleCollider>();
                 trig.isTrigger = true;
-                trig.radius = 0.85f;
+                trig.radius = 0.65f; // keep trigger off the asphalt (no invisible hits at the edge)
                 trig.height = 2.8f;
                 trig.center = new Vector3(0f, 0.2f, 0f);
                 var fall = colGo.AddComponent<TreeFall>();
@@ -639,7 +639,7 @@ namespace KareraSpec
             while (sCursor < Profile.Length - 4f)
             {
                 float side = rowIndex % 2 == 0 ? -1f : 1f;
-                AddPine(sCursor, side, 1.7f + R01() * 2.8f, 0.85f + R01() * 0.55f);
+                AddPine(sCursor, side, 2.0f + R01() * 2.8f, 0.85f + R01() * 0.55f);
                 sCursor += 5.2f + R01() * 2.2f;
                 rowIndex++;
             }
@@ -652,7 +652,7 @@ namespace KareraSpec
                 float sc = Profile.Length * ci / cpCount;
                 for (float ds = -20f; ds <= 20f; ds += 3.1f + R01() * 1.2f)
                     foreach (float side in new[] { -1f, 1f })
-                        AddPine(sc + ds, side, 1.6f + R01() * 4.2f, 0.85f + R01() * 0.6f);
+                        AddPine(sc + ds, side, 2.0f + R01() * 4.2f, 0.85f + R01() * 0.6f);
             }
 
             // 3) Corner clusters on bends (heading change over ±12 m): apex cutting
@@ -728,7 +728,7 @@ namespace KareraSpec
                     // to actually shove them, they don't slide away early).
                     var trig = go.AddComponent<SphereCollider>();
                     trig.isTrigger = true;
-                    trig.radius = variant.Width * (big ? 0.4f : 0.8f);
+                    trig.radius = variant.Width * (big ? 0.4f : 0.6f);
                     trig.center = new Vector3(0f, variant.Height * 0.45f, 0f);
                     var push = go.AddComponent<RockPush>();
                     push.isBig = big;
@@ -747,7 +747,7 @@ namespace KareraSpec
                 while (rs < Profile.Length - 5f)
                 {
                     float side = rIdx % 2 == 0 ? -1f : 1f;
-                    AddRock(rs, side, 0.7f + R01() * 1.8f, 0.35f + R01() * 0.55f, false);
+                    AddRock(rs, side, 1.8f + R01() * 1.6f, 0.35f + R01() * 0.55f, false);
                     rs += 6.5f + R01() * 5f;
                     rIdx++;
                 }
