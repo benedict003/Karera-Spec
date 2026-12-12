@@ -79,6 +79,7 @@ namespace KareraSpec
         readonly float[] _visualSpinVel = new float[4];
         float _betaFactor;
         float _betaRawFactor;
+        float _driftSpeed01;
         float _betaLockSmooth;
         float _driftTime;
         float _recoveryFactor;
@@ -167,6 +168,7 @@ namespace KareraSpec
             steerVisSmooth = 0f;
             _betaLockSmooth = 0f;
             _betaRawFactor = 0f;
+            _driftSpeed01 = 0f;
             _driftTime = 0f;
             _recoveryFactor = 0f;
             _handbrakeTapTimer = 0f;
@@ -382,7 +384,16 @@ namespace KareraSpec
             // Filtered slide angle for the steering-lock calculation: raw beta jitters
             // at physics rate, which made the front-wheel yaw target strobe (flutter).
             _betaLockSmooth = Mathf.Lerp(_betaLockSmooth, betaRawDeg, 1f - Mathf.Exp(-12f * Time.fixedDeltaTime));
-            float betaFactorRaw = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
+            // Unified speed dependence for everything drift-related (0 at
+            // donut speeds, 1 at >=30 m/s / 108 km/h). Steady-state drift
+            // physics: rear lateral force demand grows with V^2/R while tyre
+            // force saturates past ~6-12deg slip, so the equilibrium slide
+            // angle deepens with speed — the beta span below widens with
+            // speed (full falloff at ~24deg low-speed, ~34deg at pace).
+            float driftSpeed01 = Mathf.SmoothStep(6f, 30f, speed);
+            _driftSpeed01 = driftSpeed01;
+            float betaSpanRad = Mathf.Lerp(0.30f, 0.48f, driftSpeed01);
+            float betaFactorRaw = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / betaSpanRad);
             _betaRawFactor = betaFactorRaw;
             float betaFactor = 0f;
             if (stabilityOn && !handbrake)
@@ -414,7 +425,7 @@ namespace KareraSpec
             // _betaFactor (0 while handbrake held), so drift initiation is unchanged.
             float betaEscHold = 0f;
             if (handbrake && _handbrakeAmount > 0.65f && stabilityOn)
-                betaEscHold = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f) * 0.6f
+                betaEscHold = betaFactorRaw * 0.6f
                             * Mathf.Clamp01((_handbrakeAmount - 0.65f) / 0.1f);
             // Steering INTO the rotation = donut intent: don't let the plateau
             // damping fight a deliberate donut/drift hold.
@@ -450,7 +461,11 @@ namespace KareraSpec
                 // -20% at normal angles (0.82x, trustier), ramping back to
                 // 1.05x at deep angles (>25deg) where the front tyres must
                 // align with velocity or the catch simply cannot happen.
-                float lockFactor = Mathf.Lerp(0.82f, 1.05f, Mathf.SmoothStep(25f, 40f, _betaLockSmooth));
+                // At pace the base factor rises (0.82->0.92): front slip angle
+                // must track the velocity direction more closely when the
+                // slip velocity is high; low-speed feel stays at 0.82.
+                float lockBase = Mathf.Lerp(0.82f, 0.92f, driftSpeed01);
+                float lockFactor = Mathf.Lerp(lockBase, 1.05f, Mathf.SmoothStep(25f, 40f, _betaLockSmooth));
                 // Deep-angle catch: while countersteering past the normal lock
                 // cap, allow extra lock so the front tyres can actually align
                 // with the velocity direction (beta beyond ~34deg).
@@ -602,7 +617,12 @@ namespace KareraSpec
             // Recovery is therefore driver-limited, not automatic.
             if (stabilityOn && escFactor > 0f)
             {
-                float dampTorque = -rb.angularVelocity.y * 3.2f * escFactor * pushFactor * rb.inertiaTensor.y;
+                // Yaw-damping gain grows with speed (2.6 low -> 3.8 at pace;
+                // exactly the old 3.2 at the mid-speed midpoint): at speed
+                // the same yaw rate carries further, so damping must bite
+                // sooner. The torque cap below still bounds authority.
+                float dampGain = Mathf.Lerp(2.6f, 3.8f, driftSpeed01);
+                float dampTorque = -rb.angularVelocity.y * dampGain * escFactor * pushFactor * rb.inertiaTensor.y;
                 float maxEscTorque = massKg * (2.64f + (_counterSteering ? 1.1f * _recoveryFactor : 0f)); // long-drift recovery boost, still capped
                 dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
                 rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
@@ -619,10 +639,12 @@ namespace KareraSpec
             float assistAmt = Mathf.Max(_handbrakeAmount, _counterSteering ? _recoveryFactor * 0.85f : 0f);
             if (assistAmt > 0.3f && Mathf.Abs(inp.Steer) > 0.05f)
             {
-                // Full authority up to ~40 mph (donuts at 30 mph included),
-                // then a gentle fade so higher-speed drifts stay driver-led —
-                // except a long-drift countersteer catch, which keeps a floor.
-                float sf = speed < 18f ? 1.25f : Mathf.Clamp(1.25f - (speed - 18f) * 0.03f, 0.3f, 1.25f);
+                // Full authority up to ~43 km/h (donuts included), then a
+                // smooth fade to 0.45 by 137 km/h so fast initiation is
+                // tyre/driver-led — except a long-drift countersteer catch,
+                // which keeps a floor. (Replaces the old linear fade that
+                // saturated at 18 m/s.)
+                float sf = Mathf.Lerp(1.25f, 0.45f, Mathf.SmoothStep(12f, 38f, speed));
                 if (_counterSteering && _recoveryFactor > 0.5f) sf = Mathf.Max(sf, 0.65f);
                 // Overshoot guard: at pace, once initiation has reached a big
                 // angle, stop pushing the rotation further (assist fades to
@@ -666,16 +688,32 @@ namespace KareraSpec
                 {
                     // Restore rear grip while catching the slide — stronger
                     // after a long drift (recovery factor armed past ~1s).
-                    float rearLoss = _counterSteering ? Mathf.Lerp(0.10f, 0.02f, _recoveryFactor) : 0.28f;
+                    // Hold loss grows with speed (0.22 low -> 0.34 at pace):
+                    // lateral demand scales with V^2, so a fast drift needs
+                    // more rear falloff to settle at its deeper equilibrium
+                    // angle instead of snapping straight or running wide.
+                    float rearLoss = _counterSteering ? Mathf.Lerp(0.10f, 0.02f, _recoveryFactor)
+                        : Mathf.Lerp(0.22f, 0.34f, _driftSpeed01);
                     sideExt *= 1f - rearLoss * _betaFactor;
+                }
+                // Friction circle / wheel-speed gap: excess rear wheelspin
+                // (slip ratio) consumes lateral capacity. Slip ratio for a
+                // given wheel-speed excess falls as ground speed rises, which
+                // is one reason power-over initiation gets harder at pace.
+                if (i >= 2)
+                {
+                    float rearSpin = Mathf.Clamp01((WheelForwardSlip[i] - 0.15f) / 0.45f);
+                    if (rearSpin > 0f) sideExt *= 1f - 0.22f * rearSpin;
                 }
                 // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),
                 // which is what lets the car rotate and hold a drift angle on momentum.
                 if (i >= 2 && _handbrakeAmount > 0.01f)
                 {
-                    // Rear grip loss: stronger at low/mid speed (donut breakaway
-                    // at ~30 mph), tapering to the controllable 0.34 at pace.
-                    float hbLoss = 0.34f + 0.18f * Mathf.Clamp01(1f - speed / 25f);
+                    // Rear grip loss: strongest at low speed (donut breakaway
+                    // at ~30 mph), easing with speed to 0.32 at pace — a
+                    // locked rear at high speed must not shed so much lateral
+                    // grip that the car rotates past any catchable angle.
+                    float hbLoss = Mathf.Lerp(0.52f, 0.32f, _driftSpeed01);
                     // Catching while still holding the handbrake: let an armed
                     // recovery partially restore rear lateral grip so the
                     // countersteer can actually settle the angle.
