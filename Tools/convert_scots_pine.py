@@ -2,110 +2,61 @@
 
 Run: blender --background --python Tools/convert_scots_pine.py
 
-The source pack (5 tree variants, ~400k tris each, cm units) references an
-external Map/ texture folder that was not in the .rar, so the diffuse+alpha
-textures are synthesized procedurally here (dense needle tufts, streaky bark)
-and embedded into the export. Each variant is flattened (pivot at base,
-~7 m tall), decimated to ~8k tris, loose verts cleaned, and its 5 material
-slots merged to 2 (foliage alpha-cutout + bark) for draw-count efficiency.
+Source: 5 tree variants (~400k tris each, cm units) in
+Downloads/Christmas_Scots+Pine-vray-FBX.rar, with real textures in the
+accompanying Downloads/Map.rar (extracted to the temp scots_pine/Map folder
+next to the FBX). Each variant is flattened (pivot at base, ~7 m tall),
+decimated to ~8k tris, loose verts cleaned, and its 5 original material
+slots kept (3 needle alpha-cutout materials, bark, cap), with diffuse+
+opacity composited into single RGBA textures.
 
 Outputs:
-- Assets/KareraSpec/Resources/Models/pine.fbx (5 variant meshes, textures embedded)
-- Models/pine_textures/{needle,bark}.png (generated sources, for re-exports)
+- Assets/KareraSpec/Resources/Models/pine.fbx (5 variant meshes)
+- Assets/KareraSpec/Resources/Models/{needle,needle2,needle3,cap,bark}.png
+  (Unity binds these by material name at load; the FBX texture references
+  are absolute paths Unity cannot resolve)
+- Models/pine_textures/*.png (same textures, sources)
 """
 import bpy
 import bmesh
 import math
 import os
+import shutil
 import time
 import numpy as np
 from mathutils import Matrix, Vector
 
-SRC = r"C:\Users\benedict\AppData\Local\Temp\opencode\scots_pine\Christmas_Scots Pine-vray.FBX"
+SRC_DIR = r"C:\Users\benedict\AppData\Local\Temp\opencode\scots_pine"
+SRC = os.path.join(SRC_DIR, "Christmas_Scots Pine-vray.FBX")
+MAP_DIR = os.path.join(SRC_DIR, "Map")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FBX_OUT = os.path.join(ROOT, "Assets", "KareraSpec", "Resources", "Models", "pine.fbx")
+RES_DIR = os.path.join(ROOT, "Assets", "KareraSpec", "Resources", "Models")
 TEX_DIR = os.path.join(ROOT, "Models", "pine_textures")
 TARGET_HEIGHT = 7.0
 DECIMATE_RATIO = 0.02
 
 
-def make_needle_image():
-    S = 512
-    rng = np.random.default_rng(1234)
-    col = np.zeros((S, S, 3), dtype=np.float32)
-    cov = np.zeros((S, S), dtype=np.float32)
-    dark = np.array([0.13, 0.27, 0.10], dtype=np.float32)
-    tip = np.array([0.50, 0.70, 0.32], dtype=np.float32)
-
-    def plot(x, y, c):
-        xi, yi = int(x), int(y)
-        for dx in (0, 1):
-            for dy in (0, 1):
-                xx, yy = xi + dx, yi + dy
-                if 0 <= xx < S and 0 <= yy < S:
-                    cov[yy, xx] = 1.0
-                    col[yy, xx] = c
-
-    def needle(x0, y0, ang, length, bright):
-        steps = max(6, int(length / 2))
-        base = dark * bright
-        for i in range(steps):
-            t = i / max(1, steps - 1)
-            x = x0 + math.cos(ang) * length * t
-            y = y0 + math.sin(ang) * length * t
-            c = base + (tip - dark) * (t * bright)
-            plot(x, y, c)
-            if t < 0.55:
-                plot(x + 1, y, c * 0.9)
-
-    # Tuft clusters: radiating needle fans.
-    for _ in range(240):
-        cx, cy = rng.uniform(20, S - 20), rng.uniform(20, S - 20)
-        fan = rng.uniform(0, 2 * math.pi)
-        n = int(rng.integers(12, 24))
-        bright = rng.uniform(0.75, 1.35)
-        for _ in range(n):
-            ang = fan + rng.uniform(-1.1, 1.1)
-            needle(cx, cy, ang, rng.uniform(35, 95), bright)
-    # Sparse filler needles everywhere for density in any UV subregion.
-    for _ in range(900):
-        needle(rng.uniform(0, S), rng.uniform(0, S), rng.uniform(0, 2 * math.pi),
-               rng.uniform(25, 70), rng.uniform(0.6, 1.2))
-
-    img = bpy.data.images.new("PineNeedleTex", S, S, alpha=True)
-    rgba = np.zeros((S, S, 4), dtype=np.float32)
-    rgba[..., :3] = col
-    rgba[..., 3] = cov
-    img.pixels.foreach_set(rgba.ravel().tolist())
-    img.update()
-    return img
+def load_rgba(path):
+    img = bpy.data.images.load(path)
+    w, h = img.size[0], img.size[1]
+    arr = np.array(img.pixels[:], dtype=np.float32).reshape((h, w, 4))
+    return arr, w, h
 
 
-def make_bark_image():
-    S = 512
-    rng = np.random.default_rng(99)
-    xs = np.arange(S, dtype=np.float32)
-    shade = np.full(S, 0.5, dtype=np.float32)
-    for k, amp in ((1, 0.16), (3, 0.12), (7, 0.09), (13, 0.06), (29, 0.035)):
-        shade += amp * np.sin(2 * np.pi * k * xs / S + rng.uniform(0, 6.28))
-    shade = (shade - shade.min()) / (shade.max() - shade.min() + 1e-6)
-    yy = np.arange(S, dtype=np.float32)[:, None]
-    xx = np.tile(xs, (S, 1))
-    v = shade[None, :] * (0.9 + 0.1 * np.sin(yy * 0.13 + xx * 0.02))
-    v += rng.normal(0, 0.035, (S, S)).astype(np.float32)
-    # Dark vertical cracks (drawn on the shade field, x wraps).
-    for _ in range(220):
-        x0 = int(rng.uniform(0, S)); y0 = int(rng.uniform(0, S)); ln = int(rng.integers(15, 80))
-        for j in range(ln):
-            v[(y0 + j) % S, (x0 + int(math.sin(j * 0.3) * 1.5)) % S] -= 0.35
-    v = np.clip(v, 0, 1)
-    dark = np.array([0.23, 0.15, 0.09], dtype=np.float32)
-    light = np.array([0.62, 0.47, 0.33], dtype=np.float32)
-    rgb = dark[None, None, :] + (light - dark)[None, None, :] * v[..., None]
-    rgba = np.zeros((S, S, 4), dtype=np.float32)
-    rgba[..., :3] = rgb
-    rgba[..., 3] = 1.0
-    img = bpy.data.images.new("PineBarkTex", S, S, alpha=True)
+def composite(diffuse_name, opacity_name, out_name):
+    """Diffuse RGB + opacity luminance as alpha -> saved RGBA PNG image."""
+    diff, w, h = load_rgba(os.path.join(MAP_DIR, diffuse_name))
+    alpha = np.ones((h, w), dtype=np.float32)
+    op_path = os.path.join(MAP_DIR, opacity_name) if opacity_name else None
+    if op_path and os.path.exists(op_path):
+        op, ow, oh = load_rgba(op_path)
+        if (ow, oh) == (w, h):
+            alpha = op[..., :3].mean(axis=2)
+    rgba = np.zeros((h, w, 4), dtype=np.float32)
+    rgba[..., :3] = diff[..., :3]
+    rgba[..., 3] = alpha
+    img = bpy.data.images.new(out_name, w, h, alpha=True)
     img.pixels.foreach_set(rgba.ravel().tolist())
     img.update()
     return img
@@ -156,19 +107,35 @@ def tri_count(ob):
 
 
 os.makedirs(TEX_DIR, exist_ok=True)
-os.makedirs(os.path.dirname(FBX_OUT), exist_ok=True)
+os.makedirs(RES_DIR, exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=SRC)
 
-# Textures/materials after the factory reset (it would wipe them otherwise).
-needle_img = make_needle_image()
-bark_img = make_bark_image()
-save_image(needle_img, os.path.join(TEX_DIR, "needle.png"))
-save_image(bark_img, os.path.join(TEX_DIR, "bark.png"))
+# Real textures from Map.rar: diffuse + opacity composited to RGBA.
+tex_specs = {
+    "needle":  ("ChristmasScotsPineNeedle.jpg", "ChristmasScotsPineNeedle_Opacity.jpg"),
+    "needle2": ("ChristmasScotchPineNeedle2.jpg", "ChristmasScotchPineNeedle2_Opacity.jpg"),
+    "needle3": ("ChristmasScotchPineNeedle3.jpg", "ChristmasScotchPineNeedle3_Opacity.jpg"),
+    "cap":     ("Cap_01.jpg", "Cap_01_Opacity.jpg"),
+    "bark":    ("ChristmasScotsPineBark.jpg", None),
+}
+images = {}
+for key, (diff, op) in tex_specs.items():
+    img = composite(diff, op, f"PineTex_{key}")
+    images[key] = img
+    save_image(img, os.path.join(TEX_DIR, f"{key}.png"))
+    shutil.copyfile(os.path.join(TEX_DIR, f"{key}.png"), os.path.join(RES_DIR, f"{key}.png"))
 
-fol_mat = make_material("PineFoliage", needle_img, alpha_clip=True)
-bark_mat = make_material("PineBark", bark_img, alpha_clip=False)
+# Materials keep the original slot names so Unity-side name binding works.
+mat_by_src = {
+    "ChristmasScotsPineNeedle_Mat": make_material("ChristmasScotsPineNeedle_Mat", images["needle"], True),
+    "ChristmasScotchPineNeedle2_Mat": make_material("ChristmasScotchPineNeedle2_Mat", images["needle2"], True),
+    "ChristmasScotchPineNeedle3_Mat": make_material("ChristmasScotchPineNeedle3_Mat", images["needle3"], True),
+    "Cap_01_Mat": make_material("Cap_01_Mat", images["cap"], True),
+    "ChristmasScotsPineBark_Mat": make_material("ChristmasScotsPineBark_Mat", images["bark"], False),
+}
+fallback_mat = mat_by_src["ChristmasScotsPineBark_Mat"]
 
 trees = [o for o in bpy.data.objects if o.type == "MESH"]
 print(f"FOUND trees: {[t.name for t in trees]}")
@@ -176,13 +143,10 @@ for idx, ob in enumerate(trees, 1):
     t0 = time.time()
     me = ob.data
     src_names = [m.name if m else "" for m in me.materials]
-    # Remap slots -> 0 foliage (needle*), 1 bark (bark/cap/other).
-    for poly in me.polygons:
-        src = src_names[poly.material_index] if poly.material_index < len(src_names) else ""
-        poly.material_index = 1 if ("Bark" in src or "Cap" in src) else 0
+    # Reassign slots (same order) to our textured materials by original name.
     me.materials.clear()
-    me.materials.append(fol_mat)
-    me.materials.append(bark_mat)
+    for name in src_names:
+        me.materials.append(mat_by_src.get(name, fallback_mat))
 
     mn, mx = world_bounds(ob)
     height = max(mx.z - mn.z, 0.01)

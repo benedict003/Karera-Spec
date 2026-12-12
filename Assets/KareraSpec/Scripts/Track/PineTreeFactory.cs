@@ -53,9 +53,14 @@ namespace KareraSpec
             if (prefab == null) return null;
             // The FBX references textures by absolute path (not embedded), which Unity
             // can't resolve — bind the shipped texture assets explicitly by material name.
-            var needleTex = Resources.Load<Texture2D>("Models/needle");
-            var barkTex = Resources.Load<Texture2D>("Models/bark");
-            if (barkTex != null) barkTex.wrapMode = TextureWrapMode.Repeat; // bark UVs tile
+            var tex = new Dictionary<string, Texture2D>();
+            foreach (var key in new[] { "needle", "needle2", "needle3", "cap", "bark" })
+            {
+                var t = Resources.Load<Texture2D>($"Models/{key}");
+                if (t != null) tex[key] = t;
+            }
+            if (tex.TryGetValue("bark", out var barkTex))
+                barkTex.wrapMode = TextureWrapMode.Repeat; // bark UVs tile
             var fixedMats = new HashSet<Material>();
             var list = new List<PineVariant>();
             foreach (var mf in prefab.GetComponentsInChildren<MeshFilter>(true))
@@ -63,7 +68,7 @@ namespace KareraSpec
                 var rend = mf.GetComponent<MeshRenderer>();
                 if (rend == null || mf.sharedMesh == null) continue;
                 var mats = rend.sharedMaterials;
-                foreach (var m in mats) FixMaterial(m, fixedMats, needleTex, barkTex);
+                foreach (var m in mats) FixMaterial(m, fixedMats, tex);
                 list.Add(new PineVariant
                 {
                     Height = 7f,
@@ -75,21 +80,25 @@ namespace KareraSpec
             return list.Count > 0 ? list.ToArray() : null;
         }
 
-        static void FixMaterial(Material m, HashSet<Material> seen, Texture2D needleTex, Texture2D barkTex)
+        static void FixMaterial(Material m, HashSet<Material> seen, Dictionary<string, Texture2D> tex)
         {
             if (m == null || !seen.Add(m)) return;
             m.enableInstancing = true; // perf: hundreds of trees, one batch state
-            bool foliage = m.name.IndexOf("Foliage") >= 0 || m.name.IndexOf("Needle") >= 0;
-            if (foliage)
+            string n = m.name;
+            Texture2D t = null;
+            bool alphaClip = false;
+            if (n.IndexOf("Needle3") >= 0) { t = tex.TryGetValue("needle3", out var v3) ? v3 : null; alphaClip = true; }
+            else if (n.IndexOf("Needle2") >= 0) { t = tex.TryGetValue("needle2", out var v2) ? v2 : null; alphaClip = true; }
+            else if (n.IndexOf("Needle") >= 0 || n.IndexOf("Foliage") >= 0) { t = tex.TryGetValue("needle", out var v1) ? v1 : null; alphaClip = true; }
+            else if (n.IndexOf("Cap") >= 0) { t = tex.TryGetValue("cap", out var vc) ? vc : null; alphaClip = true; }
+            else if (n.IndexOf("Bark") >= 0) { t = tex.TryGetValue("bark", out var vb) ? vb : null; }
+            if (t != null) m.mainTexture = t;
+            if (alphaClip)
             {
-                if (needleTex != null) m.mainTexture = needleTex;
-                // Alpha-cutout needle cards.
                 m.EnableKeyword("_ALPHATEST_ON");
-                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.38f);
+                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.35f);
                 m.renderQueue = 2450;
             }
-            if (m.name.IndexOf("Bark") >= 0 && barkTex != null)
-                m.mainTexture = barkTex;
         }
 
         static Mesh BuildMesh(string name, List<Vector3> verts)
