@@ -260,7 +260,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildSceneryRoads(def, pal); }
+            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -717,6 +717,175 @@ namespace KareraSpec
             Debug.Log($"TrackBuilder: street props on {def.id}: {lamps} lamps, {signs} signs, {cones} cones, {scatter} nature scatter");
         }
 
+        // Parked vehicles for lively streets: Kenney Car Kit cars/vans/trucks
+        // parked along village edges (bounds-measured, real target heights),
+        // procedural motorcycles/tricycles (2.1 m long, tricycle 2.3 m wide
+        // with sidecar), and parked jeepneys at hub/Burgos/Santo Domingo.
+        // All registered with the distance culler; colliders on.
+        void BuildParkedVehicles(TrackDef def)
+        {
+            var group = new GameObject("ParkedVehicles");
+            group.transform.SetParent(Root.transform, false);
+            var rng = new System.Random(def.propSeed + 31337);
+            float R01() => (float)rng.NextDouble();
+            var matCache = new Dictionary<Color, Material>();
+            Material M(Color c)
+            {
+                if (!matCache.TryGetValue(c, out var m)) { m = Mat(c); matCache[c] = m; }
+                return m;
+            }
+
+            // --- Cars/vans/trucks along village segments ---
+            var carDefs = new (string name, float targetH)[]
+            {
+                ("sedan", 1.45f), ("suv", 1.75f), ("van", 1.95f),
+                ("truck", 2.6f), ("delivery", 2.3f), ("hatchback-sports", 1.45f),
+            };
+            var carPrefabs = new List<(GameObject prefab, float targetH)>();
+            foreach (var (n, th) in carDefs)
+            {
+                var p = Resources.Load<GameObject>("Models/Props/" + n);
+                if (p == null) { Debug.LogWarning($"TrackBuilder: vehicle prefab missing Props/{n}"); continue; }
+                foreach (var r in p.GetComponentsInChildren<Renderer>(true))
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null) m.enableInstancing = true;
+                carPrefabs.Add((p, th));
+            }
+            var clusters = new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
+            int cars = 0;
+            if (carPrefabs.Count > 0)
+            {
+                foreach (var (f0, f1) in clusters)
+                {
+                    for (float s = f0 * Profile.Length + 25f; s < f1 * Profile.Length; s += 34f + R01() * 30f)
+                    {
+                        if (R01() < 0.3f) continue;
+                        float side = R01() < 0.5f ? -1f : 1f;
+                        var f = Profile.FrameAt(Profile.Wrap(s));
+                        float lat = side * (f.HalfWidth + 2.0f + R01() * 0.9f);
+                        Vector3 pos = f.Position + f.Right * lat;
+                        pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.05f;
+                        var (prefab, th) = carPrefabs[rng.Next(carPrefabs.Count)];
+                        float yaw = f.HeadingRad * Mathf.Rad2Deg + (R01() < 0.85f ? 0f : 180f) + (R01() - 0.5f) * 6f;
+                        if (PlaceProp(prefab, group.transform, pos, yaw, th, true, false) != null) cars++;
+                    }
+                }
+            }
+
+            // --- Procedural motorcycles / tricycles (real size ~2.1 m) ---
+            GameObject Wheel(Transform parent, Vector3 pos, float diam, float thick, Color c)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                go.name = "Wheel";
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = pos;
+                go.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                go.transform.localScale = new Vector3(diam, thick, diam);
+                go.GetComponent<MeshRenderer>().sharedMaterial = M(c);
+                var col = go.GetComponent<Collider>(); if (col != null) Destroy(col);
+                return go;
+            }
+            GameObject Part(Transform parent, string name, PrimitiveType type, Vector3 localPos, Vector3 scale, Color c, Quaternion? rot = null)
+            {
+                var go = GameObject.CreatePrimitive(type);
+                go.name = name;
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = localPos;
+                if (rot != null) go.transform.localRotation = rot.Value;
+                go.transform.localScale = scale;
+                go.GetComponent<MeshRenderer>().sharedMaterial = M(c);
+                var col = go.GetComponent<Collider>(); if (col != null) Destroy(col);
+                return go;
+            }
+            var tireC = new Color(0.10f, 0.10f, 0.11f);
+            var hubC = new Color(0.62f, 0.64f, 0.66f);
+            var darkC = new Color(0.16f, 0.16f, 0.18f);
+            var bikeColors = new[]
+            {
+                new Color(0.75f, 0.2f, 0.18f), new Color(0.18f, 0.3f, 0.75f),
+                new Color(0.15f, 0.15f, 0.16f), new Color(0.2f, 0.55f, 0.3f),
+                new Color(0.85f, 0.7f, 0.15f),
+            };
+            int bikes = 0;
+            foreach (var (f0, f1) in clusters)
+            {
+                for (float s = f0 * Profile.Length + 18f; s < f1 * Profile.Length; s += 24f + R01() * 14f)
+                {
+                    if (R01() < 0.45f) continue;
+                    float side = R01() < 0.5f ? -1f : 1f;
+                    var f = Profile.FrameAt(Profile.Wrap(s));
+                    float lat = side * (f.HalfWidth + 1.3f + R01() * 1.3f);
+                    Vector3 pos = f.Position + f.Right * lat;
+                    pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.03f;
+                    bool trike = R01() < 0.3f;
+                    var root = new GameObject(trike ? "Tricycle" : "Motorcycle");
+                    root.transform.SetParent(group.transform, false);
+                    root.transform.position = pos;
+                    float yaw = f.HeadingRad * Mathf.Rad2Deg + (R01() < 0.5f ? 0f : 180f) + (R01() - 0.5f) * 10f;
+                    root.transform.rotation = Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(0f, 0f, trike ? 0f : (R01() < 0.6f ? 7f : -7f));
+                    var bc = root.AddComponent<BoxCollider>();
+                    bc.size = new Vector3(trike ? 2.3f : 0.6f, 1.25f, 2.15f);
+                    bc.center = new Vector3(trike ? 0.45f : 0f, 0.62f, 0f);
+                    var bodyC = bikeColors[rng.Next(bikeColors.Length)];
+                    Wheel(root.transform, new Vector3(0f, 0.31f, 0.85f), 0.62f, 0.10f, tireC);
+                    Wheel(root.transform, new Vector3(0f, 0.31f, -0.75f), 0.62f, 0.10f, tireC);
+                    Wheel(root.transform, new Vector3(0f, 0.31f, 0.85f), 0.30f, 0.13f, hubC);
+                    Wheel(root.transform, new Vector3(0f, 0.31f, -0.75f), 0.30f, 0.13f, hubC);
+                    Part(root.transform, "Frame", PrimitiveType.Cube, new Vector3(0f, 0.62f, -0.1f), new Vector3(0.26f, 0.34f, 1.35f), bodyC);
+                    Part(root.transform, "Seat", PrimitiveType.Cube, new Vector3(0f, 0.84f, -0.3f), new Vector3(0.3f, 0.16f, 0.85f), darkC);
+                    Part(root.transform, "Fork", PrimitiveType.Cube, new Vector3(0f, 0.72f, 0.72f), new Vector3(0.08f, 0.9f, 0.08f), hubC, Quaternion.Euler(-28f, 0f, 0f));
+                    Part(root.transform, "Handlebar", PrimitiveType.Cylinder, new Vector3(0f, 1.08f, 0.58f), new Vector3(0.07f, 0.58f, 0.07f), darkC, Quaternion.Euler(0f, 0f, 90f));
+                    Part(root.transform, "Headlight", PrimitiveType.Sphere, new Vector3(0f, 0.95f, 0.9f), new Vector3(0.17f, 0.17f, 0.17f), new Color(0.9f, 0.85f, 0.6f));
+                    Part(root.transform, "Exhaust", PrimitiveType.Cylinder, new Vector3(0.19f, 0.32f, -0.4f), new Vector3(0.09f, 0.85f, 0.09f), hubC, Quaternion.Euler(90f, 0f, 0f));
+                    if (trike)
+                    {
+                        Part(root.transform, "SidecarBody", PrimitiveType.Cube, new Vector3(0.95f, 0.62f, -0.25f), new Vector3(0.95f, 0.8f, 1.5f), bodyC);
+                        Wheel(root.transform, new Vector3(1.15f, 0.28f, -0.5f), 0.55f, 0.09f, tireC);
+                        foreach (var px in new[] { 0.62f, 1.28f })
+                            foreach (var pz in new[] { -0.85f, 0.35f })
+                                Part(root.transform, "CanopyPost", PrimitiveType.Cylinder, new Vector3(px, 1.5f, pz), new Vector3(0.07f, 1.05f, 0.07f), hubC);
+                        Part(root.transform, "Canopy", PrimitiveType.Cube, new Vector3(0.95f, 2.05f, -0.25f), new Vector3(1.25f, 0.08f, 1.8f), new Color(0.85f, 0.83f, 0.78f));
+                    }
+                    _houseRoots.Add(root.transform);
+                    bikes++;
+                }
+            }
+
+            // --- Parked jeepneys (hub / Burgos / Santo Domingo) ---
+            int jeeps = 0;
+            var jeepSpots = new[] { (60f, 1f), (Profile.Length * 0.50f, -1f), (Profile.Length * 0.87f, 1f) };
+            var jeepColors = new[] { new Color(0.75f, 0.25f, 0.18f), new Color(0.18f, 0.35f, 0.75f), new Color(0.85f, 0.65f, 0.15f) };
+            for (int ji = 0; ji < jeepSpots.Length; ji++)
+            {
+                var (js, jside) = jeepSpots[ji];
+                var f = Profile.FrameAt(Profile.Wrap(js));
+                float lat = jside * (f.HalfWidth + 3.4f);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, Profile.Wrap(js)) - 0.03f;
+                var root = new GameObject("Jeepney");
+                root.transform.SetParent(group.transform, false);
+                root.transform.position = pos;
+                root.transform.rotation = Quaternion.Euler(0f, f.HeadingRad * Mathf.Rad2Deg + (jside > 0 ? 180f : 0f), 0f);
+                var bc = root.AddComponent<BoxCollider>();
+                bc.size = new Vector3(2.4f, 2.2f, 7.2f);
+                bc.center = new Vector3(0f, 1.1f, 0f);
+                var jc = jeepColors[ji % jeepColors.Length];
+                var chrome = new Color(0.72f, 0.74f, 0.76f);
+                Part(root.transform, "JeepBody", PrimitiveType.Cube, new Vector3(0f, 1.3f, -0.4f), new Vector3(2.3f, 1.5f, 5.6f), jc);
+                Part(root.transform, "JeepHood", PrimitiveType.Cube, new Vector3(0f, 1.0f, 3.1f), new Vector3(2.2f, 0.9f, 1.5f), chrome);
+                Part(root.transform, "JeepRoof", PrimitiveType.Cube, new Vector3(0f, 2.12f, -0.4f), new Vector3(2.5f, 0.15f, 6.0f), new Color(0.92f, 0.92f, 0.9f));
+                Part(root.transform, "JeepWindowsL", PrimitiveType.Cube, new Vector3(-1.16f, 1.6f, -0.4f), new Vector3(0.06f, 0.55f, 4.8f), darkC);
+                Part(root.transform, "JeepWindowsR", PrimitiveType.Cube, new Vector3(1.16f, 1.6f, -0.4f), new Vector3(0.06f, 0.55f, 4.8f), darkC);
+                Part(root.transform, "JeepSign", PrimitiveType.Cube, new Vector3(0f, 2.45f, 2.4f), new Vector3(1.7f, 0.42f, 0.08f), new Color(0.9f, 0.85f, 0.6f));
+                foreach (var wx in new[] { -1.05f, 1.05f })
+                    foreach (var wz in new[] { -2.2f, 2.3f })
+                        Wheel(root.transform, new Vector3(wx, 0.42f, wz), 0.84f, 0.3f, tireC);
+                _houseRoots.Add(root.transform);
+                jeeps++;
+            }
+            Debug.Log($"TrackBuilder: parked vehicles on {def.id}: {cars} cars, {bikes} motorcycles/tricycles, {jeeps} jeepneys");
+        }
+
         Material RoadMaterial(PaletteDef pal)
         {
             var roadMat = Mat(pal.Road(), true);
@@ -814,7 +983,7 @@ namespace KareraSpec
                         float cs = bestI * Profile.Ds;
                         var f = Profile.FrameAt(cs);
                         float latOff = Vector3.Dot(f.Right, wp - f.Position);
-                        return TerrainHeightAt(f, latOff, cs) + 0.04f;
+                        return TerrainHeightAt(f, latOff, cs) + 0.015f;
                     }
                     foreach (var road in data.roads)
                     {
