@@ -78,6 +78,7 @@ namespace KareraSpec
         readonly float[] _visualSteer = new float[4];
         readonly float[] _visualSpinVel = new float[4];
         float _betaFactor;
+        float _betaRawFactor;
         float _betaLockSmooth;
         float _driftTime;
         float _recoveryFactor;
@@ -165,6 +166,7 @@ namespace KareraSpec
             _pendingShift = 0;
             steerVisSmooth = 0f;
             _betaLockSmooth = 0f;
+            _betaRawFactor = 0f;
             _driftTime = 0f;
             _recoveryFactor = 0f;
             _handbrakeTapTimer = 0f;
@@ -380,19 +382,28 @@ namespace KareraSpec
             // Filtered slide angle for the steering-lock calculation: raw beta jitters
             // at physics rate, which made the front-wheel yaw target strobe (flutter).
             _betaLockSmooth = Mathf.Lerp(_betaLockSmooth, betaRawDeg, 1f - Mathf.Exp(-12f * Time.fixedDeltaTime));
+            float betaFactorRaw = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
+            _betaRawFactor = betaFactorRaw;
             float betaFactor = 0f;
             if (stabilityOn && !handbrake)
-                betaFactor = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / 0.35f);
+                betaFactor = betaFactorRaw;
             _betaFactor = betaFactor;
             _counterSteering = inp.Steer * rb.angularVelocity.y < -0.05f;
             // Long-drift recovery arming: sustained slide past ~0.8s arms it,
             // full by 1.2s; it only pays out while countersteering (driver-led).
             // Factor itself moves smoothly (fast attack, gentle release) so
             // assists don't snap off mid-catch and pendulum the car.
-            if (betaRawDeg > 12f) _driftTime += Time.fixedDeltaTime;
+            // Fast/deep fast-track: at pace in a deep angle with high yaw the
+            // catch window is well under 0.8s, so drift time accrues up to 3x
+            // faster there (arms in ~0.3-0.4s); normal slides keep 0.8-1.2s.
+            float yawAbs = Mathf.Abs(rb.angularVelocity.y);
+            float severity = Mathf.SmoothStep(20f, 35f, betaRawDeg)
+                           * Mathf.SmoothStep(14f, 22f, speed)
+                           * Mathf.SmoothStep(0.45f, 0.95f, yawAbs);
+            if (betaRawDeg > 12f) _driftTime += Time.fixedDeltaTime * (1f + 2f * severity);
             else if (betaRawDeg < 8f) _driftTime = 0f;
             float recTarget = Mathf.Clamp01((_driftTime - 0.8f) / 0.4f);
-            float recRate = recTarget > _recoveryFactor ? 2.5f : 1.2f;
+            float recRate = recTarget > _recoveryFactor ? (severity > 0.5f ? 5f : 2.5f) : 1.2f;
             _recoveryFactor = Mathf.MoveTowards(_recoveryFactor, recTarget, recRate * Time.fixedDeltaTime);
             // ESC grace window just after handbrake release so countersteering can recover the slide.
             if (handbrake) _handbrakeTimer = 1.2f;
@@ -409,8 +420,12 @@ namespace KareraSpec
             // damping fight a deliberate donut/drift hold.
             if (inp.Steer * rb.angularVelocity.y > 0.05f) betaEscHold *= 0.25f;
             float escBase = Mathf.Max(betaFactor, betaEscHold);
-            float escFactor = _handbrakeTimer > 0f ? escBase * 0.35f : escBase;
-            if (_counterSteering) escFactor *= 0.5f; // driver is actively catching it — assists step back
+            // Grace after handbrake release is normally gentle (0.35x), but a
+            // long-drift recovery in progress gets near-full damping back —
+            // at speed in a deep angle the gentle grace couldn't catch it.
+            float grace = (_counterSteering && _recoveryFactor > 0.5f) ? 0.85f : 0.35f;
+            float escFactor = _handbrakeTimer > 0f ? escBase * grace : escBase;
+            if (_counterSteering) escFactor *= 0.5f * (1f + 1.2f * _recoveryFactor); // step back normally; long-drift catch gets it back
             // Forza-style throttle tap while countersteering: brief W pulses push the car
             // straight (longitudinal drive force aligns velocity with heading). The push
             // is strongest on the tap and decays over ~0.8 s of continuous throttle, so
@@ -418,7 +433,7 @@ namespace KareraSpec
             bool counterThrottlePush = _counterSteering && throttle > 0.1f && betaRawDeg > 12f;
             if (counterThrottlePush) _counterPushTimer += Time.fixedDeltaTime;
             else _counterPushTimer = Mathf.Max(0f, _counterPushTimer - Time.fixedDeltaTime * 3f);
-            counterThrottlePush = counterThrottlePush && _counterPushTimer < 0.8f;
+            counterThrottlePush = counterThrottlePush && (_counterPushTimer < 0.8f || _recoveryFactor > 0.5f);
             float pushFactor = counterThrottlePush ? 1f + 0.8f * Mathf.Exp(-_counterPushTimer / 0.8f) : 1f;
 
             // Speed-sensitive steering lock (falls off fast) + Ackermann split.
@@ -432,7 +447,16 @@ namespace KareraSpec
             float betaRamp = Mathf.SmoothStep(10f, 18f, _betaLockSmooth);
             if (betaRamp > 0f)
             {
-                float betaLock = Mathf.Min(config.maxSteerLowDeg, _betaLockSmooth * 0.82f); // -20% slide-steering sensitivity (trustier countersteer)
+                // -20% at normal angles (0.82x, trustier), ramping back to
+                // 1.05x at deep angles (>25deg) where the front tyres must
+                // align with velocity or the catch simply cannot happen.
+                float lockFactor = Mathf.Lerp(0.82f, 1.05f, Mathf.SmoothStep(25f, 40f, _betaLockSmooth));
+                // Deep-angle catch: while countersteering past the normal lock
+                // cap, allow extra lock so the front tyres can actually align
+                // with the velocity direction (beta beyond ~34deg).
+                float betaCap = config.maxSteerLowDeg;
+                if (_counterSteering) betaCap += 12f * Mathf.SmoothStep(34f, 48f, _betaLockSmooth);
+                float betaLock = Mathf.Min(betaCap, _betaLockSmooth * lockFactor);
                 lockDeg = Mathf.Max(lockDeg, Mathf.Lerp(lockDeg, betaLock, betaRamp));
             }
             _lockSmooth = _lockSmooth < 0f ? lockDeg
@@ -589,12 +613,26 @@ namespace KareraSpec
             // the locked rears — strongest at low speed (donuts from a
             // standstill or slow drift), fading at pace so fast drifts and
             // held-handbrake control stay driver-led, not assist-led.
-            if (_handbrakeAmount > 0.3f && Mathf.Abs(inp.Steer) > 0.05f)
+            // Assist source: handbrake bite for initiation, or armed recovery
+            // while countersteering (keeps helping just after release, when
+            // fast deep-angle catches actually happen).
+            float assistAmt = Mathf.Max(_handbrakeAmount, _counterSteering ? _recoveryFactor * 0.85f : 0f);
+            if (assistAmt > 0.3f && Mathf.Abs(inp.Steer) > 0.05f)
             {
                 // Full authority up to ~40 mph (donuts at 30 mph included),
-                // then a gentle fade so higher-speed drifts stay driver-led.
+                // then a gentle fade so higher-speed drifts stay driver-led —
+                // except a long-drift countersteer catch, which keeps a floor.
                 float sf = speed < 18f ? 1.25f : Mathf.Clamp(1.25f - (speed - 18f) * 0.03f, 0.3f, 1.25f);
-                float tq = inp.Steer * _handbrakeAmount * sf * massKg * 1.35f;
+                if (_counterSteering && _recoveryFactor > 0.5f) sf = Mathf.Max(sf, 0.65f);
+                // Overshoot guard: at pace, once initiation has reached a big
+                // angle, stop pushing the rotation further (assist fades to
+                // 25% by 40deg) — untapered assist spun fast flicks past any
+                // catchable yaw. Low-speed donuts (<18 m/s) are exempt, and
+                // countersteer catches are never tapered.
+                float tqFactor = 1f;
+                if (inp.Steer * rb.angularVelocity.y > 0.05f && speed >= 18f)
+                    tqFactor = 1f - 0.75f * Mathf.SmoothStep(25f, 40f, betaRawDeg);
+                float tq = inp.Steer * assistAmt * sf * massKg * 1.35f * tqFactor;
                 tq = Mathf.Clamp(tq, -massKg * 2.6f, massKg * 2.6f);
                 rb.AddTorque(new Vector3(0f, tq, 0f), ForceMode.Force);
             }
@@ -620,7 +658,7 @@ namespace KareraSpec
                 // Sqrt curve = tire load sensitivity (grip gains diminish with
                 // load), so most of the benefit arrives early in the window.
                 if (i < 2 && _counterSteering)
-                    sideExt *= 1f + 0.35f * Mathf.Sqrt(_recoveryFactor);
+                    sideExt *= 1f + 0.35f * Mathf.Sqrt(_recoveryFactor) * (0.7f + 0.6f * Mathf.Max(_betaFactor, _betaRawFactor));
                 // Drift shaping: as slide angle builds, rear lateral grip falls off
                 // progressively so the car holds a controllable angle (and recovers
                 // smoothly as beta drops) instead of snapping grip on/off.
@@ -638,6 +676,10 @@ namespace KareraSpec
                     // Rear grip loss: stronger at low/mid speed (donut breakaway
                     // at ~30 mph), tapering to the controllable 0.34 at pace.
                     float hbLoss = 0.34f + 0.18f * Mathf.Clamp01(1f - speed / 25f);
+                    // Catching while still holding the handbrake: let an armed
+                    // recovery partially restore rear lateral grip so the
+                    // countersteer can actually settle the angle.
+                    if (_counterSteering) hbLoss *= 1f - 0.45f * _recoveryFactor;
                     sideExt *= 1f - hbLoss * _handbrakeAmount;
                 }
                 var sc = wc.sidewaysFriction;
