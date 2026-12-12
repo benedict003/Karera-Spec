@@ -743,6 +743,20 @@ namespace KareraSpec
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;
+                // +20% side slip while drifting: stretch the sideways slip
+                // axis by up to 1.2x (scaled by drift intensity — slide
+                // factor, or handbrake bite for the rear) so the tyre needs
+                // ~20% more slip velocity for the same lateral force and
+                // the car slides further sideways. Zero outside a drift,
+                // so normal cornering/launch curves are unchanged.
+                // (Forza-style rationale: a multi-point contact patch slips
+                // progressively across its width, widening the effective
+                // force-vs-slip curve — this stretches our single-point
+                // WheelCollider curve the same way.)
+                float slipIntensity = i >= 2 ? Mathf.Max(_betaRawFactor, _handbrakeAmount) : _betaRawFactor;
+                float slipScale = 1f + 0.20f * slipIntensity;
+                sc.extremumSlip = config.peakSlipRad * slipScale;
+                sc.asymptoteSlip = (config.peakSlipRad + 0.45f) * slipScale;
                 wc.sidewaysFriction = sc;
             }
         }
