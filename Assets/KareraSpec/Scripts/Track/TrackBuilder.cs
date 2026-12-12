@@ -735,23 +735,10 @@ namespace KareraSpec
                     push.massKg = big
                         ? 2600f * Mathf.Pow(targetH, 1.5f) // smaller than before but denser/heavier per size
                         : 320f * Mathf.Pow(targetH, 3f) + 25f;
-                    // Below 40 km/h (11.1 m/s) rocks are solid: the car stops
-                    // against them instead of passing through/over.
-                    push.pushThresholdMps = big ? Mathf.Max(11.1f, 9f + targetH * 1.5f) : 11.1f;
+                    // Small rocks: previous behaviour (25 km/h gate, easy shove,
+                    // no blocker wall). Big rocks: gate >=40 km/h and solid.
+                    push.pushThresholdMps = big ? Mathf.Max(11.1f, 9f + targetH * 1.5f) : 7f;
                     push.contactDistance = variant.Width * sc * 0.5f + 2.1f;
-                    if (!big)
-                    {
-                        // Low-profile blocker: small rocks sit below chassis
-                        // height, so without this the car rolls over/through
-                        // them at low speed. World-sized via inverse child scale.
-                        var blockerGo = new GameObject("Blocker");
-                        blockerGo.transform.SetParent(go.transform, false);
-                        blockerGo.transform.localScale = Vector3.one / sc;
-                        blockerGo.transform.localPosition = new Vector3(0f, 0.45f / sc, 0f);
-                        var bc = blockerGo.AddComponent<BoxCollider>();
-                        float fw = Mathf.Max(variant.Width * sc * 0.85f, 0.35f);
-                        bc.size = new Vector3(fw, 0.9f, fw);
-                    }
                     placedRocks++;
                 }
 
@@ -760,7 +747,7 @@ namespace KareraSpec
                 while (rs < Profile.Length - 5f)
                 {
                     float side = rIdx % 2 == 0 ? -1f : 1f;
-                    AddRock(rs, side, 0.7f + R01() * 1.8f, 0.5f + R01() * 0.45f, false);
+                    AddRock(rs, side, 0.7f + R01() * 1.8f, 0.35f + R01() * 0.55f, false);
                     rs += 6.5f + R01() * 5f;
                     rIdx++;
                 }
