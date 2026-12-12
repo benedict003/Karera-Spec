@@ -743,6 +743,19 @@ namespace KareraSpec
                 var sc = wc.sidewaysFriction;
                 sc.extremumValue = sideExt;
                 sc.asymptoteValue = 0.62f * sideExt;
+                // Rear slip +20% while the handbrake is held: stretch the
+                // rear sideways slip axis (normalized to the 0.75 plateau,
+                // so any sustained hold gets the full +20%) so the back
+                // tyres need ~20% more slip velocity for the same lateral
+                // force — the rear slides further and the car yaws more.
+                // Front tyres unchanged; fades back to 1.0 within ~0.3s of
+                // release as the handbrake amount decays.
+                if (i >= 2)
+                {
+                    float rearSlipScale = 1f + 0.20f * Mathf.Clamp01(_handbrakeAmount / 0.75f);
+                    sc.extremumSlip = config.peakSlipRad * rearSlipScale;
+                    sc.asymptoteSlip = (config.peakSlipRad + 0.45f) * rearSlipScale;
+                }
                 wc.sidewaysFriction = sc;
             }
         }
