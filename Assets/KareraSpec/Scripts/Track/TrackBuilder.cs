@@ -15,6 +15,7 @@ namespace KareraSpec
         public float Curvature;
         public float HalfWidth;
         public float Slope;       // rise/run along track
+        public float BankSlope;   // superelevation rise/run across the road (signed)
     }
 
     /// <summary>
@@ -62,6 +63,11 @@ namespace KareraSpec
             var (pos, heading, curv, hw) = Sample(s);
             var ahead = Sample(s + 5f).pos;
             var behind = Sample(s - 5f).pos;
+            // Superelevation (banking): slope from heading change over a
+            // +-12 m window (transition developed before the apex, AASHTO
+            // style), capped at 8% rural maximum.
+            float bankCurv = WrapAngle(Sample(s + 12f).heading - Sample(s - 12f).heading) / 24f;
+            float bankSlope = Mathf.Clamp(bankCurv * 2.0f, -0.08f, 0.08f);
             return new TrackFrame
             {
                 Position = pos,
@@ -72,6 +78,7 @@ namespace KareraSpec
                 Curvature = curv,
                 HalfWidth = hw,
                 Slope = (ahead.y - behind.y) / 10f,
+                BankSlope = bankSlope,
             };
         }
 
@@ -254,7 +261,10 @@ namespace KareraSpec
 
         Vector3 P(TrackFrame f, float offsetTimesHw, float yOff)
         {
-            return f.Position + f.Right * (offsetTimesHw * f.HalfWidth) + Vector3.up * yOff;
+            float off = offsetTimesHw * f.HalfWidth;
+            // Banked (superelevated) cross-section: outside of the bend rises
+            // by BankSlope per metre across the road.
+            return f.Position + f.Right * off + Vector3.up * (yOff - off * f.BankSlope);
         }
 
         // Quad corners in perimeter order p0(Ai) p1(Anext) p2(Bnext) p3(Bi) -> upward normal.
@@ -631,9 +641,17 @@ namespace KareraSpec
             float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
             float t = Mathf.Clamp01(d / 70f);
             float smooth = t * t * (3f - 2f * t);
-            float y = Mathf.Lerp(f.Position.y, GroundBaseY + 0.06f, smooth);
+            // Start from the banked road-edge height so road->shoulder is a
+            // single smooth falloff with no step at the kerb line.
+            float edgeSigned = Mathf.Clamp(signedOffset, -edge, edge);
+            float edgeY = f.Position.y - edgeSigned * f.BankSlope;
+            float y = Mathf.Lerp(edgeY, GroundBaseY, smooth);
             float mid = Mathf.Sin(t * Mathf.PI); // 0 at kerb and far edge, peak mid-shoulder
-            y += TerrainNoise(s, signedOffset) * mid * 0.9f;
+            // Gentler noise, faded in away from the edge (no bumps right at
+            // the shoulder where the car crosses onto the dirt).
+            float nf = Mathf.Clamp01(d / 18f);
+            nf = nf * nf * (3f - 2f * nf);
+            y += TerrainNoise(s, signedOffset) * mid * 0.35f * nf;
             return y;
         }
 
@@ -641,7 +659,7 @@ namespace KareraSpec
         {
             // Extra columns at -1.2/-2.4 m (inside the kerb edge, tucked under the road
             // mesh) overlap the road/kerb colliders so there is never a gap at the edge.
-            float[] extras = { 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
+            float[] extras = { 110f, 92f, 72f, 52f, 36f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
             var verts = new List<Vector3>();
             var cols = new List<Color>();
             var tris = new List<int>();
@@ -666,6 +684,11 @@ namespace KareraSpec
             {
                 float edgeDist = Mathf.Abs(signedOff);
                 float variation = 0.82f + 0.18f * (0.5f + 0.5f * Mathf.Sin(s * 0.11f + signedOff * 0.23f));
+                // Converge to the exact far-plane colour at the ribbon edge
+                // so the terrain/ground seam disappears.
+                float farT = Mathf.Clamp01((edgeDist - 50f) / 40f);
+                farT = farT * farT * (3f - 2f * farT);
+                variation = Mathf.Lerp(variation, 1f, farT);
                 var c = baseGround * variation;
                 // Dirt shoulder tint near the kerb fading into the field.
                 float dirtF = edgeDist < 10f ? 0.35f : edgeDist < 14f ? 0.15f : 0f;
