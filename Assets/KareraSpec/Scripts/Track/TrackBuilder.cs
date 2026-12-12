@@ -260,7 +260,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") { BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
+            if (def.id == "quirino") { BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildPhilippineTrees(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -1074,6 +1074,182 @@ namespace KareraSpec
             rend.shadowCastingMode = ShadowCastingMode.Off;
             Debug.Log($"RoadsideVegetation shader: {rend.sharedMaterial.shader.name}");
             Debug.Log($"TrackBuilder: roadside vegetation on {def.id}: {verts.Count / 3} tris ({sceneryTufts} scenery tufts, {sceneryBushes} scenery bushes)");
+        }
+
+        // Philippine trees from the forest nature pack, matched by canopy form:
+        // lush dense round = Mango / Duhat / Narra / Yakal / Dao; regular open
+        // spreading = Sampalok (tamarind) / Kamanchile / Kamagong / Kalumpit /
+        // Mahogany; bare deciduous = Molave / Banaba; spruce conifer = Almaciga;
+        // small compact = Star Apple / Benegad. Roadside fruit trees near
+        // settlements/farms, rain/mahogany shade trees along the road, native
+        // forest scatter + groves deep in the fields. Trigger-only pass-through.
+        void BuildPhilippineTrees(TrackDef def)
+        {
+            var lush = TreePackFactory.Get("Tree_average_lush");
+            var regular = TreePackFactory.Get("Tree_average_regular");
+            var bare = TreePackFactory.Get("Tree_average_bare");
+            var small = TreePackFactory.Get("Tree_small_regular");
+            var spruce1 = TreePackFactory.Get("Tree_Spruce_small_01");
+            var spruce2 = TreePackFactory.Get("Tree_Spruce_small_02");
+            var bush = TreePackFactory.Get("Bush_average");
+            var flowerRed = TreePackFactory.Get("Flower_bush_red");
+            var flowerWhite = TreePackFactory.Get("Flower_bush_white");
+            if (lush == null && regular == null)
+            {
+                Debug.LogWarning("TrackBuilder: tree pack missing, skipping Philippine trees");
+                return;
+            }
+            var group = new GameObject("PhilippineTrees");
+            group.transform.SetParent(Root.transform, false);
+            var rng = new System.Random(def.propSeed + 424242);
+            float R01() => (float)rng.NextDouble();
+            float L = Profile.Length;
+            var samples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < L; qs += 2f)
+            {
+                var qf = Profile.FrameAt(qs);
+                samples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            Vector3 PushClearOfRoad(Vector3 pos, float needBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            {
+                nearFrame = default; nearS = 0f;
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    int bi = 0; float best = float.MaxValue;
+                    for (int i = 0; i < samples.Count; i++)
+                    {
+                        var d = samples[i].pos - pos; d.y = 0f;
+                        float sq = d.sqrMagnitude;
+                        if (sq < best) { best = sq; bi = i; }
+                    }
+                    var smp = samples[bi];
+                    nearFrame = smp.frame; nearS = smp.s;
+                    float dist = Mathf.Sqrt(best);
+                    float need = smp.hw + needBeyondEdge;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                return pos;
+            }
+            int placedFruit = 0, placedShade = 0, placedForest = 0, placedBush = 0;
+            void PlacePackTree(PineVariant v, Vector3 pos, float targetH, bool trigger)
+            {
+                if (v == null) return;
+                float sf = targetH / Mathf.Max(v.Height, 0.1f);
+                var root = new GameObject("PackTree");
+                root.transform.SetParent(group.transform, false);
+                root.transform.position = pos;
+                root.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
+                root.transform.localScale = Vector3.one * sf;
+                foreach (var part in v.Parts)
+                {
+                    var ch = new GameObject("PackTreePart");
+                    ch.transform.SetParent(root.transform, false);
+                    ch.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
+                    var r = ch.AddComponent<MeshRenderer>();
+                    r.sharedMaterials = part.Materials;
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                }
+                if (trigger)
+                {
+                    var tcol = new GameObject("TrunkTrigger");
+                    tcol.transform.SetParent(root.transform, false);
+                    var trig = tcol.AddComponent<CapsuleCollider>();
+                    trig.isTrigger = true;
+                    trig.radius = 0.45f / sf;
+                    trig.height = 3.2f / sf;
+                    trig.center = new Vector3(0f, 1.6f / sf, 0f);
+                    var fall = tcol.AddComponent<TreeFall>();
+                    fall.treeHeight = targetH;
+                }
+                else _houseRoots.Add(root.transform); // culler-managed (visual bushes)
+            }
+            void RoadsideTree(float s, float side, float latAbs, PineVariant v, float hMin, float hMax, float clearBeyond, bool trigger = true)
+            {
+                var f = Profile.FrameAt(Profile.Wrap(s));
+                Vector3 pos = f.Position + f.Right * (side * latAbs);
+                pos = PushClearOfRoad(pos, clearBeyond, out var nf, out float ns);
+                pos.y = TerrainHeightAt(nf, Vector3.Dot(nf.Right, pos - nf.Position), ns) - 0.15f;
+                PlacePackTree(v, pos, hMin + R01() * (hMax - hMin), trigger);
+            }
+
+            // Fruit trees (Mango / Sampalok / Duhat / Star Apple / Kamanchile)
+            // near settlements and farm edges along the road.
+            for (float s = 8f; s < L - 8f; s += 17f + R01() * 10f)
+            {
+                if (R01() < 0.42f) continue;
+                var f0 = Profile.FrameAt(Profile.Wrap(s));
+                float side = R01() < 0.5f ? -1f : 1f;
+                float roll = R01();
+                PineVariant v; float hMin, hMax;
+                if (roll < 0.34f) { v = lush; hMin = 7f; hMax = 10f; }          // Mango
+                else if (roll < 0.52f) { v = regular; hMin = 9f; hMax = 13f; } // Sampalok (tamarind)
+                else if (roll < 0.70f) { v = lush; hMin = 8f; hMax = 12f; }    // Duhat
+                else if (roll < 0.86f) { v = small; hMin = 6f; hMax = 9f; }    // Star Apple
+                else { v = regular; hMin = 7f; hMax = 10f; }                   // Kamanchile
+                RoadsideTree(s, side, f0.HalfWidth + 5f + R01() * 7f, v, hMin, hMax, 2.4f);
+                placedFruit++;
+            }
+            // Shade trees (Rain Tree / Mahogany) along the road.
+            for (float s = 25f; s < L - 20f; s += 48f + R01() * 30f)
+            {
+                if (R01() < 0.45f) continue;
+                var f0 = Profile.FrameAt(Profile.Wrap(s));
+                float side = R01() < 0.5f ? -1f : 1f;
+                bool rain = R01() < 0.55f;
+                RoadsideTree(s, side, f0.HalfWidth + 6f + R01() * 7f, rain ? lush : regular, rain ? 13f : 12f, rain ? 17f : 16f, 2.4f);
+                placedShade++;
+            }
+            // Flowering bushes at the verge (visual only).
+            for (float s = 14f; s < L - 10f; s += 29f)
+            {
+                if (R01() < 0.6f) continue;
+                var f0 = Profile.FrameAt(Profile.Wrap(s));
+                float side = R01() < 0.5f ? -1f : 1f;
+                RoadsideTree(s, side, f0.HalfWidth + 2.8f + R01() * 2.2f,
+                    R01() < 0.5f ? flowerRed : flowerWhite, 0.8f, 1.3f, 1.2f, false);
+                placedBush++;
+            }
+            // Native forest scatter deep in the fields.
+            for (float s = 10f; s < L - 10f; s += 13f + R01() * 8f)
+            {
+                if (R01() < 0.62f) continue;
+                var f0 = Profile.FrameAt(Profile.Wrap(s));
+                float side = R01() < 0.5f ? -1f : 1f;
+                float roll = R01();
+                PineVariant v; float hMin, hMax;
+                if (roll < 0.16f) { v = lush; hMin = 12f; hMax = 16f; }                        // Narra
+                else if (roll < 0.26f) { v = bare; hMin = 11f; hMax = 15f; }                    // Molave (deciduous)
+                else if (roll < 0.40f) { v = R01() < 0.5f ? spruce1 : spruce2; hMin = 13f; hMax = 18f; } // Almaciga (conifer)
+                else if (roll < 0.53f) { v = lush; hMin = 15f; hMax = 19f; }                    // Yakal (emergent)
+                else if (roll < 0.65f) { v = regular; hMin = 11f; hMax = 15f; }                 // Kamagong
+                else if (roll < 0.75f) { v = bare; hMin = 10f; hMax = 14f; }                    // Banaba (deciduous)
+                else if (roll < 0.84f) { v = lush; hMin = 13f; hMax = 17f; }                    // Dao
+                else if (roll < 0.92f) { v = regular; hMin = 11f; hMax = 15f; }                 // Kalumpit
+                else { v = small; hMin = 7f; hMax = 10f; }                                     // Benegad
+                RoadsideTree(s, side, f0.HalfWidth + 18f + R01() * 45f, v, hMin, hMax, 2.4f);
+                placedForest++;
+            }
+            // Forest groves (Capitol Forest-style patches).
+            for (int g = 0; g < 6; g++)
+            {
+                float cs = R01() * L;
+                float side = R01() < 0.5f ? -1f : 1f;
+                int n = 12 + (int)(R01() * 8f);
+                for (int k = 0; k < n; k++)
+                {
+                    float ss = cs + (R01() - 0.5f) * 50f;
+                    var f0 = Profile.FrameAt(Profile.Wrap(ss));
+                    float latAbs = f0.HalfWidth + 16f + R01() * 40f;
+                    var v = R01() < 0.35f ? lush : (R01() < 0.5f ? regular : spruce1);
+                    float h = v == spruce1 ? 13f + R01() * 5f : 11f + R01() * 6f;
+                    RoadsideTree(ss, side, latAbs, v, h, h, 2.4f);
+                    placedForest++;
+                }
+            }
+            Debug.Log($"TrackBuilder: Philippine trees on {def.id}: {placedFruit} fruit (mango/tamarind/duhat/star apple/kamanchile), {placedShade} shade (rain tree/mahogany), {placedForest} native forest (narra/molave/almaciga/yakal/kamagong/banaba/dao/kalumpit/benegad), {placedBush} flower bushes");
         }
 
         // Landmarks + guide props for the Quirino loop (procedural low-poly,

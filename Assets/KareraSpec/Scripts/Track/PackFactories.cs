@@ -147,4 +147,36 @@ namespace KareraSpec
             return _variant;
         }
     }
+
+    /// <summary>
+    /// Forest nature pack trees (normalized exports in Models/TreesPack).
+    /// Material: pack gradient texture (trunk->foliage ramp by UV).
+    /// </summary>
+    public static class TreePackFactory
+    {
+        static readonly Dictionary<string, PineVariant> _byName = new Dictionary<string, PineVariant>();
+        static Material _gradMat;
+
+        static Material GradMat()
+        {
+            if (_gradMat != null) return _gradMat;
+            var tex = Resources.Load<Texture2D>("Textures/texture_gradient");
+            _gradMat = MatUtil.Create(Color.white, 0f, 0.5f);
+            _gradMat.name = "TreePackGradient";
+            if (tex != null) _gradMat.mainTexture = tex;
+            _gradMat.enableInstancing = true;
+            return _gradMat;
+        }
+
+        public static PineVariant Get(string name)
+        {
+            if (_byName.TryGetValue(name, out var v)) return v;
+            var prefab = Resources.Load<GameObject>($"Models/TreesPack/{name}");
+            v = PackVariantUtil.FromPrefab(prefab, new[] { GradMat() });
+            if (v == null) Debug.LogWarning($"TreePackFactory: {name} missing");
+            else Debug.Log($"TreePack {name}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
+            _byName[name] = v;
+            return v;
+        }
+    }
 }
