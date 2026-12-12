@@ -57,7 +57,7 @@ namespace KareraSpec
         Button _modeRaceButton, _modeFreeButton;
         RectTransform _rpmFill, _minimapRect;
         RectTransform _ae86Cluster, _ae86SpeedNeedle, _ae86TachNeedle;
-        Text _ae86GearText;
+        Text _ae86GearText, _ae86DigSpeed;
         readonly Image[] _nitroFills = new Image[5];
         readonly GameObject[] _nitroSegs = new GameObject[5];
         static Sprite _segEmptySprite, _segFullSprite;
@@ -447,6 +447,11 @@ namespace KareraSpec
             // SVG x=650, just left of the baked "MT" label).
             _ae86GearText = TxtAt(panel, "1", 30, TextAnchor.MiddleRight, new Color(1f, 0.62f, 0.25f), C,
                 new Vector2((650f / 1000f - 0.5f) * pw - 32f, (1f - 398f / 440f - 0.5f) * ph + 8f), new Vector2(64f, 40f), true);
+            // Digital km/h in the speedo's display box (digSpeed slot at SVG
+            // (285,410), right-aligned beside the baked "km/h" unit label) so
+            // speed is readable at a glance without squinting at the needle.
+            _ae86DigSpeed = TxtAt(panel, "0", 30, TextAnchor.MiddleRight, Txt, C,
+                new Vector2((285f / 1000f - 0.5f) * pw - 55f, (1f - 410f / 440f - 0.5f) * ph + 18f), new Vector2(110f, 40f), true);
             return panel;
         }
 
@@ -699,6 +704,7 @@ namespace KareraSpec
                 if (_hudGear != null) _hudGear.gameObject.SetActive(!isTrueno); // gear lives in the cluster for Trueno
             }
             if (_ae86GearText != null) _ae86GearText.text = c.IsReversing ? "R" : c.GearIndex.ToString();
+            if (_ae86DigSpeed != null) _ae86DigSpeed.text = $"{Mathf.RoundToInt(c.SpeedKmh)}";
             if (isTrueno && _ae86SpeedNeedle != null)
             {
                 // 270 deg sweep: 0 at down-left (rotation +135) clockwise to max.
