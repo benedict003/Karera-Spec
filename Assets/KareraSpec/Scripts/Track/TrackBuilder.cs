@@ -454,8 +454,8 @@ namespace KareraSpec
                 // Poles (collidable) with a flag on top each.
                 foreach (float side in new[] { -1f, 1f })
                 {
-                    var polePos = f.Position + f.Right * (side * (f.HalfWidth + 0.7f));
-                    polePos.y = TerrainHeightAt(f, side * (f.HalfWidth + 0.7f), s);
+                    var polePos = f.Position + f.Right * (side * (f.HalfWidth + 1.4f));
+                    polePos.y = TerrainHeightAt(f, side * (f.HalfWidth + 1.4f), s);
                     var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                     pole.name = $"Checkpoint{i}Pole";
                     pole.transform.SetParent(group.transform, false);
@@ -477,7 +477,7 @@ namespace KareraSpec
                 banner.transform.SetParent(group.transform, false);
                 banner.transform.position = f.Position + Vector3.up * 4.15f;
                 banner.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-                banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 1.8f, 0.55f, 0.18f);
+                banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 3.0f, 0.55f, 0.18f);
                 banner.GetComponent<MeshRenderer>().sharedMaterial = bannerMat;
                 var bc = banner.GetComponent<Collider>(); if (bc != null) Destroy(bc);
                 // Bunting flags hanging under the banner.
@@ -626,7 +626,7 @@ namespace KareraSpec
                 // Wide trigger detects the car before solid contact (smooth pass-through).
                 var trig = colGo.AddComponent<CapsuleCollider>();
                 trig.isTrigger = true;
-                trig.radius = 0.65f; // keep trigger off the asphalt (no invisible hits at the edge)
+                trig.radius = 0.5f; // keep trigger well off the asphalt (no invisible hits at the edge)
                 trig.height = 2.8f;
                 trig.center = new Vector3(0f, 0.2f, 0f);
                 var fall = colGo.AddComponent<TreeFall>();
@@ -639,7 +639,7 @@ namespace KareraSpec
             while (sCursor < Profile.Length - 4f)
             {
                 float side = rowIndex % 2 == 0 ? -1f : 1f;
-                AddPine(sCursor, side, 2.0f + R01() * 2.8f, 0.85f + R01() * 0.55f);
+                AddPine(sCursor, side, 2.6f + R01() * 2.8f, 0.85f + R01() * 0.55f);
                 sCursor += 5.2f + R01() * 2.2f;
                 rowIndex++;
             }
@@ -652,7 +652,7 @@ namespace KareraSpec
                 float sc = Profile.Length * ci / cpCount;
                 for (float ds = -20f; ds <= 20f; ds += 3.1f + R01() * 1.2f)
                     foreach (float side in new[] { -1f, 1f })
-                        AddPine(sc + ds, side, 2.0f + R01() * 4.2f, 0.85f + R01() * 0.6f);
+                        AddPine(sc + ds, side, 2.6f + R01() * 4.2f, 0.85f + R01() * 0.6f);
             }
 
             // 3) Corner clusters on bends (heading change over ±12 m): apex cutting
@@ -664,7 +664,7 @@ namespace KareraSpec
                 if (Mathf.Abs(Mathf.DeltaAngle(h1, h2)) < 20f) continue;
                 for (float ds = -8f; ds <= 8f; ds += 3.6f + R01())
                     foreach (float side in new[] { -1f, 1f })
-                        AddPine(s + ds, side, 1.8f + R01() * 4.6f, 0.85f + R01() * 0.6f);
+                        AddPine(s + ds, side, 2.4f + R01() * 4.6f, 0.85f + R01() * 0.6f);
             }
 
             // 4) Background scatter for depth (sparser, larger, farther out).
@@ -723,13 +723,9 @@ namespace KareraSpec
                     rend.shadowCastingMode = ShadowCastingMode.On;
                     var mc = go.AddComponent<MeshCollider>();
                     mc.sharedMesh = variant.Mesh;
-                    // Trigger registers fast hits before tunnelling; tighter on big
-                    // rocks so they only start moving near solid contact (you have
-                    // to actually shove them, they don't slide away early).
-                    var trig = go.AddComponent<SphereCollider>();
-                    trig.isTrigger = true;
-                    trig.radius = variant.Width * (big ? 0.4f : 0.6f);
-                    trig.center = new Vector3(0f, variant.Height * 0.45f, 0f);
+                    // No trigger sphere: solid mesh contact + the continuous
+                    // drag check handle hits (triggers here caused phantom
+                    // slowdowns while still on the asphalt).
                     var push = go.AddComponent<RockPush>();
                     push.isBig = big;
                     push.massKg = big
@@ -747,7 +743,7 @@ namespace KareraSpec
                 while (rs < Profile.Length - 5f)
                 {
                     float side = rIdx % 2 == 0 ? -1f : 1f;
-                    AddRock(rs, side, 1.8f + R01() * 1.6f, 0.35f + R01() * 0.55f, false);
+                    AddRock(rs, side, 2.4f + R01() * 1.4f, 0.35f + R01() * 0.55f, false);
                     rs += 6.5f + R01() * 5f;
                     rIdx++;
                 }
@@ -759,7 +755,7 @@ namespace KareraSpec
                     for (int k = 0; k < 6; k++)
                     {
                         float side = R01() < 0.5f ? -1f : 1f;
-                        AddRock(scp - 18f + R01() * 36f, side, 2.2f + R01() * 5.5f, 1.15f + R01() * 0.75f, true);
+                        AddRock(scp - 18f + R01() * 36f, side, 2.8f + R01() * 5.5f, 1.15f + R01() * 0.75f, true);
                     }
                 }
 
@@ -772,7 +768,7 @@ namespace KareraSpec
                     for (int k = 0; k < 3; k++)
                     {
                         float side = R01() < 0.5f ? -1f : 1f;
-                        AddRock(s - 8f + R01() * 16f, side, 2.2f + R01() * 4.8f, 1.15f + R01() * 0.7f, true);
+                        AddRock(s - 8f + R01() * 16f, side, 2.8f + R01() * 4.8f, 1.15f + R01() * 0.7f, true);
                     }
                 }
                 Debug.Log($"TrackBuilder: placed {placedRocks} pushable rocks along {def.name}");

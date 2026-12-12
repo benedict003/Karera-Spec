@@ -110,9 +110,9 @@ namespace KareraSpec
                         {
                             _vel = dir * (spd * 0.9f);
                         }
-                        // Discrete hit (slowdown/FX) only at near-contact range,
+                        // Discrete hit (slowdown/FX) only at bumper-contact range,
                         // never from the wider drag zone (invisible hits).
-                        if (_cooldown <= 0f && dist < _rockRadiusWorld + 2.3f)
+                        if (_cooldown <= 0f && dist < _rockRadiusWorld + 2.15f)
                             ApplyHit(_veh, _veh.transform.position);
                     }
                     // Below the gate the rock does not move at all: its solid
