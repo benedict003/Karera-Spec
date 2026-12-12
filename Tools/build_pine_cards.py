@@ -40,6 +40,27 @@ def load_rgba(path):
     return np.array(img.pixels[:], dtype=np.float32).reshape((h, w, 4)), w, h
 
 
+def feather_alpha(alpha, radius=2, passes=3):
+    """Soften hard alpha edges: separable box-blur the alpha channel (3 passes
+    approximates a Gaussian), then remap so needle cores stay opaque while
+    silhouettes melt instead of cutting like paper."""
+    a = alpha.astype(np.float32)
+    win = 2 * radius + 1
+    for _ in range(passes):
+        for axis in (1, 0):
+            pad_width = [(radius, radius), (0, 0)] if axis == 0 else [(0, 0), (radius, radius)]
+            padded = np.pad(a, pad_width, mode='edge')
+            if axis == 1:
+                cs = np.concatenate([np.zeros((padded.shape[0], 1), dtype=np.float64),
+                                     np.cumsum(padded, axis=1, dtype=np.float64)], axis=1)
+                a = ((cs[:, win:] - cs[:, :-win]) / win).astype(np.float32)
+            else:
+                cs = np.concatenate([np.zeros((1, padded.shape[1]), dtype=np.float64),
+                                     np.cumsum(padded, axis=0, dtype=np.float64)], axis=0)
+                a = ((cs[win:, :] - cs[:-win, :]) / win).astype(np.float32)
+    return np.clip((a - 0.05) / 0.90, 0.0, 1.0)
+
+
 def composite(diffuse_name, opacity_name, out_name):
     diff, w, h = load_rgba(os.path.join(MAP_DIR, diffuse_name))
     alpha = np.ones((h, w), dtype=np.float32)
@@ -47,7 +68,7 @@ def composite(diffuse_name, opacity_name, out_name):
     if op_path and os.path.exists(op_path):
         op, ow, oh = load_rgba(op_path)
         if (ow, oh) == (w, h):
-            alpha = op[..., :3].mean(axis=2)
+            alpha = feather_alpha(op[..., :3].mean(axis=2))
     rgba = np.zeros((h, w, 4), dtype=np.float32)
     rgba[..., :3] = diff[..., :3]
     rgba[..., 3] = alpha

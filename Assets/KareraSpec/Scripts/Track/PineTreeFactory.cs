@@ -18,11 +18,11 @@ namespace KareraSpec
     }
 
     /// <summary>
-    /// Pine trees for TrackBuilder. Primary source is the decimated Scots pine
-    /// model (Resources/Models/pine.fbx, 5 variants, ~8k tris each, pivot at
-    /// base, 7 m tall, synthesized needle/bark textures embedded) — all trees
-    /// share those meshes/materials. Falls back to the procedural tiered pines
-    /// if the model can't be loaded.
+    /// Pine trees for TrackBuilder. Primary source is the low-poly pine
+    /// selection from the Low-Poly Tree Collection (Resources/Models/pine.fbx,
+    /// 15 conical pine variants, ~200-500 tris each, pivot at base, palette
+    /// texture bound by material name) — all trees share those meshes/materials.
+    /// Falls back to the procedural tiered pines if the model can't be loaded.
     /// </summary>
     public static class PineTreeFactory
     {
@@ -37,7 +37,7 @@ namespace KareraSpec
                 _variants = model;
                 return _variants;
             }
-            Debug.LogWarning("PineTreeFactory: Scots pine model not found, using procedural pines");
+            Debug.LogWarning("PineTreeFactory: pine model not found, using procedural pines");
             _variants = new[]
             {
                 BuildVariant(11, 6.2f, 7, 1.9f),
@@ -54,10 +54,14 @@ namespace KareraSpec
             // The FBX references textures by absolute path (not embedded), which Unity
             // can't resolve — bind the shipped texture assets explicitly by material name.
             var tex = new Dictionary<string, Texture2D>();
-            foreach (var key in new[] { "needle", "needle2", "needle3", "cap", "bark" })
+            foreach (var key in new[] { "needle", "needle2", "needle3", "cap", "bark", "color_1024x1024" })
             {
                 var t = Resources.Load<Texture2D>($"Models/{key}");
-                if (t != null) tex[key] = t;
+                if (t != null)
+                {
+                    t.filterMode = FilterMode.Trilinear; // softer leaf edges at glancing angles
+                    tex[key] = t;
+                }
             }
             if (tex.TryGetValue("bark", out var barkTex))
                 barkTex.wrapMode = TextureWrapMode.Repeat; // bark UVs tile
@@ -71,12 +75,12 @@ namespace KareraSpec
                 foreach (var m in mats) FixMaterial(m, fixedMats, tex);
                 list.Add(new PineVariant
                 {
-                    Height = 7f,
+                    Height = Mathf.Max(mf.sharedMesh.bounds.size.y, 1f),
                     Parts = new[] { new PinePart { Mesh = mf.sharedMesh, Materials = mats } },
                 });
             }
             if (list.Count > 0)
-                Debug.Log($"PineTreeFactory: loaded {list.Count} Scots pine variants ({list[0].Parts[0].Mesh.vertexCount} verts each, shared)");
+                Debug.Log($"PineTreeFactory: loaded {list.Count} pine variants ({list[0].Parts[0].Mesh.vertexCount} verts first mesh, shared)");
             return list.Count > 0 ? list.ToArray() : null;
         }
 
@@ -87,6 +91,12 @@ namespace KareraSpec
             string n = m.name;
             Texture2D t = null;
             bool alphaClip = false;
+            if (n.IndexOf("tree_color") >= 0)
+            {
+                // Low-poly collection: single palette texture, opaque flat-shaded geometry.
+                if (tex.TryGetValue("color_1024x1024", out var tc) && tc != null) m.mainTexture = tc;
+                return;
+            }
             if (n.IndexOf("Needle3") >= 0) { t = tex.TryGetValue("needle3", out var v3) ? v3 : null; alphaClip = true; }
             else if (n.IndexOf("Needle2") >= 0) { t = tex.TryGetValue("needle2", out var v2) ? v2 : null; alphaClip = true; }
             else if (n.IndexOf("Needle") >= 0 || n.IndexOf("Foliage") >= 0) { t = tex.TryGetValue("needle", out var v1) ? v1 : null; alphaClip = true; }
@@ -96,7 +106,7 @@ namespace KareraSpec
             if (alphaClip)
             {
                 m.EnableKeyword("_ALPHATEST_ON");
-                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.35f);
+                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.25f); // keep the feathered alpha fringe
                 m.renderQueue = 2450;
                 if (m.HasProperty("_Cull")) m.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
             }
