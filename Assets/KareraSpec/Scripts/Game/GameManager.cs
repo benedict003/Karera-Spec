@@ -102,6 +102,7 @@ namespace KareraSpec
             bool weakGpu = IsWeakGpu();
             QualitySettings.shadowResolution = weakGpu ? ShadowResolution.Medium : ShadowResolution.High;
             QualitySettings.shadowDistance = weakGpu ? 110f : 170f;
+            QualitySettings.shadowCascades = weakGpu ? 1 : 2; // explicit cap (quality tier otherwise inherits 4)
             QualitySettings.shadowProjection = ShadowProjection.CloseFit;
             foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
             {
@@ -113,7 +114,7 @@ namespace KareraSpec
                 l.intensity = 1.15f;
             }
             Debug.Log($"ConfigureSun: weakGpu={weakGpu} ({SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsMemorySize} MB) " +
-                      $"shadowRes={QualitySettings.shadowResolution} dist={QualitySettings.shadowDistance:0}m");
+                      $"shadowRes={QualitySettings.shadowResolution} dist={QualitySettings.shadowDistance:0}m cascades={QualitySettings.shadowCascades}");
         }
 
         static bool IsWeakGpu()

@@ -239,7 +239,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") BuildVillageHouses(def);
+            if (def.id == "quirino") { BuildVillageHouses(def); BuildLandmarksAndGuides(def); }
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -351,6 +351,12 @@ namespace KareraSpec
                 Debug.LogWarning("TrackBuilder: no house prefabs found under Resources/Models/Houses");
                 return;
             }
+            // GPU instancing for house materials (shared assets): same
+            // mesh+material instances batch into instanced draws.
+            foreach (var p in prefabs)
+                foreach (var r in p.GetComponentsInChildren<Renderer>(true))
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null) m.enableInstancing = true;
             var group = new GameObject("VillageHouses");
             group.transform.SetParent(Root.transform, false);
             var rng = new System.Random(def.propSeed + 4242);
@@ -377,6 +383,7 @@ namespace KareraSpec
                     var bounds = rends[0].bounds;
                     for (int i = 1; i < rends.Length; i++) bounds.Encapsulate(rends[i].bounds);
                     if (bounds.size.y < 0.1f) { Destroy(house); s += 40f; continue; }
+                    foreach (var r in rends) r.shadowCastingMode = ShadowCastingMode.Off; // scenery shadow pass is the big iGPU cost
                     var bc = house.AddComponent<BoxCollider>();
                     bc.size = bounds.size;
                     bc.center = bounds.center;
@@ -389,10 +396,158 @@ namespace KareraSpec
                     _houseRoots.Add(house.transform);
                     placed++;
                     side = -side;
-                    s += 24f + (float)rng.NextDouble() * 18f;
+                    s += 16f + (float)rng.NextDouble() * 13f;
                 }
             }
             Debug.Log($"TrackBuilder: placed {placed} village houses on {def.id}");
+        }
+
+        // Landmarks + guide props for the Quirino loop (procedural low-poly,
+        // shared lite materials): church at Gundaway, school, water tower at
+        // Santo Domingo, basketball court at Burgos, market stalls along the
+        // village segment, and fence barriers on bend outsides that block
+        // shortcut lines and funnel the car back onto the racing line.
+        void BuildLandmarksAndGuides(TrackDef def)
+        {
+            var group = new GameObject("Landmarks");
+            group.transform.SetParent(Root.transform, false);
+            var fenceGroup = new GameObject("GuideFences");
+            fenceGroup.transform.SetParent(Root.transform, false);
+            var matCache = new Dictionary<Color, Material>();
+            Material M(Color c)
+            {
+                if (!matCache.TryGetValue(c, out var m)) { m = Mat(c); matCache[c] = m; }
+                return m;
+            }
+            GameObject Box(Transform parent, string name, Vector3 localPos, Vector3 size, Color c, Quaternion? localRot = null, bool collide = false)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                go.name = name;
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = localPos;
+                if (localRot != null) go.transform.localRotation = localRot.Value;
+                go.transform.localScale = size;
+                go.GetComponent<MeshRenderer>().sharedMaterial = M(c);
+                if (!collide) { var col = go.GetComponent<Collider>(); if (col != null) Destroy(col); }
+                return go;
+            }
+            GameObject Cyl(Transform parent, string name, Vector3 localPos, Vector3 scale, Color c, bool collide = false)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                go.name = name;
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = localPos;
+                go.transform.localScale = scale;
+                go.GetComponent<MeshRenderer>().sharedMaterial = M(c);
+                if (!collide) { var col = go.GetComponent<Collider>(); if (col != null) Destroy(col); }
+                return go;
+            }
+            Transform RootAt(float s, float lat, float yawExtraDeg = 0f)
+            {
+                s = Profile.Wrap(s);
+                var f = Profile.FrameAt(s);
+                var root = new GameObject("Landmark");
+                root.transform.SetParent(group.transform, false);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, s);
+                root.transform.position = pos;
+                root.transform.rotation = Quaternion.Euler(0f, f.HeadingRad * Mathf.Rad2Deg + yawExtraDeg, 0f);
+                _houseRoots.Add(root.transform); // culler-managed like houses
+                return root.transform;
+            }
+            var white = new Color(0.92f, 0.90f, 0.85f);
+            var roofRed = new Color(0.45f, 0.18f, 0.14f);
+            var wood = new Color(0.45f, 0.33f, 0.20f);
+            float hw = Profile.FrameAt(0f).HalfWidth;
+
+            // Church (Gundaway, left side near start).
+            {
+                var r = RootAt(150f, -(hw + 13f));
+                Box(r, "ChurchNave", new Vector3(0f, 2.4f, 0f), new Vector3(8f, 4.8f, 16f), white, collide: true);
+                Box(r, "ChurchRoofL", new Vector3(-2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, 38f));
+                Box(r, "ChurchRoofR", new Vector3(2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, -38f));
+                Box(r, "ChurchTower", new Vector3(0f, 5.2f, 9.2f), new Vector3(3.2f, 10.4f, 3.2f), white, collide: true);
+                Cyl(r, "ChurchSpire", new Vector3(0f, 11.6f, 9.2f), new Vector3(3.6f, 2.6f, 3.6f), roofRed);
+                var gold = new Color(0.8f, 0.65f, 0.2f);
+                Box(r, "CrossV", new Vector3(0f, 14.0f, 9.2f), new Vector3(0.18f, 1.9f, 0.18f), gold);
+                Box(r, "CrossH", new Vector3(0f, 14.3f, 9.2f), new Vector3(1.15f, 0.18f, 0.18f), gold);
+            }
+            // School / municipal hall (right side, Zamora segment).
+            {
+                var r = RootAt(330f, hw + 12f);
+                Box(r, "Hall", new Vector3(0f, 3f, 0f), new Vector3(16f, 6f, 9f), new Color(0.88f, 0.82f, 0.68f), collide: true);
+                Box(r, "HallRoof", new Vector3(0f, 6.3f, 0f), new Vector3(17f, 0.4f, 10f), new Color(0.5f, 0.22f, 0.16f));
+                var glass = new Color(0.15f, 0.18f, 0.22f);
+                Box(r, "HallWinL", new Vector3(-8.06f, 4f, 0f), new Vector3(0.12f, 1.2f, 8f), glass);
+                Box(r, "HallWinR", new Vector3(8.06f, 4f, 0f), new Vector3(0.12f, 1.2f, 8f), glass);
+                Cyl(r, "Flagpole", new Vector3(9f, 4.5f, 4f), new Vector3(0.22f, 9f, 0.22f), new Color(0.6f, 0.62f, 0.65f));
+                Box(r, "Flag", new Vector3(9.85f, 8.2f, 4f), new Vector3(1.7f, 0.95f, 0.08f), new Color(0.15f, 0.3f, 0.7f));
+            }
+            // Water tower (Santo Domingo segment).
+            {
+                var r = RootAt(Profile.Length * 0.865f, -(hw + 15f));
+                var legMat = new Color(0.4f, 0.38f, 0.35f);
+                foreach (var sx in new[] { -1.5f, 1.5f })
+                    foreach (var sz in new[] { -1.5f, 1.5f })
+                        Cyl(r, "TowerLeg", new Vector3(sx, 4.5f, sz), new Vector3(0.35f, 9f, 0.35f), legMat);
+                Cyl(r, "TowerTank", new Vector3(0f, 10.5f, 0f), new Vector3(5.4f, 3.4f, 5.4f), new Color(0.55f, 0.65f, 0.72f));
+                Cyl(r, "TowerCap", new Vector3(0f, 12.6f, 0f), new Vector3(6f, 0.8f, 6f), new Color(0.3f, 0.35f, 0.4f));
+            }
+            // Basketball court (Burgos segment).
+            {
+                var r = RootAt(Profile.Length * 0.50f, hw + 11f);
+                Box(r, "Court", new Vector3(0f, 0.08f, 0f), new Vector3(11f, 0.16f, 16f), new Color(0.12f, 0.35f, 0.38f));
+                var pole = new Color(0.8f, 0.4f, 0.15f);
+                foreach (var sz in new[] { -7f, 7f })
+                {
+                    Cyl(r, "HoopPole", new Vector3(0f, 2.2f, sz), new Vector3(0.2f, 4.4f, 0.2f), pole);
+                    Box(r, "Backboard", new Vector3(0f, 3.6f, sz), new Vector3(2.2f, 1.3f, 0.14f), white);
+                }
+            }
+            // Market stalls along the Gundaway village segment.
+            {
+                var awnings = new[] { new Color(0.75f, 0.25f, 0.2f), new Color(0.2f, 0.45f, 0.7f), new Color(0.25f, 0.6f, 0.3f) };
+                int ai = 0;
+                for (float s = 45f; s < 200f; s += 26f)
+                {
+                    float side = ai % 2 == 0 ? -1f : 1f;
+                    var r = RootAt(s, side * (hw + 4.2f));
+                    Box(r, "StallCounter", new Vector3(0f, 1f, 0f), new Vector3(3f, 2f, 2.2f), wood, collide: true);
+                    Box(r, "StallAwning", new Vector3(0f, 2.9f, 0f), new Vector3(3.6f, 0.15f, 3f), awnings[ai % 3], Quaternion.Euler(0f, 0f, 10f));
+                    ai++;
+                }
+            }
+            // Guide fences on bend outsides: physical/visual channel that
+            // blocks run-off lines and funnels the car back to the route.
+            {
+                int fences = 0;
+                for (float s = 14f; s < Profile.Length - 14f; s += 10f)
+                {
+                    float h1 = Profile.FrameAt(s - 14f).HeadingRad * Mathf.Rad2Deg;
+                    float h2 = Profile.FrameAt(s + 14f).HeadingRad * Mathf.Rad2Deg;
+                    float dh = Mathf.DeltaAngle(h1, h2);
+                    if (Mathf.Abs(dh) < 28f) continue;
+                    float outside = dh > 0f ? -1f : 1f;
+                    for (int k = -1; k <= 1; k++)
+                    {
+                        float fs = Profile.Wrap(s + k * 7f);
+                        var f = Profile.FrameAt(fs);
+                        float lat = outside * (f.HalfWidth + 2.3f);
+                        Vector3 pos = f.Position + f.Right * lat;
+                        pos.y = TerrainHeightAt(f, lat, fs) + 0.55f;
+                        var seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        seg.name = "GuideFence";
+                        seg.transform.SetParent(fenceGroup.transform, false);
+                        seg.transform.position = pos;
+                        seg.transform.rotation = Quaternion.Euler(0f, f.HeadingRad * Mathf.Rad2Deg, 0f);
+                        seg.transform.localScale = new Vector3(0.18f, 1.1f, 7.5f);
+                        seg.GetComponent<MeshRenderer>().sharedMaterial = M(wood);
+                        _houseRoots.Add(seg.transform);
+                        fences++;
+                    }
+                }
+                Debug.Log($"TrackBuilder: placed {fences} guide fence segments on {def.id}");
+            }
         }
 
         void BuildRoad(PaletteDef pal)
@@ -759,7 +914,7 @@ namespace KareraSpec
             var pineVariants = PineTreeFactory.GetVariants();
             int pineCount = 0;
             var pinePositions = new List<Vector3>(); // for rock deconfliction below
-            int pineCap = Mathf.Max(480, Mathf.RoundToInt(Profile.Length / 9f)); // scales with track length (480 on short tracks)
+            int pineCap = Mathf.Max(480, Mathf.RoundToInt(Profile.Length / 5f)); // scales with track length (480 on short tracks)
 
             float R01() => (float)rng.NextDouble();
 
@@ -852,7 +1007,8 @@ namespace KareraSpec
             }
 
             // 4) Background scatter for depth (sparser, larger, farther out).
-            for (int i = 0; i < 55; i++)
+            int scatterCount = Mathf.Clamp(Mathf.RoundToInt(Profile.Length / 55f), 55, 260);
+            for (int i = 0; i < scatterCount; i++)
             {
                 float side = i % 2 == 0 ? -1f : 1f;
                 AddPine(R01() * Profile.Length, side, 8f + Mathf.Pow(R01(), 1.3f) * 38f, 0.95f + R01() * 0.65f);

@@ -185,6 +185,7 @@ namespace KareraSpec
         {
             var shader = Shader.Find("Karera/Lite") ?? Shader.Find("Mobile/Diffuse") ?? Shader.Find("Standard");
             var m = new Material(shader) { name = "KareraLiteMat", color = color };
+            m.enableInstancing = true; // Karera/Lite supports instancing (fences/bushes/props batch)
             return m;
         }
     }

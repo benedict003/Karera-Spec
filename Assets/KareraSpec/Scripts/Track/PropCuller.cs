@@ -14,11 +14,14 @@ namespace KareraSpec
     /// </summary>
     public class PropCuller : MonoBehaviour
     {
-        const float HideDist = 500f;
-        const float ShowDist = 380f;
+        const float HideDist = 430f;
+        const float ShowDist = 330f;
+        const float HideDistSq = HideDist * HideDist;
+        const float ShowDistSq = ShowDist * ShowDist;
 
         readonly List<Renderer[]> _renderers = new List<Renderer[]>();
         readonly List<Collider[]> _colliders = new List<Collider[]>();
+        readonly List<Behaviour[]> _behaviours = new List<Behaviour[]>();
         readonly List<bool> _shown = new List<bool>();
         Camera _cam;
         int _cursor;
@@ -28,6 +31,12 @@ namespace KareraSpec
             if (root == null) return;
             _renderers.Add(root.GetComponentsInChildren<Renderer>(true));
             _colliders.Add(root.GetComponentsInChildren<Collider>(true));
+            // Also stop per-prop scripts (TreeFall/RockPush) while culled so
+            // hundreds of hidden props cost no per-frame/physics callbacks.
+            var behs = new List<Behaviour>();
+            foreach (var b in root.GetComponentsInChildren<Behaviour>(true))
+                if (b is TreeFall || b is RockPush) behs.Add(b);
+            _behaviours.Add(behs.ToArray());
             _shown.Add(true);
             // Distance is measured to the root transform; store roots via
             // the renderer list owner by keeping a parallel transform list.
@@ -48,12 +57,13 @@ namespace KareraSpec
                 _cursor++;
                 var root = _roots[i];
                 if (root == null) continue;
-                float d = Vector3.Distance(camPos, root.position);
-                bool wantShown = _shown[i] ? d < HideDist : d < ShowDist;
+                float d2 = (root.position - camPos).sqrMagnitude;
+                bool wantShown = _shown[i] ? d2 < HideDistSq : d2 < ShowDistSq;
                 if (wantShown == _shown[i]) continue;
                 _shown[i] = wantShown;
                 foreach (var r in _renderers[i]) if (r != null) r.enabled = wantShown;
                 foreach (var c in _colliders[i]) if (c != null) c.enabled = wantShown;
+                foreach (var b in _behaviours[i]) if (b != null) b.enabled = wantShown;
             }
         }
     }
