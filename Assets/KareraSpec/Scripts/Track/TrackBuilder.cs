@@ -733,9 +733,9 @@ namespace KareraSpec
                     var push = go.AddComponent<RockPush>();
                     push.isBig = big;
                     push.massKg = big
-                        ? 2200f * Mathf.Pow(targetH, 1.5f) // very heavy (H=2.6m -> ~9200kg)
+                        ? 2600f * Mathf.Pow(targetH, 1.5f) // smaller than before but denser/heavier per size
                         : 320f * Mathf.Pow(targetH, 3f) + 25f;
-                    push.pushThresholdMps = big ? 11f + targetH * 3f : 9f;
+                    push.pushThresholdMps = big ? 9f + targetH * 1.5f : 7f;
                     placedRocks++;
                 }
 
@@ -756,7 +756,7 @@ namespace KareraSpec
                     for (int k = 0; k < 6; k++)
                     {
                         float side = R01() < 0.5f ? -1f : 1f;
-                        AddRock(scp - 18f + R01() * 36f, side, 2.2f + R01() * 5.5f, 1.5f + R01() * 1.1f, true);
+                        AddRock(scp - 18f + R01() * 36f, side, 2.2f + R01() * 5.5f, 1.15f + R01() * 0.75f, true);
                     }
                 }
 
@@ -769,7 +769,7 @@ namespace KareraSpec
                     for (int k = 0; k < 3; k++)
                     {
                         float side = R01() < 0.5f ? -1f : 1f;
-                        AddRock(s - 8f + R01() * 16f, side, 2.2f + R01() * 4.8f, 1.5f + R01() * 1.0f, true);
+                        AddRock(s - 8f + R01() * 16f, side, 2.2f + R01() * 4.8f, 1.15f + R01() * 0.7f, true);
                     }
                 }
                 Debug.Log($"TrackBuilder: placed {placedRocks} pushable rocks along {def.name}");

@@ -24,6 +24,7 @@ namespace KareraSpec
         Vector3 _vel;
         float _groundOffset;
         float _cooldown;
+        float _triggerRadiusWorld = 0.8f;
         VehicleController _veh;
         Collider[] _ownColliders;
 
@@ -32,6 +33,8 @@ namespace KareraSpec
             _spawnPos = transform.position;
             _spawnRot = transform.rotation;
             _ownColliders = GetComponents<Collider>();
+            var trig = GetComponent<SphereCollider>();
+            if (trig != null) _triggerRadiusWorld = trig.radius * transform.localScale.x;
             _groundOffset = -0.05f;
             if (TryGroundY(transform.position, out float gy))
                 _groundOffset = transform.position.y - gy;
@@ -49,6 +52,8 @@ namespace KareraSpec
                     if (h.collider == c) { own = true; break; }
                 if (own) continue;
                 if (h.collider.GetComponentInParent<VehicleController>() != null) continue;
+                if (h.collider.GetComponentInParent<RockPush>() != null) continue;
+                if (h.collider.GetComponentInParent<TreeFall>() != null) continue;
                 if (h.point.y > best) best = h.point.y;
             }
             if (best == float.NegativeInfinity) return false;
@@ -59,6 +64,26 @@ namespace KareraSpec
         void Update()
         {
             _cooldown = Mathf.Max(0f, _cooldown - Time.deltaTime);
+
+            // Repeatable hits: while the car stays in contact, keep shoving.
+            // (Trigger/collision enter events fire only once per entry, so a
+            // rock that stops in front of the car would otherwise go inert.)
+            if (_veh != null && _cooldown <= 0f)
+            {
+                Vector3 toRock = transform.position - _veh.transform.position;
+                toRock.y = 0f;
+                float dist = toRock.magnitude;
+                if (dist > 0.01f && dist < _triggerRadiusWorld + 1.1f)
+                {
+                    var rb = _veh.GetComponent<Rigidbody>();
+                    float spd = rb != null ? Vector3.Dot(rb.linearVelocity, toRock.normalized) : 0f;
+                    if (spd > pushThresholdMps)
+                        ApplyHit(_veh, _veh.transform.position);
+                    else if (isBig && spd > 2f && _vel.sqrMagnitude < 0.36f)
+                        _vel = toRock.normalized * 0.6f; // slow bulldoze creep below the shove gate
+                }
+            }
+
             bool displaced = Vector3.Distance(transform.position, _spawnPos) > 0.3f;
             if (displaced && (_veh == null || Vector3.Distance(transform.position, _veh.transform.position) > respawnDistance))
             {
@@ -70,7 +95,7 @@ namespace KareraSpec
             if (_vel.sqrMagnitude < 0.04f) { _vel = Vector3.zero; return; }
 
             // Slide with Coulomb friction, following terrain height below.
-            float decel = isBig ? 9f : 5.5f;
+            float decel = isBig ? 7f : 5.5f;
             float speed = _vel.magnitude;
             float newSpeed = Mathf.Max(0f, speed - decel * Time.deltaTime);
             _vel = _vel.normalized * newSpeed;
@@ -103,7 +128,7 @@ namespace KareraSpec
             float impact = Vector3.Dot(carVel, dir);
             if (impact < pushThresholdMps) return; // too slow: rock doesn't budge (Forza rule)
 
-            _cooldown = 0.6f;
+            _cooldown = 0.35f;
             _veh = veh;
             float carMass = Mathf.Max(veh.massKg, 1f);
             float ratio = carMass / (carMass + massKg);

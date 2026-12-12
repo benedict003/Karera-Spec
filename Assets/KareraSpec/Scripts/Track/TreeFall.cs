@@ -15,7 +15,7 @@ namespace KareraSpec
         public float treeHeight = 6f;
         public float fallSpeedPenaltyMph = 20f;
         public float respawnDistance = 150f;
-        public float fallRateMultiplier = 1.7f; // 70% faster fall
+        public float fallRateMultiplier = 2.55f; // 50% faster than the previous 1.7x
 
         Transform _root;
         Quaternion _baseRot;
