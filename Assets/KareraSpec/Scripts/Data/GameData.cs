@@ -10,6 +10,7 @@ namespace KareraSpec
     {
         public string id, name, tagline, rarity, brand, drive, bodyColor, accentColor, profile;
         public float topSpeed, accel, brake, grip, nitroBoost, mass, drift;
+        public float engineTorque, finalDrive; // optional stock-spec overrides (0 = derive as before)
         public float aeroDrag, downforce, cornerStiffness, peakSlip, understeerK;
         public int nitroCharges, idleRpm, redlineRpm, price;
 

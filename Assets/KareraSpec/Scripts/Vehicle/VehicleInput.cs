@@ -39,6 +39,15 @@ namespace KareraSpec
             if (!Mathf.Approximately(steerTarget, 0f) && !Mathf.Approximately(State.Steer, 0f)
                 && Mathf.Sign(steerTarget) != Mathf.Sign(State.Steer))
                 rate = steerResponseRate * 3.12f; // +20% countersteer snap
+            else if (!Mathf.Approximately(steerTarget, 0f) && Mathf.Sign(steerTarget) == Mathf.Sign(State.Steer))
+            {
+                // Hard turn-in delay: steering further into a full-lock turn
+                // ramps up to 50% slower (smoothly with input hardness), so
+                // turn-in is progressive instead of snapping the nose in —
+                // steadier drift initiation. Countersteer/return unaffected.
+                float hard = Mathf.SmoothStep(0.5f, 1f, Mathf.Abs(steerTarget));
+                rate *= 1f - 0.5f * hard;
+            }
             float steer = Mathf.MoveTowards(State.Steer, steerTarget, rate * dt);
 
             State = new VehicleInputState

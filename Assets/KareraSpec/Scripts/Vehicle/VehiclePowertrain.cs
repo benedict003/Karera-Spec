@@ -31,7 +31,8 @@ namespace KareraSpec
             tuning = tuning ?? new Tuning();
             RedlineRpm = def.redlineRpm > 0 ? def.redlineRpm : 6500;
             IdleRpm = def.idleRpm > 0 ? def.idleRpm : 900;
-            FinalDrive = def.drive == "f" ? 4.1f : def.drive == "a" ? 3.7f : 3.9f;
+            FinalDrive = def.finalDrive > 0f ? def.finalDrive
+                : def.drive == "f" ? 4.1f : def.drive == "a" ? 3.7f : 3.9f;
             // Gearbox spread: gears top out at fractions of the car's top speed at redline.
             float[] topFrac = { 0.32f, 0.48f, 0.64f, 0.78f, 0.90f, 1.0f };
             GearRatios = new float[6];
@@ -42,8 +43,10 @@ namespace KareraSpec
                 GearRatios[i] = Mathf.Max(0.3f, RedlineRpm / Mathf.Max(wheelRpmAtTop * FinalDrive, 1f));
             }
             float massKg = def.mass * tuning.MassMult;
-            EngineTorqueNm = Mathf.Clamp(def.accel * tuning.AccelMult * massKg * wheelRadiusM
-                / (GearRatios[0] * FinalDrive) * 1.05f, 120f, 750f);
+            EngineTorqueNm = def.engineTorque > 0f
+                ? def.engineTorque * tuning.AccelMult // stock-spec peak torque (e.g. AE86 4A-GE 149 Nm)
+                : Mathf.Clamp(def.accel * tuning.AccelMult * massKg * wheelRadiusM
+                    / (GearRatios[0] * FinalDrive) * 1.05f, 120f, 750f);
             Reset();
         }
 
