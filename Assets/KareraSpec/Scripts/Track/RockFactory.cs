@@ -13,10 +13,10 @@ namespace KareraSpec
 
     /// <summary>
     /// Low-poly rock variants (Resources/Models/rock.fbx, 8 rocks,
-    /// 280-1228 tris each, natural sizes 0.1-0.5 m — runtime scaling makes
-    /// small verge rocks and big shortcut boulders). One shared palette
-    /// texture bound by material name; returns null if the model is missing
-    /// (TrackBuilder then falls back to plain sphere rocks).
+    /// 43-1228 tris each, ~1 m natural size — runtime scaling makes small
+    /// verge rocks and big shortcut boulders). Each rock has its own
+    /// Rock_N texture bound by variant index; returns null if the model is
+    /// missing (TrackBuilder then falls back to plain sphere rocks).
     /// </summary>
     public static class RockFactory
     {
@@ -33,8 +33,12 @@ namespace KareraSpec
                 Debug.LogWarning("RockFactory: rock model not found, using sphere rocks");
                 return null;
             }
-            var tex = Resources.Load<Texture2D>("Models/rock_color");
-            if (tex != null) tex.filterMode = FilterMode.Trilinear;
+            var texByIndex = new Dictionary<int, Texture2D>();
+            for (int i = 1; i <= 8; i++)
+            {
+                var t = Resources.Load<Texture2D>($"Models/rock_{i}");
+                if (t != null) { t.filterMode = FilterMode.Trilinear; texByIndex[i] = t; }
+            }
             var fixedMats = new HashSet<Material>();
             var list = new List<RockVariant>();
             foreach (var mf in prefab.GetComponentsInChildren<MeshFilter>(true))
@@ -42,6 +46,12 @@ namespace KareraSpec
                 var rend = mf.GetComponent<MeshRenderer>();
                 if (rend == null || mf.sharedMesh == null) continue;
                 var mats = rend.sharedMaterials;
+                // Variant index from the node name (Rock1..Rock8) -> its texture.
+                int vIndex = 0;
+                string nm = mf.name;
+                for (int k = nm.Length - 1; k >= 0 && char.IsDigit(nm[k]); k--)
+                    int.TryParse(nm.Substring(k), out vIndex);
+                var tex = vIndex > 0 && texByIndex.TryGetValue(vIndex, out var tv) ? tv : null;
                 foreach (var m in mats) FixMaterial(m, fixedMats, tex);
                 var b = mf.sharedMesh.bounds;
                 list.Add(new RockVariant

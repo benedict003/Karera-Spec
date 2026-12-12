@@ -587,6 +587,7 @@ namespace KareraSpec
             // instancing on, shadow casting off, per-tree frustum culling, ~8k tris.
             var pineVariants = PineTreeFactory.GetVariants();
             int pineCount = 0;
+            var pinePositions = new List<Vector3>(); // for rock deconfliction below
             const int pineCap = 480;
 
             float R01() => (float)rng.NextDouble();
@@ -599,6 +600,7 @@ namespace KareraSpec
                 float offAbs = f.HalfWidth * 1.15f + extra;
                 if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
                 var pos = GroundPos(f, side, offAbs, sw, out float gy);
+                pinePositions.Add(pos);
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
                 var treeRoot = new GameObject("PineTree");
                 treeRoot.transform.SetParent(group.transform, false);
@@ -687,13 +689,29 @@ namespace KareraSpec
                 void AddRock(float s, float side, float extra, float targetH, bool big)
                 {
                     if (placedRocks >= rockCap) return;
-                    float sw = Profile.Wrap(s);
-                    var f = Profile.FrameAt(sw);
-                    float offAbs = f.HalfWidth * 1.15f + extra;
-                    if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
+                    // Deconflict with pines (especially big rocks): retry a few
+                    // metres along the track before giving up.
+                    float clearance = big ? 2.4f : 1.3f;
+                    float sw = 0f, offAbs = 0f;
+                    Vector3 pos = default;
+                    bool placed = false;
+                    for (int attempt = 0; attempt < 3 && !placed; attempt++)
+                    {
+                        sw = Profile.Wrap(s + attempt * 2.7f);
+                        var f = Profile.FrameAt(sw);
+                        offAbs = f.HalfWidth * 1.15f + extra;
+                        if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
+                        pos = GroundPos(f, side, offAbs, sw, out float gy);
+                        placed = true;
+                        foreach (var pp in pinePositions)
+                        {
+                            float dx = pos.x - pp.x, dz = pos.z - pp.z;
+                            if (dx * dx + dz * dz < clearance * clearance) { placed = false; break; }
+                        }
+                    }
+                    if (!placed) return;
                     var variant = rockVariants[rng.Next(rockVariants.Length)];
                     float sc = targetH / Mathf.Max(variant.Height, 0.01f);
-                    var pos = GroundPos(f, side, offAbs, sw, out float gy);
                     var go = new GameObject(big ? "BigRock" : "Rock");
                     go.transform.SetParent(group.transform, false);
                     go.transform.position = pos - Vector3.up * (0.16f * targetH);
@@ -705,16 +723,19 @@ namespace KareraSpec
                     rend.shadowCastingMode = ShadowCastingMode.On;
                     var mc = go.AddComponent<MeshCollider>();
                     mc.sharedMesh = variant.Mesh;
-                    // Wide trigger so fast hits register before tunnelling.
+                    // Trigger registers fast hits before tunnelling; tighter on big
+                    // rocks so they only start moving near solid contact (you have
+                    // to actually shove them, they don't slide away early).
                     var trig = go.AddComponent<SphereCollider>();
                     trig.isTrigger = true;
-                    trig.radius = variant.Width * 0.8f;
+                    trig.radius = variant.Width * (big ? 0.55f : 0.8f);
                     trig.center = new Vector3(0f, variant.Height * 0.45f, 0f);
                     var push = go.AddComponent<RockPush>();
                     push.isBig = big;
                     push.massKg = big
-                        ? 900f * Mathf.Pow(targetH, 1.5f)
+                        ? 2200f * Mathf.Pow(targetH, 1.5f) // very heavy (H=2.6m -> ~9200kg)
                         : 320f * Mathf.Pow(targetH, 3f) + 25f;
+                    push.pushThresholdMps = big ? 11f + targetH * 3f : 9f;
                     placedRocks++;
                 }
 

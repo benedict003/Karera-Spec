@@ -1,26 +1,28 @@
-"""Convert the Low-Poly rocks FBX into game-ready rock variants.
+"""Convert the low-poly rocks FBX into game-ready rock variants.
 
 Run: blender --background --python Tools/convert_rocks.py
 
-Source: Downloads/Rocks_fbx.zip (8 small rock meshes, 280-1228 tris,
-0.09-0.61 m) + Downloads/textures.zip (BaseColor/Normal/AO/Roughness maps
-for one shared material). Each rock is flattened to a base pivot at its
-natural size (runtime scaling makes small/boulder variants). The palette
-BaseColor is copied alongside for Unity-side binding by material name.
-
-Output: Assets/KareraSpec/Resources/Models/rock.fbx (+ rock_color.jpg),
-variants spaced 3 m apart in the FBX for Blender inspection.
+Source: Downloads/Fbx.zip + Downloads/Textures (1).zip (extracted to the
+temp rocks2 folder): 8 rocks, 43-65 tris each, ~1 m, each with its own
+Rock_N material/texture (2048px). Textures are downscaled to 512px,
+each rock is flattened to a base pivot at natural size, and exported to
+Assets/KareraSpec/Resources/Models/rock.fbx (variants spaced 3 m apart
+in the FBX for Blender inspection; runtime uses the shared meshes).
+Textures are copied to Resources/Models/rock_{1..8}.png for Unity-side
+binding by material/mesh name.
 """
 import bpy
 import os
 import shutil
 import numpy as np
 
-SRC = r"C:\Users\benedict\AppData\Local\Temp\opencode\rocks\fbx\Rocks.fbx"
-TEX_SRC = r"C:\Users\benedict\AppData\Local\Temp\opencode\rocks\textures\Rock_texturing_Material_BaseColor.png"
+SRC = r"C:\Users\benedict\AppData\Local\Temp\opencode\rocks2\Fbx\Rocks.fbx"
+TEX_DIR_SRC = r"C:\Users\benedict\AppData\Local\Temp\opencode\rocks2\Textures"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FBX_OUT = os.path.join(ROOT, "Assets", "KareraSpec", "Resources", "Models", "rock.fbx")
 RES_DIR = os.path.join(ROOT, "Assets", "KareraSpec", "Resources", "Models")
+SRC_ROOT_TEX = os.path.join(ROOT, "Models", "rock_textures")
+TEX_OUT_SIZE = 512
 
 
 def tri_count(ob):
@@ -28,24 +30,41 @@ def tri_count(ob):
 
 
 os.makedirs(RES_DIR, exist_ok=True)
-shutil.copyfile(TEX_SRC, os.path.join(RES_DIR, "rock_color.png"))
+os.makedirs(SRC_ROOT_TEX, exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=SRC)
 
-tex_img = bpy.data.images.load(os.path.join(RES_DIR, "rock_color.png"))
-mat = bpy.data.materials.new("RockMat")
-mat.use_nodes = True
-tex_node = mat.node_tree.nodes.new("ShaderNodeTexImage")
-tex_node.image = tex_img
-mat.node_tree.links.new(tex_node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
-mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.95
+# Per-rock materials with downscaled textures (Rock_1 .. Rock_8).
+mats = {}
+for i in range(1, 9):
+    src_tex = os.path.join(TEX_DIR_SRC, f"Rock_{i}.png")
+    img = bpy.data.images.load(src_tex)
+    if img.size[0] != TEX_OUT_SIZE:
+        img.scale(TEX_OUT_SIZE, TEX_OUT_SIZE)
+    out_png = os.path.join(RES_DIR, f"rock_{i}.png")
+    img.filepath_raw = out_png
+    img.file_format = 'PNG'
+    img.save()
+    shutil.copyfile(out_png, os.path.join(SRC_ROOT_TEX, f"rock_{i}.png"))
+    mat = bpy.data.materials.new(f"Rock_{i}")
+    mat.use_nodes = True
+    tex_node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tex_node.image = img
+    mat.node_tree.links.new(tex_node.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+    mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.95
+    mats[f"Rock_{i}"] = mat
+    print(f"TEX rock_{i}: {img.size[0]}x{img.size[1]} -> {out_png}")
 
 trees = [o for o in bpy.data.objects if o.type == "MESH"]
 print(f"FOUND rocks: {[t.name for t in trees]}")
 out_objs = []
 for idx, ob in enumerate(trees, 1):
     me = ob.data
+    mat = mats.get(ob.name)
+    if mat is None:
+        print(f"SKIP {ob.name} (no material)")
+        continue
     co = np.empty((len(me.vertices), 3), dtype=np.float32)
     me.vertices.foreach_get("co", co.ravel())
     m = np.array(ob.matrix_world)

@@ -70,7 +70,7 @@ namespace KareraSpec
             if (_vel.sqrMagnitude < 0.04f) { _vel = Vector3.zero; return; }
 
             // Slide with Coulomb friction, following terrain height below.
-            float decel = isBig ? 7f : 5.5f;
+            float decel = isBig ? 9f : 5.5f;
             float speed = _vel.magnitude;
             float newSpeed = Mathf.Max(0f, speed - decel * Time.deltaTime);
             _vel = _vel.normalized * newSpeed;
@@ -108,7 +108,7 @@ namespace KareraSpec
             float carMass = Mathf.Max(veh.massKg, 1f);
             float ratio = carMass / (carMass + massKg);
             float rockSpeed = isBig
-                ? Mathf.Min(impact * ratio * 1.1f, impact * 0.5f)
+                ? Mathf.Min(impact * ratio * 0.55f, impact * 0.18f) // very heavy: grinds along slowly, car must shove it
                 : Mathf.Min(impact * ratio * 1.7f, impact * 0.95f);
             Vector3 desired = dir * rockSpeed;
             // Keep the stronger of existing slide vs new shove along dir.
