@@ -100,6 +100,10 @@ namespace KareraSpec
         float _unstickTimer;    // active reverse/forward escape pulse
         float _unstickCooldown;
         int _unstickDir;        // -1 = pulse backward (nose-in), +1 = pulse forward (backed-in)
+        Vector3 _bounceNormal;  // queued wall bounce (applied next FixedUpdate)
+        float _bounceClosing;
+        float _bounceTime;
+        bool _bouncePending;
         bool _counterSteering;
 
         void EnsureComponents()
@@ -218,8 +222,45 @@ namespace KareraSpec
             // (normal facing the car) register at closing speed.
             Vector3 normal = col.contacts[0].normal;
             float approach = -Vector3.Dot(col.relativeVelocity, normal);
-            if (approach < 2.5f) return;
-            PlayImpactFX(col.contacts[0].point, normal, Mathf.Clamp(approach / 16f, 0.25f, 1.4f));
+            // NOTE: no early return here — contacts[0] is often a wheel ground
+            // contact (small approach) bundled with a wall contact, and the
+            // bounce scan below must still run for those events.
+            if (approach >= 2.5f)
+                PlayImpactFX(col.contacts[0].point, normal, Mathf.Clamp(approach / 16f, 0.25f, 1.4f));
+            // Realistic wall bounce: queue a rebound off STATIC obstacles only
+            // (houses, fences, poles, parked vehicles, buildings). Applied next
+            // FixedUpdate (velocity changes inside physics callbacks are unsafe).
+            // Use the STRONGEST wall-like contact (contacts[0] is often a wheel
+            // ground contact) and the closing speed captured HERE — by next
+            // FixedUpdate the solver has already zeroed the normal velocity, so
+            // the rebound must be reconstructed from the stored closing speed:
+            // reflected at restitution 0.38, tangential keeps 85% (scrape),
+            // angular damped — the car ricochets off a wall/fence instead of
+            // dead-stopping or wedging into it. Ground surfaces (up-facing
+            // normals / Surface* tags), pushable rocks, trees (trigger-only
+            // anyway) and dynamic vehicles are excluded.
+            float bestApproach = 0f; Vector3 bounceNormal = default; bool hasBounce = false;
+            for (int i = 0; i < col.contacts.Length; i++)
+            {
+                var c = col.contacts[i];
+                if (c.normal.y > 0.65f) continue;
+                float a = -Vector3.Dot(col.relativeVelocity, c.normal);
+                if (a > bestApproach) { bestApproach = a; bounceNormal = c.normal; hasBounce = true; }
+            }
+            if (!hasBounce || bestApproach < 1.5f) return;
+            string tag = col.collider.gameObject.tag;
+            if (tag == "SurfaceGrass" || tag == "SurfaceDirt" || tag == "SurfaceDry") return;
+            var otherRb = col.collider.attachedRigidbody;
+            if (otherRb != null && !otherRb.isKinematic) return;
+            if (otherRb != null && otherRb.GetComponent<VehicleController>() != null) return;
+            if (col.collider.GetComponentInParent<RockPush>() != null) return;
+            if (!_bouncePending || bestApproach > _bounceClosing)
+            {
+                _bounceNormal = bounceNormal;
+                _bounceClosing = bestApproach;
+                _bounceTime = Time.time;
+                _bouncePending = true;
+            }
         }
 
         /// <summary>Smoothly shed speed: decelerate by totalMps over duration seconds (queued/merged).</summary>
@@ -348,6 +389,27 @@ namespace KareraSpec
             if (rb == null || wheels == null || wheels.Length < 4) return;
             EnsureComponents();
             if (!ControlsEnabled) { UpdateWheelTelemetryOnly(); ZeroControls(); return; }
+
+            // Apply queued wall bounce (see OnCollisionEnter): the solver has
+            // already removed the normal velocity, so reconstruct the rebound
+            // from the stored closing speed: tangential (current) keeps 85%,
+            // normal rebounds at restitution 0.38 of the closing speed, angular
+            // damped — a realistic ricochet off walls/fences/poles.
+            if (_bouncePending)
+            {
+                _bouncePending = false;
+                if (Time.time - _bounceTime > 0.12f) { /* stale (e.g. reset/teleport since) — drop it */ }
+                else
+                {
+                    Vector3 v = rb.linearVelocity;
+                    Vector3 vt = v - _bounceNormal * Vector3.Dot(v, _bounceNormal);
+                    float rebound = _bounceClosing * 0.38f;
+                    rb.linearVelocity = vt * 0.85f - _bounceNormal * rebound;
+                    rb.angularVelocity *= 0.75f;
+                    _stuckTimer = 0f;
+                    Debug.Log($"Wall bounce: closing {_bounceClosing * 3.6f:0} km/h -> rebound {rebound * 3.6f:0} km/h");
+                }
+            }
 
             var inp = _input.State;
             float throttle = inp.Throttle;

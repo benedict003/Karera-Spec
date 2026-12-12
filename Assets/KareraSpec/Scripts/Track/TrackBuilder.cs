@@ -716,6 +716,37 @@ namespace KareraSpec
             float R01() => (float)rng.NextDouble();
             float L = Profile.Length;
             var spots = new[] { 0.03f, 0.10f, 0.18f, 0.27f, 0.47f, 0.52f, 0.55f, 0.83f, 0.88f, 0.93f };
+            // Euclidean clearance vs nearest centreline point (any arm), so a
+            // large block on a bend can never intrude into the racing surface.
+            var tbSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < L; qs += 1f)
+            {
+                var qf = Profile.FrameAt(qs);
+                tbSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            Vector3 ClearBuilding(Vector3 pos, float needBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            {
+                nearFrame = default; nearS = 0f;
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    int bi = 0; float best = float.MaxValue;
+                    for (int i = 0; i < tbSamples.Count; i++)
+                    {
+                        var d = tbSamples[i].pos - pos; d.y = 0f;
+                        float sq = d.sqrMagnitude;
+                        if (sq < best) { best = sq; bi = i; }
+                    }
+                    var smp = tbSamples[bi];
+                    nearFrame = smp.frame; nearS = smp.s;
+                    float dist = Mathf.Sqrt(best);
+                    float need = smp.hw + needBeyondEdge;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                return pos;
+            }
             int placed = 0;
             for (int i = 0; i < spots.Length; i++)
             {
@@ -730,7 +761,8 @@ namespace KareraSpec
                 float latAbs = Mathf.Max(f.HalfWidth + 10f + R01() * 5f, f.HalfWidth + boundR + 1.5f);
                 float lat = side * latAbs;
                 Vector3 pos = f.Position + f.Right * lat;
-                pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.3f;
+                pos = ClearBuilding(pos, boundR + 1.0f, out var bf2, out float bs2);
+                pos.y = TerrainHeightAt(bf2, Vector3.Dot(bf2.Right, pos - bf2.Position), bs2) - 0.3f;
                 var go = new GameObject("TownBuilding");
                 go.transform.SetParent(group.transform, false);
                 go.transform.position = pos;
@@ -794,14 +826,62 @@ namespace KareraSpec
                 if (!collide) { var col = go.GetComponent<Collider>(); if (col != null) Destroy(col); }
                 return go;
             }
-            Transform RootAt(float s, float lat, float yawExtraDeg = 0f)
+            // Euclidean road clearance for landmarks/fences: bend chords and
+            // adjacent hairpin arms can pull a centreline-offset prop onto the
+            // asphalt — these must never hinder the racing surface or finishing.
+            var roadSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < Profile.Length; qs += 1f)
+            {
+                var qf = Profile.FrameAt(qs);
+                roadSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            Vector3 ClearOfRoad(Vector3 pos, float needBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            {
+                nearFrame = default; nearS = 0f;
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    int bi = 0; float best = float.MaxValue;
+                    for (int i = 0; i < roadSamples.Count; i++)
+                    {
+                        var d = roadSamples[i].pos - pos; d.y = 0f;
+                        float sq = d.sqrMagnitude;
+                        if (sq < best) { best = sq; bi = i; }
+                    }
+                    var smp = roadSamples[bi];
+                    nearFrame = smp.frame; nearS = smp.s;
+                    float dist = Mathf.Sqrt(best);
+                    float need = smp.hw + needBeyondEdge;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                return pos;
+            }
+            float BendSagitta(float s, float halfLen)
+            {
+                float h1 = Profile.FrameAt(Profile.Wrap(s - 10f)).HeadingRad * Mathf.Rad2Deg;
+                float h2 = Profile.FrameAt(Profile.Wrap(s + 10f)).HeadingRad * Mathf.Rad2Deg;
+                float d = Mathf.Abs(Mathf.DeltaAngle(h1, h2)) * Mathf.Deg2Rad;
+                if (d < 0.01f) return 0f;
+                float R = 20f / d;
+                float a = Mathf.Min(halfLen, R * 0.9f);
+                return R - Mathf.Sqrt(Mathf.Max(R * R - a * a, 0f));
+            }
+
+            Transform RootAt(float s, float lat, float yawExtraDeg = 0f, float needBeyondEdge = 0f)
             {
                 s = Profile.Wrap(s);
                 var f = Profile.FrameAt(s);
                 var root = new GameObject("Landmark");
                 root.transform.SetParent(group.transform, false);
                 Vector3 pos = f.Position + f.Right * lat;
-                pos.y = TerrainHeightAt(f, lat, s) - 0.15f;
+                if (needBeyondEdge > 0f)
+                {
+                    pos = ClearOfRoad(pos, needBeyondEdge, out var nf, out float ns);
+                    pos.y = TerrainHeightAt(nf, Vector3.Dot(nf.Right, pos - nf.Position), ns) - 0.15f;
+                }
+                else pos.y = TerrainHeightAt(f, lat, s) - 0.15f;
                 root.transform.position = pos;
                 root.transform.rotation = Quaternion.Euler(0f, f.HeadingRad * Mathf.Rad2Deg + yawExtraDeg, 0f);
                 _houseRoots.Add(root.transform); // culler-managed like houses
@@ -814,7 +894,7 @@ namespace KareraSpec
 
             // Church (Gundaway, left side near start).
             {
-                var r = RootAt(150f, -(hw + 13f));
+                var r = RootAt(150f, -(hw + 13f), 0f, 12.5f);
                 Box(r, "ChurchNave", new Vector3(0f, 2.4f, 0f), new Vector3(8f, 4.8f, 16f), white, collide: true);
                 Box(r, "ChurchRoofL", new Vector3(-2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, 38f));
                 Box(r, "ChurchRoofR", new Vector3(2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, -38f));
@@ -826,7 +906,7 @@ namespace KareraSpec
             }
             // School / municipal hall (right side, Zamora segment).
             {
-                var r = RootAt(330f, hw + 12f);
+                var r = RootAt(330f, hw + 12f, 0f, 11f);
                 Box(r, "Hall", new Vector3(0f, 3f, 0f), new Vector3(16f, 6f, 9f), new Color(0.88f, 0.82f, 0.68f), collide: true);
                 Box(r, "HallRoof", new Vector3(0f, 6.3f, 0f), new Vector3(17f, 0.4f, 10f), new Color(0.5f, 0.22f, 0.16f));
                 var glass = new Color(0.15f, 0.18f, 0.22f);
@@ -863,7 +943,7 @@ namespace KareraSpec
                 for (float s = 45f; s < 200f; s += 26f)
                 {
                     float side = ai % 2 == 0 ? -1f : 1f;
-                    var r = RootAt(s, side * (hw + 4.2f));
+                    var r = RootAt(s, side * (hw + 4.2f), 0f, 2.9f);
                     Box(r, "StallCounter", new Vector3(0f, 1f, 0f), new Vector3(3f, 2f, 2.2f), wood, collide: true);
                     Box(r, "StallAwning", new Vector3(0f, 2.9f, 0f), new Vector3(3.6f, 0.15f, 3f), awnings[ai % 3], Quaternion.Euler(0f, 0f, 10f));
                     ai++;
@@ -871,8 +951,12 @@ namespace KareraSpec
             }
             // Guide fences on bend outsides: physical/visual channel that
             // blocks run-off lines and funnels the car back to the route.
+            // Segments are pushed Euclidean-clear of the asphalt (centre at
+            // least edge + 1.0 m + bend sagitta for the 7.5 m segment) so a
+            // fence can never intrude into — or hinder finishing on — the road.
             {
                 int fences = 0;
+                int fencesPushed = 0;
                 for (float s = 14f; s < Profile.Length - 14f; s += 10f)
                 {
                     float h1 = Profile.FrameAt(s - 14f).HeadingRad * Mathf.Rad2Deg;
@@ -886,7 +970,10 @@ namespace KareraSpec
                         var f = Profile.FrameAt(fs);
                         float lat = outside * (f.HalfWidth + 2.3f);
                         Vector3 pos = f.Position + f.Right * lat;
-                        pos.y = TerrainHeightAt(f, lat, fs) + 0.45f;
+                        Vector3 pos0 = pos;
+                        pos = ClearOfRoad(pos, 1.0f + BendSagitta(fs, 3.75f), out var nf2, out float ns2);
+                        if ((pos - pos0).sqrMagnitude > 0.0001f) fencesPushed++;
+                        pos.y = TerrainHeightAt(nf2, Vector3.Dot(nf2.Right, pos - nf2.Position), ns2) + 0.45f;
                         var seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
                         seg.name = "GuideFence";
                         seg.transform.SetParent(fenceGroup.transform, false);
@@ -898,7 +985,7 @@ namespace KareraSpec
                         fences++;
                     }
                 }
-                Debug.Log($"TrackBuilder: placed {fences} guide fence segments on {def.id}");
+                Debug.Log($"TrackBuilder: placed {fences} guide fence segments on {def.id} ({fencesPushed} pushed clear of road)");
             }
         }
 
@@ -1642,6 +1729,38 @@ namespace KareraSpec
             var flagMats = new[] { Mat(pal.Accent()), Mat(Color.white), Mat(pal.KerbA()) };
             var group = new GameObject("Checkpoints");
             group.transform.SetParent(Root.transform, false);
+            // Pole clearance: centreline-offset poles can chord onto the asphalt
+            // at bends — enforce Euclidean distance from the nearest centreline
+            // point (any arm) before placing each pole.
+            var cpSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < Profile.Length; qs += 1f)
+            {
+                var qf = Profile.FrameAt(qs);
+                cpSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            Vector3 ClearPole(Vector3 pos, float needBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            {
+                nearFrame = default; nearS = 0f;
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    int bi = 0; float best = float.MaxValue;
+                    for (int i = 0; i < cpSamples.Count; i++)
+                    {
+                        var d = cpSamples[i].pos - pos; d.y = 0f;
+                        float sq = d.sqrMagnitude;
+                        if (sq < best) { best = sq; bi = i; }
+                    }
+                    var smp = cpSamples[bi];
+                    nearFrame = smp.frame; nearS = smp.s;
+                    float dist = Mathf.Sqrt(best);
+                    float need = smp.hw + needBeyondEdge;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                return pos;
+            }
             for (int i = 1; i < count; i++)
             {
                 float s = Profile.Length * i / count;
@@ -1656,13 +1775,15 @@ namespace KareraSpec
                 line.transform.localScale = new Vector3(f.HalfWidth * 2f, 0.04f, 0.55f);
                 line.GetComponent<MeshRenderer>().sharedMaterial = lineMat;
                 var lc = line.GetComponent<Collider>(); if (lc != null) Destroy(lc);
-                // Poles (collidable) with a flag on top each. Kept 2.2 m beyond
-                // the edge and thick enough to see: a car hugging the kerb
-                // (side ~0.9 m past the edge) can never clip one invisibly.
+                // Poles (collidable, bounce off them realistically) with a flag
+                // on top each. Kept >=1.2 m beyond the edge (Euclidean, any arm):
+                // a car hugging the kerb can never clip one invisibly, and a pole
+                // can never hinder crossing the checkpoint/finish line.
                 foreach (float side in new[] { -1f, 1f })
                 {
                     var polePos = f.Position + f.Right * (side * (f.HalfWidth + 2.2f));
-                    polePos.y = TerrainHeightAt(f, side * (f.HalfWidth + 2.2f), s);
+                    polePos = ClearPole(polePos, 1.2f, out var pf, out float ps);
+                    polePos.y = TerrainHeightAt(pf, Vector3.Dot(pf.Right, polePos - pf.Position), ps);
                     var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                     pole.name = $"Checkpoint{i}Pole";
                     pole.transform.SetParent(group.transform, false);
