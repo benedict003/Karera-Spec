@@ -362,9 +362,9 @@ namespace KareraSpec
 
         RectTransform BuildAe86Cluster(Transform parent)
         {
-            const float pw = 720f;
-            float ph = pw * 756f / 1344f;
-            var panel = At(parent, "Ae86Cluster", C, C, new Vector2(0f, -325f), new Vector2(pw, ph));
+            const float pw = 760f;
+            float ph = pw * 620f / 1600f; // SVG viewBox aspect
+            var panel = At(parent, "Ae86Cluster", C, C, new Vector2(0f, -350f), new Vector2(pw, ph));
             var tex = Resources.Load<Texture2D>("Textures/ae86_cluster");
             if (tex != null)
             {
@@ -375,25 +375,30 @@ namespace KareraSpec
             var needleSprite = MakeNeedleSprite();
             // Gauge centres as fractions of the artwork (x, y-from-bottom), needle
             // above-pivot length as a fraction of panel width.
-            RectTransform AddNeedle(string name, float fx, float fyBottom, float aboveLenFrac)
+            RectTransform AddNeedle(string name, float fx, float fyBottom, float aboveLenFrac, float widthFrac)
             {
                 float rectH = aboveLenFrac * pw / 0.875f; // pivot at 12.5% of sprite height
                 var rt = At(panel, name, C, new Vector2(0.5f, 0.125f),
-                    new Vector2((fx - 0.5f) * pw, (fyBottom - 0.5f) * ph), new Vector2(11f, rectH));
+                    new Vector2((fx - 0.5f) * pw, (fyBottom - 0.5f) * ph), new Vector2(widthFrac * pw, rectH));
                 var im = rt.gameObject.AddComponent<Image>();
                 im.sprite = needleSprite;
                 im.raycastTarget = false;
                 rt.localRotation = Quaternion.Euler(0f, 0f, 135f); // zero mark (down-left)
                 return rt;
             }
-            _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 0.312f, 0.50f, 0.115f);
-            _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 0.648f, 0.50f, 0.115f);
-            // Fuel needle: static near FULL as in the artwork (fuel system is cosmetic).
-            var fuel = AddNeedle("Ae86FuelNeedle", 0.117f, 0.355f, 0.032f);
-            fuel.localRotation = Quaternion.Euler(0f, 0f, -52f);
-            // Temp needle: static at warm mid-scale.
-            var temp = AddNeedle("Ae86TempNeedle", 0.868f, 0.378f, 0.032f);
-            temp.localRotation = Quaternion.Euler(0f, 0f, 22f);
+            // Geometry from the source SVG (1600x620): speed centre (480,278),
+            // tach (1035,278), needle length 166 units, ticks to 198. SVG rotate()
+            // is clockwise-from-up, so Unity rotation.z = -svgAngle.
+            _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 480f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.006f);
+            _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 1035f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.006f);
+            // Small gauges (static, at the SVG's default values): fuel .78 -> SVG
+            // angle +36.4 -> Unity -36.4; oil .72 -> +24.2 -> -24.2; temp .63 -> +14.3 -> -14.3.
+            var fuel = AddNeedle("Ae86FuelNeedle", 118f / 1600f, 1f - 415f / 620f, 57f / 1600f, 0.004f);
+            fuel.localRotation = Quaternion.Euler(0f, 0f, -36f);
+            var oil = AddNeedle("Ae86OilNeedle", 1483f / 1600f, 1f - 323f / 620f, 48f / 1600f, 0.004f);
+            oil.localRotation = Quaternion.Euler(0f, 0f, -24f);
+            var temp = AddNeedle("Ae86TempNeedle", 1483f / 1600f, 1f - 473f / 620f, 48f / 1600f, 0.004f);
+            temp.localRotation = Quaternion.Euler(0f, 0f, -14f);
             return panel;
         }
 
