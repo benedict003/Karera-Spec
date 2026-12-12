@@ -87,6 +87,8 @@ namespace KareraSpec
         float _handbrakeTimer;
         float _handbrakeAmount;
         float _handbrakeTapTimer;
+        float _handbrakeHoldTime;
+        float _holdRamp;
         bool _prevHandbrake;
         float _counterPushTimer;
         float _slowAmount;
@@ -172,6 +174,8 @@ namespace KareraSpec
             _driftTime = 0f;
             _recoveryFactor = 0f;
             _handbrakeTapTimer = 0f;
+            _handbrakeHoldTime = 0f;
+            _holdRamp = 0f;
             _prevHandbrake = false;
             _lockSmooth = -1f;
             for (int i = 0; i < _spinDeg.Length; i++) _spinDeg[i] = 0f;
@@ -343,9 +347,10 @@ namespace KareraSpec
             bool stabilityOn = StabilityOn;
             // Handbrake engagement: fast bite to 60%, then a tap boost — for
             // ~0.3 s after the press the target is 92% (strong initiation for
-            // drift flicks/donuts when tapping Space), settling back to the
-            // 75% plateau for long holds so a held handbrake stays a
-            // controllable slide instead of escalating to a scrubbed stop.
+            // drift flicks/donuts when tapping Space), settling to the 75%
+            // plateau, then creeping up gradually the longer the hold lasts
+            // (see hold ramp below) so a held handbrake progressively
+            // deepens the drift at a controllable rate.
             float spdNow = rb.linearVelocity.magnitude;
             // Low/mid speed (donut territory, <~40 mph): longer, stronger tap
             // so a Space tap there can break the rear loose and hold the slide.
@@ -353,7 +358,19 @@ namespace KareraSpec
             _prevHandbrake = handbrake;
             _handbrakeTapTimer = Mathf.Max(0f, _handbrakeTapTimer - Time.fixedDeltaTime);
             bool hbTapping = handbrake && _handbrakeTapTimer > 0f;
-            float hbTarget = handbrake ? (hbTapping ? (spdNow < 18f ? 0.95f : 0.85f) : 0.75f) : 0f;
+            // Gradual drift build on a sustained hold: after the initial tap
+            // bite (unchanged), the effective pull keeps creeping up —
+            // plateau 0.75 -> 0.92 over ~0.9s at low speed, ~1.6s at pace —
+            // so holding the handbrake progressively deepens the drift
+            // instead of snapping to a fixed angle. Release decays the hold
+            // clock 3x faster than it builds, so taps don't stack the ramp.
+            if (handbrake) _handbrakeHoldTime += Time.fixedDeltaTime;
+            else _handbrakeHoldTime = Mathf.Max(0f, _handbrakeHoldTime - Time.fixedDeltaTime * 3f);
+            float rampDur = Mathf.Lerp(0.9f, 1.6f, _driftSpeed01);
+            float rampTarget = handbrake ? Mathf.Clamp01((_handbrakeHoldTime - 0.35f) / rampDur) : 0f;
+            float rampRate = rampTarget > _holdRamp ? 1.2f : 2.0f;
+            _holdRamp = Mathf.MoveTowards(_holdRamp, rampTarget, rampRate * Time.fixedDeltaTime);
+            float hbTarget = handbrake ? (hbTapping ? (spdNow < 18f ? 0.95f : 0.85f) : 0.75f + 0.17f * _holdRamp) : 0f;
             float hbRate;
             if (!handbrake) hbRate = 3f;
             else if (_handbrakeAmount < hbTarget) hbRate = _handbrakeAmount < 0.6f ? 10f : (hbTapping ? 5f : 0.30f);
@@ -713,7 +730,10 @@ namespace KareraSpec
                     // at ~30 mph), easing with speed to 0.32 at pace — a
                     // locked rear at high speed must not shed so much lateral
                     // grip that the car rotates past any catchable angle.
-                    float hbLoss = Mathf.Lerp(0.52f, 0.32f, _driftSpeed01);
+                    // Sustained-hold ramp: grip loss also creeps up (+18% at
+                    // full hold) alongside the rising handbrake amount, so
+                    // the angle builds gradually the longer Space is held.
+                    float hbLoss = Mathf.Lerp(0.52f, 0.32f, _driftSpeed01) * (1f + 0.18f * _holdRamp);
                     // Catching while still holding the handbrake: let an armed
                     // recovery partially restore rear lateral grip so the
                     // countersteer can actually settle the angle.
