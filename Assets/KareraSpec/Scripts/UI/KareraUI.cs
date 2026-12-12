@@ -362,9 +362,10 @@ namespace KareraSpec
 
         RectTransform BuildAe86Cluster(Transform parent)
         {
-            const float pw = 760f;
-            float ph = pw * 620f / 1600f; // SVG viewBox aspect
-            var panel = At(parent, "Ae86Cluster", C, C, new Vector2(0f, -350f), new Vector2(pw, ph));
+            const float pw = 620f;
+            float ph = pw * 440f / 1000f; // HUD SVG viewBox aspect
+            // Bottom-right, stacked above the gear/nitro/assists panel.
+            var panel = At(parent, "Ae86Cluster", BR, BR, new Vector2(-24f, 232f), new Vector2(pw, ph));
             var tex = Resources.Load<Texture2D>("Textures/ae86_cluster");
             if (tex != null)
             {
@@ -386,19 +387,13 @@ namespace KareraSpec
                 rt.localRotation = Quaternion.Euler(0f, 0f, 135f); // zero mark (down-left)
                 return rt;
             }
-            // Geometry from the source SVG (1600x620): speed centre (480,278),
-            // tach (1035,278), needle length 166 units, ticks to 198. SVG rotate()
-            // is clockwise-from-up, so Unity rotation.z = -svgAngle.
-            _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 480f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.0075f);
-            _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 1035f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.0075f);
-            // Small gauges (static, at the SVG's default values): fuel .78 -> SVG
-            // angle +36.4 -> Unity -36.4; oil .72 -> +24.2 -> -24.2; temp .63 -> +14.3 -> -14.3.
-            var fuel = AddNeedle("Ae86FuelNeedle", 118f / 1600f, 1f - 415f / 620f, 57f / 1600f, 0.005f);
-            fuel.localRotation = Quaternion.Euler(0f, 0f, -36f);
-            var oil = AddNeedle("Ae86OilNeedle", 1483f / 1600f, 1f - 323f / 620f, 48f / 1600f, 0.005f);
-            oil.localRotation = Quaternion.Euler(0f, 0f, -24f);
-            var temp = AddNeedle("Ae86TempNeedle", 1483f / 1600f, 1f - 473f / 620f, 48f / 1600f, 0.005f);
-            temp.localRotation = Quaternion.Euler(0f, 0f, -14f);
+            // Geometry from the HUD SVG (1000x440): speed centre (300,270) needle
+            // tip y=128 (length 142), tach centre (650,235) needle tip y=58
+            // (length 177). SVG rotate() is clockwise-from-up, so Unity
+            // rotation.z = -svgAngle (same formula as before: 135 - v*270/max).
+            // Fuel/oil/temp are bar gauges in this artwork (static at defaults).
+            _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 300f / 1000f, 1f - 270f / 440f, 142f / 1000f, 0.0075f);
+            _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 650f / 1000f, 1f - 235f / 440f, 177f / 1000f, 0.0075f);
             return panel;
         }
 
