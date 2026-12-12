@@ -58,6 +58,9 @@ namespace KareraSpec
         RectTransform _rpmFill, _minimapRect;
         RectTransform _ae86Cluster, _ae86SpeedNeedle, _ae86TachNeedle;
         Text _ae86GearText;
+        readonly Image[] _nitroFills = new Image[5];
+        readonly GameObject[] _nitroSegs = new GameObject[5];
+        static Sprite _segEmptySprite, _segFullSprite;
         float _ae86SpeedAngle = 135f, _ae86TachAngle = 135f;
         static Sprite _needleSprite;
         RawImage _minimapRaw;
@@ -304,14 +307,29 @@ namespace KareraSpec
             _minimapRaw = mm.gameObject.AddComponent<RawImage>();
             _minimapRaw.raycastTarget = false;
 
-            var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 50), new Color(0.05f, 0.06f, 0.09f, 0.62f));
-            _hudGear = TxtAt(br, "", 22, TextAnchor.MiddleRight, Accent, TR, new Vector2(-12, -3), new Vector2(44, 24), true);
-            _hudSpeed = TxtAt(br, "", 28, TextAnchor.MiddleRight, Txt, TR, new Vector2(-62, -3), new Vector2(110, 26), true);
-            var rpmBg = At(br, "RpmBg", TR, TR, new Vector2(-62, -31), new Vector2(110, 7), new Color(0.2f, 0.2f, 0.22f, 0.9f));
-            _rpmFill = At(rpmBg, "Fill", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(110, 7), Accent);
+            var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 30), new Color(0.05f, 0.06f, 0.09f, 0.62f));
+            _hudGear = TxtAt(br, "", 20, TextAnchor.MiddleRight, Accent, TR, new Vector2(-6, -3), new Vector2(36, 24), true);
+            _hudSpeed = TxtAt(br, "", 26, TextAnchor.MiddleRight, Txt, TR, new Vector2(-44, -3), new Vector2(84, 24), true);
+            var rpmBg = At(br, "RpmBg", BL, BL, new Vector2(12, 26), new Vector2(382, 3), new Color(0.2f, 0.2f, 0.22f, 0.9f));
+            _rpmFill = At(rpmBg, "Fill", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(382, 3), Accent);
             _rpmFill.pivot = new Vector2(0f, 0.5f);
-            _hudNitroText = TxtAt(br, "", 15, TextAnchor.MiddleLeft, new Color(0.45f, 0.8f, 1f), BL, new Vector2(12, 2), new Vector2(120, 18), true);
-            _hudAssists = TxtAt(br, "", 11, TextAnchor.MiddleRight, TxtDim, BR, new Vector2(-10, 2), new Vector2(230, 18));
+            // Nitro: label + bordered slanted charge segments (fill drains while burning).
+            TxtAt(br, "NITRO", 13, TextAnchor.MiddleLeft, new Color(0.9f, 0.9f, 0.92f), BL, new Vector2(12, 6), new Vector2(44, 18), true);
+            var segEmpty = MakeSegmentSprite(false);
+            var segFull = MakeSegmentSprite(true);
+            for (int i = 0; i < _nitroSegs.Length; i++)
+            {
+                var seg = At(br, $"NitroSeg{i}", BL, BL, new Vector2(60 + i * 23, 7), new Vector2(20, 16));
+                var bgImg = seg.gameObject.AddComponent<Image>();
+                bgImg.sprite = segEmpty; bgImg.raycastTarget = false;
+                var fgRt = Fill(seg, "Fill", Vector2.zero, Vector2.zero);
+                var fgImg = fgRt.gameObject.AddComponent<Image>();
+                fgImg.sprite = segFull; fgImg.type = Image.Type.Filled; fgImg.fillMethod = Image.FillMethod.Horizontal; fgImg.fillOrigin = (int)Image.OriginHorizontal.Left;
+                fgImg.raycastTarget = false;
+                _nitroSegs[i] = seg.gameObject;
+                _nitroFills[i] = fgImg;
+            }
+            _hudAssists = TxtAt(br, "", 10, TextAnchor.MiddleCenter, TxtDim, BR, new Vector2(-96, 6), new Vector2(200, 18));
 
             // AE86 (Trueno) analog cluster over the supplied dashboard artwork —
             // shown only while driving the Trueno (replaces digital speed + RPM bar).
@@ -361,12 +379,42 @@ namespace KareraSpec
             return _needleSprite;
         }
 
+        // Bordered parallelogram sprite for nitro charge segments (slanted, like
+        // racing UI pips). Empty variant: dark interior; full: orange fill.
+        static Sprite MakeSegmentSprite(bool filled)
+        {
+            if (filled && _segFullSprite != null) return _segFullSprite;
+            if (!filled && _segEmptySprite != null) return _segEmptySprite;
+            const int w = 48, h = 32;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            var border = new Color(0.82f, 0.85f, 0.88f, 1f);
+            var fillC = new Color(1f, 0.55f, 0.14f, 1f);
+            var emptyC = new Color(0.08f, 0.09f, 0.11f, 0.55f);
+            var clear = new Color(0f, 0f, 0f, 0f);
+            for (int y = 0; y < h; y++)
+            {
+                float t = y / (float)(h - 1);
+                float shift = t * 10f; // top shifted right = slanted bar
+                float left = 5f + shift, right = w - 6f + shift;
+                for (int x = 0; x < w; x++)
+                {
+                    if (x < left || x > right) { tex.SetPixel(x, y, clear); continue; }
+                    float edgeD = Mathf.Min(Mathf.Min(x - left, right - x), Mathf.Min(y, h - 1 - y));
+                    tex.SetPixel(x, y, edgeD < 2.5f ? border : (filled ? fillC : emptyC));
+                }
+            }
+            tex.Apply();
+            var sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f));
+            if (filled) _segFullSprite = sp; else _segEmptySprite = sp;
+            return sp;
+        }
+
         RectTransform BuildAe86Cluster(Transform parent)
         {
             const float pw = 620f;
             float ph = pw * 440f / 1000f; // HUD SVG viewBox aspect
-            // Bottom-right, stacked just above the (50px) gear/nitro/assists panel.
-            var panel = At(parent, "Ae86Cluster", BR, BR, new Vector2(-24f, 86f), new Vector2(pw, ph));
+            // Bottom-right, stacked just above the (30px) gear/nitro/assists panel.
+            var panel = At(parent, "Ae86Cluster", BR, BR, new Vector2(-24f, 66f), new Vector2(pw, ph));
             var tex = Resources.Load<Texture2D>("Textures/ae86_cluster");
             if (tex != null)
             {
@@ -663,8 +711,19 @@ namespace KareraSpec
                 _ae86TachNeedle.localRotation = Quaternion.Euler(0f, 0f, _ae86TachAngle);
             }
             if (_hudAssists != null)
-                _hudAssists.text = $"ABS {(c.AbsOn ? "ON" : "OFF")} · TCS {(c.TcsOn ? "ON" : "OFF")} · ESC {(c.StabilityOn ? "ON" : "OFF")} · {(c.ManualGears ? "MANUAL" : "AUTO")}";
-            if (_hudNitroText != null) _hudNitroText.text = c.NitroActive ? "NITRO >>" : $"NITRO x{c.NitroChargesLeft}";
+                _hudAssists.text = $"ABS {(c.AbsOn ? "ON" : "OFF")}·TCS {(c.TcsOn ? "ON" : "OFF")}·ESC {(c.StabilityOn ? "ON" : "OFF")}·{(c.ManualGears ? "MANUAL" : "AUTO")}";
+            // Nitro slanted segments: full = charge available, draining segment
+            // (index == charges left) empties while burning, empty = spent.
+            int maxCh = Mathf.Max(1, c.NitroMaxCharges);
+            int leftCh = c.NitroChargesLeft;
+            for (int i = 0; i < _nitroSegs.Length; i++)
+            {
+                if (_nitroSegs[i] == null) continue;
+                _nitroSegs[i].SetActive(i < maxCh);
+                if (i >= maxCh) continue;
+                float frac = i < leftCh ? 1f : (i == leftCh && c.NitroActive) ? c.NitroCharge01 : 0f;
+                if (_nitroFills[i] != null) _nitroFills[i].fillAmount = frac;
+            }
             if (_mapDots.Count > 0 && m.PlayerRoot != null)
             {
                 PlaceDot(0, m.PlayerRoot.position);

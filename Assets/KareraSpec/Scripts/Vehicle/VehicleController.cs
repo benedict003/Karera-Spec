@@ -41,6 +41,8 @@ namespace KareraSpec
         public float ThrottleInput => _throttle;
         public int NitroChargesLeft => _nitroCharges;
         public bool NitroActive => _nitroTime > 0f;
+        public int NitroMaxCharges => _maxNitroCharges;
+        public float NitroCharge01 => _nitroTime > 0f ? Mathf.Clamp01(_nitroTime / 4f) : 0f; // remaining fraction of the active charge (4s burn)
         public bool ControlsEnabled = true;
         public bool AbsOn => _input == null || _input.AbsOn;
         public bool TcsOn => _input == null || _input.TcsOn;
