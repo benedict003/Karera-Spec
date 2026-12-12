@@ -31,6 +31,15 @@ namespace KareraSpec
         float _orbitAngle;
         float _trauma;
         bool _hasSmooth;
+        // Sense-of-speed state (Forza-style): dynamic FOV + lower/pull-back
+        // framing + buffet shake + streak particles, all driven by speed.
+        Camera _cam;
+        VehicleController _controller;
+        Rigidbody _targetRb;
+        float _baseFov = 60f;
+        float _speed01;
+        ParticleSystem _speedLines;
+        ParticleSystem.EmissionModule _speedEmission;
 
         /// <summary>Impact camera shake (0..1), decays over ~0.7 s. Called by VehicleController on hits.</summary>
         public void AddTrauma(float amount)
@@ -41,8 +50,77 @@ namespace KareraSpec
         public void SetTarget(Transform t)
         {
             target = t;
+            _controller = t != null ? t.GetComponent<VehicleController>() : null;
+            _targetRb = t != null ? t.GetComponent<Rigidbody>() : null;
+            _speed01 = 0f;
             _hasSmooth = false; // snap on (re)target: grid spawns, respawns, car swaps
             if (t != null && mode == CamMode.Chase) SnapToTarget();
+        }
+
+        void Awake()
+        {
+            _cam = GetComponent<Camera>();
+            if (_cam != null) _baseFov = _cam.fieldOfView;
+            BuildSpeedLines();
+        }
+
+        void BuildSpeedLines()
+        {
+            var go = new GameObject("SpeedLines");
+            go.transform.SetParent(transform, false);
+            var ps = go.AddComponent<ParticleSystem>();
+            _speedLines = ps;
+            var main = ps.main;
+            main.loop = true;
+            main.playOnAwake = false;
+            main.duration = 1f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.14f, 0.2f);
+            main.startSpeed = 0f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.3f, 0.55f);
+            main.startColor = new Color(1f, 1f, 1f, 0.18f);
+            main.maxParticles = 160;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            _speedEmission = ps.emission;
+            _speedEmission.rateOverTime = 0f;
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Circle;
+            shape.radius = 8.5f;
+            shape.radiusThickness = 0.35f;
+            shape.position = new Vector3(0f, 0f, 19f);
+            shape.rotation = Vector3.zero;
+            var vel = ps.velocityOverLifetime;
+            vel.enabled = true;
+            vel.space = ParticleSystemSimulationSpace.Local;
+            vel.x = 0f;
+            vel.y = 0f;
+            vel.z = -60f; // streaks rush toward the camera, dying ~8m ahead
+            var renderer = ps.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Stretch;
+            renderer.lengthScale = 1f;
+            renderer.velocityScale = 0.035f;
+            var tex = MakeStreakTexture();
+            var mat = new Material(Shader.Find("Sprites/Default"));
+            mat.mainTexture = tex;
+            renderer.material = mat;
+            ps.Play();
+        }
+
+        static Texture2D MakeStreakTexture()
+        {
+            var tex = new Texture2D(64, 8, TextureFormat.RGBA32, false);
+            for (int x = 0; x < 64; x++)
+            {
+                float u = x / 63f;
+                float au = Mathf.Pow(Mathf.Sin(u * Mathf.PI), 1.5f);
+                for (int y = 0; y < 8; y++)
+                {
+                    float v = y / 7f;
+                    float av = Mathf.Sin(v * Mathf.PI);
+                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, au * av * 0.9f));
+                }
+            }
+            tex.Apply();
+            return tex;
         }
 
         static float YawDegOf(Transform t)
@@ -55,8 +133,16 @@ namespace KareraSpec
         Vector3 DesiredChasePos()
         {
             Quaternion yawOnly = Quaternion.Euler(0f, _smoothYawDeg, 0f);
-            Vector3 basePos = new Vector3(target.position.x, _smoothY, target.position.z);
-            return basePos + yawOnly * offset;
+            // Never let the smoothed height lag below the car (crests
+            // dipped the camera under the terrain).
+            float baseY = Mathf.Max(_smoothY, target.position.y);
+            Vector3 basePos = new Vector3(target.position.x, baseY, target.position.z);
+            // Sense of speed: with speed the camera drops lower and pulls
+            // back (peripheral ground rushes faster, car feels quicker).
+            Vector3 effOffset = new Vector3(offset.x,
+                Mathf.Lerp(offset.y, 2.6f, _speed01),
+                Mathf.Lerp(offset.z, -10.4f, _speed01));
+            return basePos + yawOnly * effOffset;
         }
 
         void SnapToTarget()
@@ -67,6 +153,7 @@ namespace KareraSpec
             _velPos = Vector3.zero;
             _velLook = Vector3.zero;
             _velY = 0f;
+            _speed01 = 0f;
             Vector3 lookTarget = mode == CamMode.PodiumOrbit
                 ? target.position + Vector3.up * 0.8f
                 : target.position + Vector3.up * 1.1f;
@@ -83,6 +170,8 @@ namespace KareraSpec
 
             if (mode == CamMode.PodiumOrbit)
             {
+                if (_cam != null) _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, _baseFov, 1f - Mathf.Exp(-4f * dt));
+                if (_speedLines != null) _speedEmission.rateOverTime = 0f;
                 if (!_hasSmooth) { SnapToTarget(); return; }
                 _orbitAngle += orbitSpeedDeg * Time.deltaTime;
                 float a = _orbitAngle * Mathf.Deg2Rad;
@@ -108,10 +197,27 @@ namespace KareraSpec
             // Smoothed height (filters suspension bob).
             _smoothY = Mathf.SmoothDamp(_smoothY, target.position.y, ref _velY, 0.35f, Mathf.Infinity, dt);
 
+            // Sense of speed (Forza-style): FOV widens with speed above
+            // ~80 km/h (22 m/s) — higher FOV reads as faster peripheral
+            // motion — plus an extra kick under nitro. Smoothed so it
+            // never pumps.
+            float spdMs = _controller != null ? _controller.SpeedMs
+                : (_targetRb != null ? _targetRb.linearVelocity.magnitude : 0f);
+            float speedT = Mathf.Clamp01((spdMs - 18f) / 20f);
+            float speedTarget = speedT * speedT * (3f - 2f * speedT); // smoothstep 18->38 m/s, 0..1
+            if (_controller != null && _controller.NitroActive) speedTarget = Mathf.Max(speedTarget, 0.9f);
+            float speedRate = speedTarget > _speed01 ? 3f : 2f;
+            _speed01 = Mathf.MoveTowards(_speed01, speedTarget, speedRate * dt);
+            if (_cam != null)
+            {
+                float fovTarget = _baseFov + 11f * _speed01;
+                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, fovTarget, 1f - Mathf.Exp(-4f * dt));
+            }
+            if (_speedLines != null) _speedEmission.rateOverTime = 90f * _speed01;
             Vector3 desiredPos = DesiredChasePos();
             transform.position = Vector3.SmoothDamp(transform.position, desiredPos, ref _velPos, 0.16f, Mathf.Infinity, dt);
 
-            Vector3 lookTarget = new Vector3(target.position.x, _smoothY + 1.1f, target.position.z);
+            Vector3 lookTarget = new Vector3(target.position.x, Mathf.Max(_smoothY, target.position.y) + 1.1f, target.position.z);
             _lookSmooth = Vector3.SmoothDamp(_lookSmooth, lookTarget, ref _velLook, 0.12f, Mathf.Infinity, dt);
             transform.LookAt(_lookSmooth);
             // Impact trauma shake (decays ~0.7 s), applied after the smoothed framing.
@@ -122,6 +228,16 @@ namespace KareraSpec
                 transform.position += (transform.right * Mathf.Sin(t * 61.7f) + transform.up * Mathf.Sin(t * 53.3f + 1.7f)) * (0.16f * sh);
                 transform.Rotate(Mathf.Sin(t * 71.3f) * 1.1f * sh, 0f, Mathf.Sin(t * 67.9f + 2.1f) * 1.4f * sh);
                 _trauma = Mathf.Max(0f, _trauma - dt * 1.5f);
+            }
+            // Wind buffet at speed: tiny high-frequency vibration that
+            // grows with the speed factor (kept subtle to avoid fighting
+            // the steering visually).
+            if (_speed01 > 0.02f)
+            {
+                float t = Time.time;
+                float amp = 0.04f * _speed01 * _speed01;
+                transform.position += (transform.right * Mathf.Sin(t * 47f + 1.3f) + transform.up * Mathf.Sin(t * 39f)) * amp;
+                transform.Rotate(Mathf.Sin(t * 53f) * 0.10f * _speed01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.16f * _speed01);
             }
         }
     }
