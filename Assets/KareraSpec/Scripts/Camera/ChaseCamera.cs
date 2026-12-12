@@ -14,7 +14,10 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        public Vector3 offset = new Vector3(0f, 3.2f, -8.5f);
+        // Forza-style default chase framing (FH5 default chase ~48.5deg vFOV,
+        // ~1.8m high, a few metres behind; FM 53deg): low and close, then
+        // speed effects drop/pull back from there.
+        public Vector3 offset = new Vector3(0f, 1.75f, -6.9f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
@@ -60,7 +63,11 @@ namespace KareraSpec
         void Awake()
         {
             _cam = GetComponent<Camera>();
-            if (_cam != null) _baseFov = _cam.fieldOfView;
+            // Forza-default chase FOV (~50deg vertical; FH5 48.5, FM 53),
+            // forced so scene-serialized values cannot override it.
+            offset = new Vector3(0f, 1.75f, -6.9f);
+            _baseFov = 50f;
+            if (_cam != null) _cam.fieldOfView = _baseFov;
             BuildSpeedLines();
         }
 
@@ -140,8 +147,8 @@ namespace KareraSpec
             // Sense of speed: with speed the camera drops lower and pulls
             // back (peripheral ground rushes faster, car feels quicker).
             Vector3 effOffset = new Vector3(offset.x,
-                Mathf.Lerp(offset.y, 2.6f, _speed01),
-                Mathf.Lerp(offset.z, -10.4f, _speed01));
+                Mathf.Lerp(offset.y, 1.45f, _speed01),
+                Mathf.Lerp(offset.z, -8.6f, _speed01));
             return basePos + yawOnly * effOffset;
         }
 

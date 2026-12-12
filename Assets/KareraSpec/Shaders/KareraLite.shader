@@ -1,0 +1,73 @@
+Shader "Karera/Lite"
+{
+    // Lightweight diffuse shader for large-area surfaces (road, ground,
+    // terrain, kerbs): one directional lambert term + ambient + shadow
+    // attenuation + scene fog. No specular, no normal maps — far cheaper
+    // per pixel than Standard, which is reserved for cars/props.
+    Properties
+    {
+        _Color ("Color", Color) = (1,1,1,1)
+        _MainTex ("Map", 2D) = "white" {}
+    }
+    SubShader
+    {
+        Tags { "RenderType"="Opaque" "Queue"="Geometry" }
+        Pass
+        {
+            Tags { "LightMode"="ForwardBase" }
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma target 2.0
+            #pragma multi_compile_fog
+            #pragma multi_compile SHADOWS_SCREEN SHADOWS_SHADOWMASK
+            #include "UnityCG.cginc"
+            #include "AutoLight.cginc"
+
+            sampler2D _MainTex;
+            float4 _MainTex_ST;
+            fixed4 _Color;
+
+            struct appdata
+            {
+                float4 vertex : POSITION;
+                float2 uv : TEXCOORD0;
+                float3 normal : NORMAL;
+            };
+
+            struct v2f
+            {
+                float4 pos : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                float3 worldNormal : TEXCOORD1;
+                UNITY_FOG_COORDS(2)
+                SHADOW_COORDS(3)
+            };
+
+            v2f vert(appdata v)
+            {
+                v2f o;
+                o.pos = UnityObjectToClipPos(v.vertex);
+                o.uv = TRANSFORM_TEX(v.uv, _MainTex);
+                o.worldNormal = UnityObjectToWorldNormal(v.normal);
+                TRANSFER_SHADOW(o);
+                UNITY_TRANSFER_FOG(o, o.pos);
+                return o;
+            }
+
+            fixed4 frag(v2f i) : SV_Target
+            {
+                fixed3 tex = tex2D(_MainTex, i.uv).rgb;
+                float3 N = normalize(i.worldNormal);
+                float3 L = normalize(_WorldSpaceLightPos0.xyz);
+                float diff = max(dot(N, L), 0.0);
+                float atten = LIGHT_ATTENUATION(i);
+                fixed3 col = tex * _Color.rgb * (UNITY_LIGHTMODEL_AMBIENT.rgb + _LightColor0.rgb * diff * atten);
+                UNITY_APPLY_FOG(i.fogCoord, col);
+                return fixed4(col, _Color.a);
+            }
+            ENDCG
+        }
+    }
+    FallBack "Mobile/Diffuse"
+}

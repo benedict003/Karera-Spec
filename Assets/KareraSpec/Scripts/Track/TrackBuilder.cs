@@ -213,7 +213,7 @@ namespace KareraSpec
 
         Material Mat(Color c, bool doubleSided = false)
         {
-            var m = MatUtil.Create(c, 0f, 0.5f);
+            var m = MatUtil.CreateLite(c); // lightweight diffuse for large-area track surfaces
             if (doubleSided && m.HasProperty("_Cull")) m.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
             _mats.Add(m);
             return m;
@@ -238,6 +238,13 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
+            // Far-prop culling (trees/rocks beyond fog range): renderers +
+            // colliders toggled by camera distance (see PropCuller).
+            var culler = Root.AddComponent<PropCuller>();
+            foreach (var f in Root.GetComponentsInChildren<TreeFall>(true))
+                culler.Register(f.transform.parent != null ? f.transform.parent : f.transform);
+            foreach (var r in Root.GetComponentsInChildren<RockPush>(true))
+                culler.Register(r.transform);
             Debug.Log($"TrackBuilder: {def.id} length={Profile.Length:0} m samples={Profile.Count}");
             return Profile;
         }

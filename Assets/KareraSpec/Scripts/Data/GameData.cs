@@ -179,5 +179,13 @@ namespace KareraSpec
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
             return m;
         }
+
+        /// <summary>Lightweight diffuse material (Karera/Lite custom shader) for large-area surfaces.</summary>
+        public static Material CreateLite(Color color)
+        {
+            var shader = Shader.Find("Karera/Lite") ?? Shader.Find("Mobile/Diffuse") ?? Shader.Find("Standard");
+            var m = new Material(shader) { name = "KareraLiteMat", color = color };
+            return m;
+        }
     }
 }
