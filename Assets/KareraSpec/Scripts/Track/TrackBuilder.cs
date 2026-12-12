@@ -673,25 +673,108 @@ namespace KareraSpec
             }
             Debug.Log($"TrackBuilder: planted {pineCount} pines along {def.name} ({Profile.Length:0} m)");
 
-            // Boulders: solid, sunk into the terrain surface.
-            int rockCount = def.theme == "canyon" ? 70 : 50;
-            for (int i = 0; i < rockCount; i++)
+            // Pushable rocks (low-poly rock set): small ones line the road edge
+            // (easy to shove, 10 mph shed per hit); big ones block the shortcut
+            // lines at checkpoint gates and corner insides (very heavy: only
+            // budge at speed, shed speed by momentum share). All rocks slide
+            // when shoved and respawn once the player is far away (RockPush).
+            var rockVariants = RockFactory.GetVariants();
+            if (rockVariants != null && rockVariants.Length > 0)
             {
-                float s = (float)rng.NextDouble() * Profile.Length;
-                float side = i % 2 == 0 ? 1f : -1f;
-                var f = Profile.FrameAt(s);
-                float extra = 2.5f + Mathf.Pow((float)rng.NextDouble(), 1.3f) * 45f;
-                if (InPitLane(s, side, extra)) continue;
-                float offAbs = f.HalfWidth * 1.18f + extra;
-                var pos = GroundPos(f, side, offAbs, s, out float gy);
-                float sc = (def.theme == "canyon" ? 1.1f : 0.8f) + (float)rng.NextDouble() * 2.2f;
-                var rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                rock.name = "Rock"; // collider kept: solid boulder
-                rock.transform.SetParent(group.transform, false);
-                rock.transform.position = pos + Vector3.up * (sc * 0.30f);
-                rock.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
-                rock.transform.localScale = new Vector3(sc * 1.6f, sc * 0.85f, sc * 1.2f);
-                rock.GetComponent<MeshRenderer>().sharedMaterial = rockMat;
+                int placedRocks = 0;
+                const int rockCap = 420;
+
+                void AddRock(float s, float side, float extra, float targetH, bool big)
+                {
+                    if (placedRocks >= rockCap) return;
+                    float sw = Profile.Wrap(s);
+                    var f = Profile.FrameAt(sw);
+                    float offAbs = f.HalfWidth * 1.15f + extra;
+                    if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
+                    var variant = rockVariants[rng.Next(rockVariants.Length)];
+                    float sc = targetH / Mathf.Max(variant.Height, 0.01f);
+                    var pos = GroundPos(f, side, offAbs, sw, out float gy);
+                    var go = new GameObject(big ? "BigRock" : "Rock");
+                    go.transform.SetParent(group.transform, false);
+                    go.transform.position = pos - Vector3.up * (0.16f * targetH);
+                    go.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
+                    go.transform.localScale = Vector3.one * sc;
+                    go.AddComponent<MeshFilter>().sharedMesh = variant.Mesh;
+                    var rend = go.AddComponent<MeshRenderer>();
+                    rend.sharedMaterials = variant.Materials;
+                    rend.shadowCastingMode = ShadowCastingMode.On;
+                    var mc = go.AddComponent<MeshCollider>();
+                    mc.sharedMesh = variant.Mesh;
+                    // Wide trigger so fast hits register before tunnelling.
+                    var trig = go.AddComponent<SphereCollider>();
+                    trig.isTrigger = true;
+                    trig.radius = variant.Width * 0.8f;
+                    trig.center = new Vector3(0f, variant.Height * 0.45f, 0f);
+                    var push = go.AddComponent<RockPush>();
+                    push.isBig = big;
+                    push.massKg = big
+                        ? 900f * Mathf.Pow(targetH, 1.5f)
+                        : 320f * Mathf.Pow(targetH, 3f) + 25f;
+                    placedRocks++;
+                }
+
+                // Small rocks close to the road edge, alternating sides.
+                float rs = 5f; int rIdx = 0;
+                while (rs < Profile.Length - 5f)
+                {
+                    float side = rIdx % 2 == 0 ? -1f : 1f;
+                    AddRock(rs, side, 0.7f + R01() * 1.8f, 0.35f + R01() * 0.55f, false);
+                    rs += 6.5f + R01() * 5f;
+                    rIdx++;
+                }
+
+                // Big boulders on the shortcut lines: flanking checkpoint gates…
+                for (int ci = 1; ci < cpCount; ci++)
+                {
+                    float scp = Profile.Length * ci / cpCount;
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float side = R01() < 0.5f ? -1f : 1f;
+                        AddRock(scp - 18f + R01() * 36f, side, 2.2f + R01() * 5.5f, 1.5f + R01() * 1.1f, true);
+                    }
+                }
+
+                // …and on corner insides/outsides where apex cutting happens.
+                for (float s = 18f; s < Profile.Length - 18f; s += 9f)
+                {
+                    float h1 = Profile.FrameAt(s - 12f).HeadingRad * Mathf.Rad2Deg;
+                    float h2 = Profile.FrameAt(s + 12f).HeadingRad * Mathf.Rad2Deg;
+                    if (Mathf.Abs(Mathf.DeltaAngle(h1, h2)) < 20f) continue;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float side = R01() < 0.5f ? -1f : 1f;
+                        AddRock(s - 8f + R01() * 16f, side, 2.2f + R01() * 4.8f, 1.5f + R01() * 1.0f, true);
+                    }
+                }
+                Debug.Log($"TrackBuilder: placed {placedRocks} pushable rocks along {def.name}");
+            }
+            else
+            {
+                // Fallback: plain sphere boulders (rock model unavailable).
+                int rockCount = def.theme == "canyon" ? 70 : 50;
+                for (int i = 0; i < rockCount; i++)
+                {
+                    float s = (float)rng.NextDouble() * Profile.Length;
+                    float side = i % 2 == 0 ? 1f : -1f;
+                    var f = Profile.FrameAt(s);
+                    float extra = 2.5f + Mathf.Pow((float)rng.NextDouble(), 1.3f) * 45f;
+                    if (InPitLane(s, side, extra)) continue;
+                    float offAbs = f.HalfWidth * 1.18f + extra;
+                    var pos = GroundPos(f, side, offAbs, s, out float gy);
+                    float sc = (def.theme == "canyon" ? 1.1f : 0.8f) + (float)rng.NextDouble() * 2.2f;
+                    var rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    rock.name = "Rock"; // collider kept: solid boulder
+                    rock.transform.SetParent(group.transform, false);
+                    rock.transform.position = pos + Vector3.up * (sc * 0.30f);
+                    rock.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                    rock.transform.localScale = new Vector3(sc * 1.6f, sc * 0.85f, sc * 1.2f);
+                    rock.GetComponent<MeshRenderer>().sharedMaterial = rockMat;
+                }
             }
 
             // Bushes close to the road edge (visual only, drive-through).
