@@ -739,7 +739,11 @@ namespace KareraSpec
         // parked along village edges (bounds-measured, real target heights),
         // procedural motorcycles/tricycles (2.1 m long, tricycle 2.3 m wide
         // with sidecar), and parked jeepneys at hub/Burgos/Santo Domingo.
-        // All registered with the distance culler; colliders on.
+        // All registered with the distance culler; colliders on. Placement is
+        // enforced clear of the asphalt in Euclidean terms (nearest centreline
+        // point anywhere on the loop, incl. vehicle half-width and bend
+        // sagitta for its length) — a centreline offset alone lets bend chords
+        // and adjacent hairpin arms put car bodies in the road.
         void BuildParkedVehicles(TrackDef def)
         {
             var group = new GameObject("ParkedVehicles");
@@ -753,21 +757,80 @@ namespace KareraSpec
                 return m;
             }
 
+            // Euclidean road-clearance helpers over 1 m centreline samples.
+            var centreSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < Profile.Length; qs += 1f)
+            {
+                var qf = Profile.FrameAt(qs);
+                centreSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            ((Vector3 pos, float hw, TrackFrame frame, float s) smp, float dist) NearestSample(Vector3 pos)
+            {
+                int bi = 0; float best = float.MaxValue;
+                for (int i = 0; i < centreSamples.Count; i++)
+                {
+                    var d = centreSamples[i].pos - pos; d.y = 0f;
+                    float sq = d.sqrMagnitude;
+                    if (sq < best) { best = sq; bi = i; }
+                }
+                return (centreSamples[bi], Mathf.Sqrt(best));
+            }
+            Vector3 ClearOfRoad(Vector3 pos, float needBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            {
+                nearFrame = default; nearS = 0f;
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    var (smp, dist) = NearestSample(pos);
+                    nearFrame = smp.frame; nearS = smp.s;
+                    float need = smp.hw + needBeyondEdge;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                return pos;
+            }
+            bool ClearFloor(Vector3 pos, float needBeyondEdge)
+            {
+                var (smp, dist) = NearestSample(pos);
+                return dist >= smp.hw + needBeyondEdge;
+            }
+            // How far a straight vehicle's ends swing toward the inside of a
+            // bend relative to its centre (chord sagitta over the bend radius
+            // estimated from heading change over +-10 m).
+            float Sagitta(float s, float halfLen)
+            {
+                float h1 = Profile.FrameAt(Profile.Wrap(s - 10f)).HeadingRad * Mathf.Rad2Deg;
+                float h2 = Profile.FrameAt(Profile.Wrap(s + 10f)).HeadingRad * Mathf.Rad2Deg;
+                float d = Mathf.Abs(Mathf.DeltaAngle(h1, h2)) * Mathf.Deg2Rad;
+                if (d < 0.01f) return 0f;
+                float R = 20f / d;
+                float a = Mathf.Min(halfLen, R * 0.9f);
+                return R - Mathf.Sqrt(Mathf.Max(R * R - a * a, 0f));
+            }
+            int skipped = 0;
+
             // --- Cars/vans/trucks along village segments ---
             var carDefs = new (string name, float targetH)[]
             {
                 ("sedan", 1.45f), ("suv", 1.75f), ("van", 1.95f),
                 ("truck", 2.6f), ("delivery", 2.3f), ("hatchback-sports", 1.45f),
             };
-            var carPrefabs = new List<(GameObject prefab, float targetH)>();
+            var carPrefabs = new List<(GameObject prefab, float targetH, float halfW, float halfL)>();
             foreach (var (n, th) in carDefs)
             {
                 var p = Resources.Load<GameObject>("Models/Props/" + n);
                 if (p == null) { Debug.LogWarning($"TrackBuilder: vehicle prefab missing Props/{n}"); continue; }
-                foreach (var r in p.GetComponentsInChildren<Renderer>(true))
+                var rends = p.GetComponentsInChildren<Renderer>(true);
+                if (rends.Length == 0) continue;
+                foreach (var r in rends)
                     foreach (var m in r.sharedMaterials)
                         if (m != null) m.enableInstancing = true;
-                carPrefabs.Add((p, th));
+                var bounds = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) bounds.Encapsulate(rends[i].bounds);
+                if (bounds.size.y < 0.05f) continue;
+                float sf = th / bounds.size.y;
+                carPrefabs.Add((p, th, bounds.size.x * sf * 0.5f, bounds.size.z * sf * 0.5f));
             }
             var clusters = new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
             int cars = 0;
@@ -783,7 +846,16 @@ namespace KareraSpec
                         float lat = side * (f.HalfWidth + 2.0f + R01() * 0.9f);
                         Vector3 pos = f.Position + f.Right * lat;
                         pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.05f;
-                        var (prefab, th) = carPrefabs[rng.Next(carPrefabs.Count)];
+                        var (prefab, th, halfW, halfL) = carPrefabs[rng.Next(carPrefabs.Count)];
+                        // Centre must stay halfW + 0.9 m beyond the asphalt edge
+                        // from the NEAREST centreline point (any arm of the loop),
+                        // plus bend sagitta for the vehicle's length. Below the
+                        // hard floor (body surface >0.35 m beyond the edge) the
+                        // spot is pinched by both arms — skip rather than block.
+                        float need = halfW + 0.9f + Sagitta(s, halfL);
+                        pos = ClearOfRoad(pos, need, out var nf, out float ns);
+                        if (!ClearFloor(pos, halfW + 0.35f)) { skipped++; continue; }
+                        pos.y = TerrainHeightAt(nf, Vector3.Dot(nf.Right, pos - nf.Position), ns) - 0.05f;
                         float yaw = f.HeadingRad * Mathf.Rad2Deg + (R01() < 0.85f ? 0f : 180f) + (R01() - 0.5f) * 6f;
                         if (PlaceProp(prefab, group.transform, pos, yaw, th, true, false) != null) cars++;
                     }
@@ -836,6 +908,15 @@ namespace KareraSpec
                     Vector3 pos = f.Position + f.Right * lat;
                     pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.03f;
                     bool trike = R01() < 0.3f;
+                    // Same Euclidean clearance as the cars. Tricycles are the
+                    // sneaky case: the sidecar reaches 1.6 m from the root on
+                    // one side, so a root at edge+1.3 put the sidecar body on
+                    // the asphalt whenever the yaw faced it toward the road.
+                    float bikeHalfW = trike ? 1.65f : 0.35f;
+                    float bikeNeed = bikeHalfW + 0.7f + Sagitta(s, 1.1f);
+                    pos = ClearOfRoad(pos, bikeNeed, out var bf, out float bs);
+                    if (!ClearFloor(pos, bikeHalfW + 0.3f)) { skipped++; continue; }
+                    pos.y = TerrainHeightAt(bf, Vector3.Dot(bf.Right, pos - bf.Position), bs) - 0.03f;
                     var root = new GameObject(trike ? "Tricycle" : "Motorcycle");
                     root.transform.SetParent(group.transform, false);
                     root.transform.position = pos;
@@ -880,6 +961,10 @@ namespace KareraSpec
                 float lat = jside * (f.HalfWidth + 3.4f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(js)) - 0.03f;
+                // Jeepney body is 2.4 m wide / 7.2 m long: enforce the same
+                // Euclidean clearance (half-width + margin + bend sagitta).
+                pos = ClearOfRoad(pos, 1.25f + 0.9f + Sagitta(js, 3.6f), out var jf, out float jns);
+                pos.y = TerrainHeightAt(jf, Vector3.Dot(jf.Right, pos - jf.Position), jns) - 0.03f;
                 var root = new GameObject("Jeepney");
                 root.transform.SetParent(group.transform, false);
                 root.transform.position = pos;
@@ -901,7 +986,7 @@ namespace KareraSpec
                 _houseRoots.Add(root.transform);
                 jeeps++;
             }
-            Debug.Log($"TrackBuilder: parked vehicles on {def.id}: {cars} cars, {bikes} motorcycles/tricycles, {jeeps} jeepneys");
+            Debug.Log($"TrackBuilder: parked vehicles on {def.id}: {cars} cars, {bikes} motorcycles/tricycles, {jeeps} jeepneys, {skipped} skipped (no clear roadside space)");
         }
 
         Material RoadMaterial(PaletteDef pal)
