@@ -291,17 +291,52 @@ namespace KareraSpec
             // the roadside ground and blends down into this plane.
         }
 
+        static Texture2D _asphaltTex;
+        static bool _asphaltTried;
+
+        static Texture2D AsphaltTex()
+        {
+            if (_asphaltTried) return _asphaltTex;
+            _asphaltTried = true;
+            _asphaltTex = Resources.Load<Texture2D>("Textures/asphalt_02_diff_1k");
+            if (_asphaltTex != null)
+            {
+                _asphaltTex.wrapMode = TextureWrapMode.Repeat;
+                _asphaltTex.anisoLevel = 4;
+            }
+            return _asphaltTex;
+        }
+
         void BuildRoad(PaletteDef pal)
         {
-            var v = new List<Vector3>(); var t = new List<int>();
+            var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
             int n = Mathf.CeilToInt(Profile.Length / 2f);
             for (int i = 0; i < n; i++)
             {
                 var f0 = Profile.FrameAt(i * 2f);
                 var f1 = Profile.FrameAt((i + 1) * 2f);
                 Quad(v, t, P(f0, -1f, 0.02f), P(f1, -1f, 0.02f), P(f1, 1f, 0.02f), P(f0, 1f, 0.02f));
+                // UVs: across the road 0..1, along it tiled every ~12 m.
+                float v0 = i * 2f / 12f, v1 = (i + 1) * 2f / 12f;
+                uv.Add(new Vector2(0f, v0)); uv.Add(new Vector2(0f, v1));
+                uv.Add(new Vector2(1f, v1)); uv.Add(new Vector2(1f, v0));
             }
-            MeshObj("Road", v, t, Mat(pal.Road(), true), true).tag = "SurfaceDry";
+            var roadMat = Mat(pal.Road(), true);
+            var tex = AsphaltTex();
+            if (tex != null)
+            {
+                roadMat.mainTexture = tex;
+                if (roadMat.HasProperty("_Smoothness")) roadMat.SetFloat("_Smoothness", 0.25f);
+                // Per-track tint from the (darkened) palette hue at near-full
+                // texture brightness — avoids the washed-out pale road.
+                var rc = pal.Road();
+                float lum = (rc.r + rc.g + rc.b) / 3f;
+                if (lum > 0.001f) roadMat.color = new Color(rc.r / lum * 0.92f, rc.g / lum * 0.92f, rc.b / lum * 0.92f);
+            }
+            var roadGo = MeshObj("Road", v, t, roadMat, true);
+            roadGo.tag = "SurfaceDry";
+            var roadMesh = roadGo.GetComponent<MeshFilter>().sharedMesh;
+            if (roadMesh != null && uv.Count == v.Count) roadMesh.uv = uv.ToArray();
         }
 
         void BuildKerbsAndLines(PaletteDef pal)

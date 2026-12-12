@@ -162,7 +162,7 @@ namespace KareraSpec
             }
             return new[]
             {
-                new TrackDef { id = "canyon", name = "Canyon Scramble (fallback)", theme = "canyon", laps = 3, halfWidth = 6.4f, points = pts.ToArray(), pits = Array.Empty<PitDef>(), propSeed = 1337, difficulty = 1, aiLine = 0.55f, palette = new PaletteDef { sky = new float[]{0.35f,0.5f,0.62f}, fog = new float[]{0.93f,0.76f,0.58f}, ground = new float[]{0.68f,0.42f,0.28f}, road = new float[]{0.43f,0.37f,0.35f}, kerbA = new float[]{0.9f,0.36f,0.22f}, kerbB = new float[]{0.95f,0.9f,0.78f}, accent = new float[]{0.42f,0.62f,0.52f} } },
+                new TrackDef { id = "canyon", name = "Canyon Scramble (fallback)", theme = "canyon", laps = 3, halfWidth = 6.4f, points = pts.ToArray(), pits = Array.Empty<PitDef>(), propSeed = 1337, difficulty = 1, aiLine = 0.55f, palette = new PaletteDef { sky = new float[]{0.35f,0.5f,0.62f}, fog = new float[]{0.93f,0.76f,0.58f}, ground = new float[]{0.68f,0.42f,0.28f}, road = new float[]{0.17f,0.15f,0.14f}, kerbA = new float[]{0.9f,0.36f,0.22f}, kerbB = new float[]{0.95f,0.9f,0.78f}, accent = new float[]{0.42f,0.62f,0.52f} } },
             };
         }
     }
