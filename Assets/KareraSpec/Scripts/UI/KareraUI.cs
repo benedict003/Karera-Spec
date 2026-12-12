@@ -389,15 +389,15 @@ namespace KareraSpec
             // Geometry from the source SVG (1600x620): speed centre (480,278),
             // tach (1035,278), needle length 166 units, ticks to 198. SVG rotate()
             // is clockwise-from-up, so Unity rotation.z = -svgAngle.
-            _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 480f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.006f);
-            _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 1035f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.006f);
+            _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 480f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.0075f);
+            _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 1035f / 1600f, 1f - 278f / 620f, 166f / 1600f, 0.0075f);
             // Small gauges (static, at the SVG's default values): fuel .78 -> SVG
             // angle +36.4 -> Unity -36.4; oil .72 -> +24.2 -> -24.2; temp .63 -> +14.3 -> -14.3.
-            var fuel = AddNeedle("Ae86FuelNeedle", 118f / 1600f, 1f - 415f / 620f, 57f / 1600f, 0.004f);
+            var fuel = AddNeedle("Ae86FuelNeedle", 118f / 1600f, 1f - 415f / 620f, 57f / 1600f, 0.005f);
             fuel.localRotation = Quaternion.Euler(0f, 0f, -36f);
-            var oil = AddNeedle("Ae86OilNeedle", 1483f / 1600f, 1f - 323f / 620f, 48f / 1600f, 0.004f);
+            var oil = AddNeedle("Ae86OilNeedle", 1483f / 1600f, 1f - 323f / 620f, 48f / 1600f, 0.005f);
             oil.localRotation = Quaternion.Euler(0f, 0f, -24f);
-            var temp = AddNeedle("Ae86TempNeedle", 1483f / 1600f, 1f - 473f / 620f, 48f / 1600f, 0.004f);
+            var temp = AddNeedle("Ae86TempNeedle", 1483f / 1600f, 1f - 473f / 620f, 48f / 1600f, 0.005f);
             temp.localRotation = Quaternion.Euler(0f, 0f, -14f);
             return panel;
         }
