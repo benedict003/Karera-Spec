@@ -426,13 +426,14 @@ namespace KareraSpec
                 betaLockTarget = Mathf.Lerp(betaRawDeg, betaArcDeg, _counterSmooth);
             }
             _betaLockSmooth = Mathf.Lerp(_betaLockSmooth, betaLockTarget, 1f - Mathf.Exp(-12f * Time.fixedDeltaTime));
-            // Unified speed dependence for everything drift-related (0 at
-            // donut speeds, 1 at >=30 m/s / 108 km/h). Steady-state drift
-            // physics: rear lateral force demand grows with V^2/R while tyre
-            // force saturates past ~6-12deg slip, so the equilibrium slide
-            // angle deepens with speed — the beta span below widens with
-            // speed (full falloff at ~24deg low-speed, ~34deg at pace).
-            float driftSpeed01 = Mathf.SmoothStep(6f, 30f, speed);
+            // Drift speed factor, FROZEN at 40 mph: speed is clamped to
+            // 18 m/s so drift behaviour above 40 mph is identical to at
+            // 40 mph (the donut-zone values). Below 40 it still scales
+            // smoothly (beta span widens with speed toward the 40 mph
+            // equilibrium). Every drift parameter below derives from this
+            // clamped factor or is speed-constant.
+            float driftSpeed = Mathf.Min(speed, 18f);
+            float driftSpeed01 = Mathf.SmoothStep(6f, 30f, driftSpeed);
             _driftSpeed01 = driftSpeed01;
             float betaSpanRad = Mathf.Lerp(0.30f, 0.48f, driftSpeed01);
             float betaFactorRaw = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / betaSpanRad);
@@ -460,7 +461,7 @@ namespace KareraSpec
             // faster there (arms in ~0.3-0.4s); normal slides keep 0.8-1.2s.
             float yawAbs = Mathf.Abs(rb.angularVelocity.y);
             float severity = Mathf.SmoothStep(20f, 35f, betaRawDeg)
-                           * Mathf.SmoothStep(14f, 22f, speed)
+                           * Mathf.SmoothStep(14f, 22f, driftSpeed)
                            * Mathf.SmoothStep(0.45f, 0.95f, yawAbs);
             if (betaRawDeg > 12f) _driftTime += Time.fixedDeltaTime * (1f + 2f * severity);
             else if (betaRawDeg < 8f) _driftTime = 0f;
@@ -500,7 +501,7 @@ namespace KareraSpec
 
             // Speed-sensitive steering lock (falls off fast) + Ackermann split.
             // Extra lock while sliding gives countersteer room to catch the car.
-            float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + speed * 0.14f));
+            float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + driftSpeed * 0.14f));
             // Countersteer lock: allow steering angle comparable to the slide angle
             // (capped at full low-speed lock) so front tyres can align with velocity.
             // (+20% recovery: 0.85 -> 1.02 of slide angle.) Uses the filtered slide
@@ -697,19 +698,12 @@ namespace KareraSpec
             {
                 // Full donut authority at ANY speed (formerly faded
                 // with speed above ~40 mph): initiation rotation is as
-                // strong at pace as in the donut zone. The overshoot
-                // taper below still stops the assist pushing past a
-                // big angle at speed, keeping fast drifts catchable.
+                // strong at pace as in the donut zone, at every speed.
+                // (No overshoot taper at any speed — the former >=18 m/s
+                // taper was the last above-40 difference; countersteer
+                // recovery/ESC handles the catch.)
                 float sf = 1.25f;
-                // Overshoot guard: at pace, once initiation has reached a big
-                // angle, stop pushing the rotation further (assist fades to
-                // 25% by 40deg) — untapered assist spun fast flicks past any
-                // catchable yaw. Low-speed donuts (<18 m/s) are exempt, and
-                // countersteer catches are never tapered.
-                float tqFactor = 1f;
-                if (inp.Steer * rb.angularVelocity.y > 0.05f && speed >= 18f)
-                    tqFactor = 1f - 0.75f * Mathf.SmoothStep(25f, 40f, betaRawDeg);
-                float tq = inp.Steer * assistAmt * sf * massKg * 1.35f * tqFactor;
+                float tq = inp.Steer * assistAmt * sf * massKg * 1.35f;
                 tq = Mathf.Clamp(tq, -massKg * 2.6f, massKg * 2.6f);
                 rb.AddTorque(new Vector3(0f, tq, 0f), ForceMode.Force);
             }
