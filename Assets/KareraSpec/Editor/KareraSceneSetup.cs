@@ -13,6 +13,17 @@ namespace KareraSpec.Editor
     /// </summary>
     public static class KareraSceneSetup
     {
+        static void ConfigureSunLight(GameObject lightGo)
+        {
+            var l = lightGo.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.shadows = LightShadows.Soft;
+            l.shadowStrength = 0.85f;
+            l.shadowBias = 0.05f;
+            l.shadowNormalBias = 0.6f;
+            l.intensity = 1.15f;
+        }
+
         [MenuItem("Karera Spec/Build Game Scene")]
         public static void BuildGameScene()
         {
@@ -26,7 +37,7 @@ namespace KareraSpec.Editor
             camGo.transform.position = new Vector3(0f, 3.2f, -8.5f);
 
             var lightGo = new GameObject("Directional Light");
-            lightGo.AddComponent<Light>().type = LightType.Directional;
+            ConfigureSunLight(lightGo);
             lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
 
             var mgrGo = new GameObject("GameManager");
@@ -152,7 +163,7 @@ namespace KareraSpec.Editor
             GameData.Load();
 
             var lightGo = new GameObject("Directional Light");
-            lightGo.AddComponent<Light>().type = LightType.Directional;
+            ConfigureSunLight(lightGo);
             lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
 
             var camGo = new GameObject("Main Camera") { tag = "MainCamera" };

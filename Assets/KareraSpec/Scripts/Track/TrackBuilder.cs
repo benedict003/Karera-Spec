@@ -664,7 +664,7 @@ namespace KareraSpec
                     partGo.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
                     var rend = partGo.AddComponent<MeshRenderer>();
                     rend.sharedMaterials = part.Materials;
-                    rend.shadowCastingMode = ShadowCastingMode.Off; // perf: hundreds of trees
+                    rend.shadowCastingMode = ShadowCastingMode.On; // cascades cull casters beyond 170 m; low-poly tris are cheap
                 }
                 var colGo = new GameObject("TrunkCollider");
                 colGo.transform.SetParent(treeRoot.transform, false);

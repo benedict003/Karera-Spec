@@ -67,6 +67,7 @@ namespace KareraSpec
 
         void Awake()
         {
+            ConfigureSun();
             GameData.Load();
             Profile = ProfileStore.Load();
             GarageCarId = Profile.CarId;
@@ -85,6 +86,27 @@ namespace KareraSpec
             _ui.Manager = this;
             BuildPodium();
             GoMenu();
+        }
+
+        /// <summary>Perf-tuned real-time shadows: soft shadows, camera-centred
+        /// cascades limited to 170 m (inside the 220 m fog start, so the far
+        /// fade hides in haze) at 2048 resolution — crisp near the car,
+        /// cheap in the far field. Casters outside the shadow frustum are
+        /// culled by Unity, so hundreds of low-poly trees/rocks stay cheap.</summary>
+        void ConfigureSun()
+        {
+            QualitySettings.shadowResolution = ShadowResolution.High;
+            QualitySettings.shadowDistance = 170f;
+            QualitySettings.shadowProjection = ShadowProjection.CloseFit;
+            foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
+            {
+                if (l.type != LightType.Directional) continue;
+                l.shadows = LightShadows.Soft;
+                l.shadowStrength = 0.85f;
+                l.shadowBias = 0.05f;
+                l.shadowNormalBias = 0.6f;
+                l.intensity = 1.15f;
+            }
         }
 
         // ---------- environment / podium ----------
