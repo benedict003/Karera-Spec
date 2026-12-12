@@ -88,25 +88,42 @@ namespace KareraSpec
             GoMenu();
         }
 
-        /// <summary>Perf-tuned real-time shadows: soft shadows, camera-centred
-        /// cascades limited to 170 m (inside the 220 m fog start, so the far
-        /// fade hides in haze) at 2048 resolution — crisp near the car,
-        /// cheap in the far field. Casters outside the shadow frustum are
-        /// culled by Unity, so hundreds of low-poly trees/rocks stay cheap.</summary>
+        /// <summary>Perf-tuned real-time shadows: camera-centred cascades with
+        /// distance/resolution scaled to the GPU. Strong GPUs get soft
+        /// shadows at 2048 over 170 m (inside the 220 m fog start, so the far
+        /// fade hides in haze). Old laptops / integrated GPUs (the common
+        /// case: Intel UHD/Iris, Radeon Graphics, <2.5 GB VRAM) get hard
+        /// shadows at 1024 over 110 m — still clearly readable at chase-cam
+        /// distance, roughly a quarter of the shadow-map fill cost. Casters
+        /// outside the shadow frustum are culled by Unity either way.</summary>
         void ConfigureSun()
         {
-            QualitySettings.shadowResolution = ShadowResolution.High;
-            QualitySettings.shadowDistance = 170f;
+            bool weakGpu = IsWeakGpu();
+            QualitySettings.shadowResolution = weakGpu ? ShadowResolution.Medium : ShadowResolution.High;
+            QualitySettings.shadowDistance = weakGpu ? 110f : 170f;
             QualitySettings.shadowProjection = ShadowProjection.CloseFit;
             foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
             {
                 if (l.type != LightType.Directional) continue;
-                l.shadows = LightShadows.Soft;
+                l.shadows = weakGpu ? LightShadows.Hard : LightShadows.Soft;
                 l.shadowStrength = 0.85f;
                 l.shadowBias = 0.05f;
                 l.shadowNormalBias = 0.6f;
                 l.intensity = 1.15f;
             }
+            Debug.Log($"ConfigureSun: weakGpu={weakGpu} ({SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsMemorySize} MB) " +
+                      $"shadowRes={QualitySettings.shadowResolution} dist={QualitySettings.shadowDistance:0}m");
+        }
+
+        static bool IsWeakGpu()
+        {
+            if (SystemInfo.graphicsMemorySize < 2500) return true;
+            string gpu = SystemInfo.graphicsDeviceName.ToLowerInvariant();
+            if (gpu.Contains("intel")) return true; // UHD/Iris integrated lines (Arc also safe at low tier)
+            if (gpu.Contains("radeon") && !gpu.Contains("rx") && !gpu.Contains("pro")) return true;
+            if (gpu.Contains("geforce 8") || gpu.Contains("geforce 9") ||
+                gpu.Contains("gtx 7") || gpu.Contains("gtx 8") || gpu.Contains("gtx 9")) return true;
+            return false;
         }
 
         // ---------- environment / podium ----------
