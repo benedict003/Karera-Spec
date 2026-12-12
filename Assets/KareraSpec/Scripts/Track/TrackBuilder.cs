@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace KareraSpec
 {
@@ -560,13 +561,6 @@ namespace KareraSpec
             // Dense roadside planting on the shaped terrain. Trunks and boulders keep
             // their colliders (you hit them); canopies and bushes are visual only.
             var rng = new System.Random(def.propSeed + 999);
-            var trunkMat = Mat(new Color(0.38f, 0.27f, 0.18f));
-            var leafMats = new[]
-            {
-                Mat(def.theme == "peaks" ? new Color(0.16f, 0.36f, 0.19f) : new Color(0.24f, 0.48f, 0.22f), true),
-                Mat(def.theme == "peaks" ? new Color(0.20f, 0.42f, 0.21f) : new Color(0.32f, 0.55f, 0.26f), true),
-                Mat(def.theme == "canyon" ? new Color(0.42f, 0.48f, 0.24f) : new Color(0.20f, 0.44f, 0.28f), true),
-            };
             var bushMat = Mat(new Color(0.22f, 0.42f, 0.2f));
             var rockMat = Mat(new Color(0.55f, 0.44f, 0.36f));
             var group = new GameObject("Props");
@@ -586,34 +580,41 @@ namespace KareraSpec
                 return p;
             }
 
-            // Pines: procedural tiered-branch trees (shared variant meshes), alternating
-            // sides so both verges fill evenly. Trunk capsule collides; TreeFall topples
-            // the tree and slows the car by up to 20 mph on a solid hit.
+            // Scots pines (decimated model variants, shared meshes/materials): dense
+            // roadside rows just off the edge + extra-dense checkpoint/corner clusters
+            // so shortcut attempts meet trunks immediately (TreeFall sheds up to
+            // 20 mph per hit). Performance: shared mesh/material per variant, GPU
+            // instancing on, shadow casting off, per-tree frustum culling, ~8k tris.
             var pineVariants = PineTreeFactory.GetVariants();
-            for (int i = 0; i < 190; i++)
+            int pineCount = 0;
+            const int pineCap = 480;
+
+            float R01() => (float)rng.NextDouble();
+
+            void AddPine(float s, float side, float extra, float treeScale)
             {
-                float s = (float)rng.NextDouble() * Profile.Length;
-                float side = i % 2 == 0 ? -1f : 1f;
-                var f = Profile.FrameAt(s);
-                float extra = 3f + Mathf.Pow((float)rng.NextDouble(), 1.4f) * 55f;
-                if (InPitLane(s, side, extra)) continue;
-                float offAbs = f.HalfWidth * 1.18f + extra;
-                var pos = GroundPos(f, side, offAbs, s, out float gy);
-                float treeScale = 0.8f + (float)rng.NextDouble() * 0.7f;
+                if (pineCount >= pineCap) return;
+                float sw = Profile.Wrap(s);
+                var f = Profile.FrameAt(sw);
+                float offAbs = f.HalfWidth * 1.15f + extra;
+                if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
+                var pos = GroundPos(f, side, offAbs, sw, out float gy);
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
                 var treeRoot = new GameObject("PineTree");
                 treeRoot.transform.SetParent(group.transform, false);
                 treeRoot.transform.position = pos - Vector3.up * 0.06f;
-                treeRoot.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
-                treeRoot.transform.localScale = Vector3.one * treeScale;
-                var trunkGo = new GameObject("TrunkMesh");
-                trunkGo.transform.SetParent(treeRoot.transform, false);
-                trunkGo.AddComponent<MeshFilter>().sharedMesh = variant.Trunk;
-                trunkGo.AddComponent<MeshRenderer>().sharedMaterial = trunkMat;
-                var folGo = new GameObject("FoliageMesh");
-                folGo.transform.SetParent(treeRoot.transform, false);
-                folGo.AddComponent<MeshFilter>().sharedMesh = variant.Foliage;
-                folGo.AddComponent<MeshRenderer>().sharedMaterial = leafMats[rng.Next(leafMats.Length)];
+                treeRoot.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
+                float scaleY = treeScale * (0.92f + R01() * 0.16f);
+                treeRoot.transform.localScale = new Vector3(treeScale, scaleY, treeScale);
+                foreach (var part in variant.Parts)
+                {
+                    var partGo = new GameObject("PinePart");
+                    partGo.transform.SetParent(treeRoot.transform, false);
+                    partGo.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
+                    var rend = partGo.AddComponent<MeshRenderer>();
+                    rend.sharedMaterials = part.Materials;
+                    rend.shadowCastingMode = ShadowCastingMode.Off; // perf: hundreds of trees
+                }
                 var colGo = new GameObject("TrunkCollider");
                 colGo.transform.SetParent(treeRoot.transform, false);
                 colGo.transform.localPosition = Vector3.up * 1.0f;
@@ -627,8 +628,50 @@ namespace KareraSpec
                 trig.height = 2.8f;
                 trig.center = new Vector3(0f, 0.2f, 0f);
                 var fall = colGo.AddComponent<TreeFall>();
-                fall.treeHeight = 6.2f * treeScale;
+                fall.treeHeight = variant.Height * scaleY;
+                pineCount++;
             }
+
+            // 1) Continuous roadside rows, alternating sides (~10-13 m per side).
+            float sCursor = 4f; int rowIndex = 0;
+            while (sCursor < Profile.Length - 4f)
+            {
+                float side = rowIndex % 2 == 0 ? -1f : 1f;
+                AddPine(sCursor, side, 1.7f + R01() * 2.8f, 0.85f + R01() * 0.55f);
+                sCursor += 5.2f + R01() * 2.2f;
+                rowIndex++;
+            }
+
+            // 2) Checkpoint clusters: dense rows flanking each gate so cutting
+            //    around the poles or across the inside meets trunks.
+            int cpCount = Mathf.Clamp(Mathf.RoundToInt(Profile.Length / 425f), 3, 6);
+            for (int ci = 1; ci < cpCount; ci++)
+            {
+                float sc = Profile.Length * ci / cpCount;
+                for (float ds = -20f; ds <= 20f; ds += 3.1f + R01() * 1.2f)
+                    foreach (float side in new[] { -1f, 1f })
+                        AddPine(sc + ds, side, 1.6f + R01() * 4.2f, 0.85f + R01() * 0.6f);
+            }
+
+            // 3) Corner clusters on bends (heading change over ±12 m): apex cutting
+            //    is the classic shortcut — plant both sides of the bend.
+            for (float s = 18f; s < Profile.Length - 18f; s += 9f)
+            {
+                float h1 = Profile.FrameAt(s - 12f).HeadingRad * Mathf.Rad2Deg;
+                float h2 = Profile.FrameAt(s + 12f).HeadingRad * Mathf.Rad2Deg;
+                if (Mathf.Abs(Mathf.DeltaAngle(h1, h2)) < 20f) continue;
+                for (float ds = -8f; ds <= 8f; ds += 3.6f + R01())
+                    foreach (float side in new[] { -1f, 1f })
+                        AddPine(s + ds, side, 1.8f + R01() * 4.6f, 0.85f + R01() * 0.6f);
+            }
+
+            // 4) Background scatter for depth (sparser, larger, farther out).
+            for (int i = 0; i < 55; i++)
+            {
+                float side = i % 2 == 0 ? -1f : 1f;
+                AddPine(R01() * Profile.Length, side, 8f + Mathf.Pow(R01(), 1.3f) * 38f, 0.95f + R01() * 0.65f);
+            }
+            Debug.Log($"TrackBuilder: planted {pineCount} pines along {def.name} ({Profile.Length:0} m)");
 
             // Boulders: solid, sunk into the terrain surface.
             int rockCount = def.theme == "canyon" ? 70 : 50;

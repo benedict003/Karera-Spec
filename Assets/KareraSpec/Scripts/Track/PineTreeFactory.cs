@@ -3,18 +3,26 @@ using UnityEngine;
 
 namespace KareraSpec
 {
+    /// <summary>One shared-mesh part of a pine (model variants: the whole tree in
+    /// one mesh with foliage+bark submeshes; procedural fallback: trunk/foliage).</summary>
+    public class PinePart
+    {
+        public Mesh Mesh;
+        public Material[] Materials;
+    }
+
     public class PineVariant
     {
-        public Mesh Trunk;
-        public Mesh Foliage;
+        public PinePart[] Parts;
+        public float Height = 7f;
     }
 
     /// <summary>
-    /// Procedural pine trees with real topology (not blob spheres):
-    /// tapered, slightly bent trunks; brown branch sticks radiating at each
-    /// tier; jagged-rim foliage cone tiers decreasing to an apex.
-    /// Meshes are flat-shaded (duplicated verts per triangle) and shared
-    /// across all instances — 3 variants, randomly scaled/rotated per tree.
+    /// Pine trees for TrackBuilder. Primary source is the decimated Scots pine
+    /// model (Resources/Models/pine.fbx, 5 variants, ~8k tris each, pivot at
+    /// base, 7 m tall, synthesized needle/bark textures embedded) — all trees
+    /// share those meshes/materials. Falls back to the procedural tiered pines
+    /// if the model can't be loaded.
     /// </summary>
     public static class PineTreeFactory
     {
@@ -23,6 +31,13 @@ namespace KareraSpec
         public static PineVariant[] GetVariants()
         {
             if (_variants != null) return _variants;
+            var model = LoadModelVariants();
+            if (model != null && model.Length > 0)
+            {
+                _variants = model;
+                return _variants;
+            }
+            Debug.LogWarning("PineTreeFactory: Scots pine model not found, using procedural pines");
             _variants = new[]
             {
                 BuildVariant(11, 6.2f, 7, 1.9f),
@@ -30,6 +45,51 @@ namespace KareraSpec
                 BuildVariant(83, 7.0f, 8, 2.1f),
             };
             return _variants;
+        }
+
+        static PineVariant[] LoadModelVariants()
+        {
+            var prefab = Resources.Load<GameObject>("Models/pine");
+            if (prefab == null) return null;
+            // The FBX references textures by absolute path (not embedded), which Unity
+            // can't resolve — bind the shipped texture assets explicitly by material name.
+            var needleTex = Resources.Load<Texture2D>("Models/needle");
+            var barkTex = Resources.Load<Texture2D>("Models/bark");
+            if (barkTex != null) barkTex.wrapMode = TextureWrapMode.Repeat; // bark UVs tile
+            var fixedMats = new HashSet<Material>();
+            var list = new List<PineVariant>();
+            foreach (var mf in prefab.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var rend = mf.GetComponent<MeshRenderer>();
+                if (rend == null || mf.sharedMesh == null) continue;
+                var mats = rend.sharedMaterials;
+                foreach (var m in mats) FixMaterial(m, fixedMats, needleTex, barkTex);
+                list.Add(new PineVariant
+                {
+                    Height = 7f,
+                    Parts = new[] { new PinePart { Mesh = mf.sharedMesh, Materials = mats } },
+                });
+            }
+            if (list.Count > 0)
+                Debug.Log($"PineTreeFactory: loaded {list.Count} Scots pine variants ({list[0].Parts[0].Mesh.vertexCount} verts each, shared)");
+            return list.Count > 0 ? list.ToArray() : null;
+        }
+
+        static void FixMaterial(Material m, HashSet<Material> seen, Texture2D needleTex, Texture2D barkTex)
+        {
+            if (m == null || !seen.Add(m)) return;
+            m.enableInstancing = true; // perf: hundreds of trees, one batch state
+            bool foliage = m.name.IndexOf("Foliage") >= 0 || m.name.IndexOf("Needle") >= 0;
+            if (foliage)
+            {
+                if (needleTex != null) m.mainTexture = needleTex;
+                // Alpha-cutout needle cards.
+                m.EnableKeyword("_ALPHATEST_ON");
+                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.38f);
+                m.renderQueue = 2450;
+            }
+            if (m.name.IndexOf("Bark") >= 0 && barkTex != null)
+                m.mainTexture = barkTex;
         }
 
         static Mesh BuildMesh(string name, List<Vector3> verts)
@@ -99,7 +159,7 @@ namespace KareraSpec
                     float a1 = (j + 1) * Mathf.PI * 2f / radial;
                     Vector3 p00 = c0 + new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a0)) * rad0;
                     Vector3 p01 = c0 + new Vector3(Mathf.Cos(a1), 0f, Mathf.Sin(a1)) * rad0;
-                    Vector3 p10 = c1 + new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a0)) * rad1;
+                    Vector3 p10 = c1 + new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a1)) * rad1;
                     Vector3 p11 = c1 + new Vector3(Mathf.Cos(a1), 0f, Mathf.Sin(a1)) * rad1;
                     Quad(trunk, p00, p10, p11, p01);
                 }
@@ -156,10 +216,18 @@ namespace KareraSpec
                 Tri(fol, lastTopRing[j], tip, lastTopRing[j1]);
             }
 
+            var trunkMat = MatUtil.Create(new Color(0.38f, 0.27f, 0.18f), 0f, 0.4f);
+            var leafMat = MatUtil.Create(new Color(0.22f, 0.46f, 0.21f), 0f, 0.5f);
+            trunkMat.enableInstancing = true;
+            leafMat.enableInstancing = true;
             return new PineVariant
             {
-                Trunk = BuildMesh($"PineTrunk{seed}", trunk),
-                Foliage = BuildMesh($"PineFoliage{seed}", fol),
+                Height = height,
+                Parts = new[]
+                {
+                    new PinePart { Mesh = BuildMesh($"PineTrunk{seed}", trunk), Materials = new[] { trunkMat } },
+                    new PinePart { Mesh = BuildMesh($"PineFoliage{seed}", fol), Materials = new[] { leafMat } },
+                },
             };
         }
     }
