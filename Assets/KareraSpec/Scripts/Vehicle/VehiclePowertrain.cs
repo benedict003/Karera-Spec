@@ -86,7 +86,7 @@ namespace KareraSpec
             TorqueCurve01 = curve;
 
             _throttleTime = throttle > 0f ? _throttleTime + dt : Mathf.Max(0f, _throttleTime - dt * 3f);
-            float launchScale = speed < 2.5f ? Mathf.Clamp01(0.45f + 0.55f * (_throttleTime / 0.4f)) : 1f;
+            float launchScale = speed < 2.5f ? Mathf.Clamp01(0.55f + 0.45f * (_throttleTime / 0.4f)) : 1f;
 
             float tq = throttle * EngineTorqueNm * curve * launchScale * ratio * FinalDrive * (nitroActive ? 1.4f : 1f);
             if (throttle <= 0f && speed > 0.5f && !reversing)

@@ -99,6 +99,7 @@ namespace KareraSpec
         float _slowAmount;
         float _slowRate;
         float _stuckTimer;      // trying to move but barely moving (wedged on a solid prop)
+        Vector3 _stuckAnchor;   // position when stuck accumulation started (launch-progress guard)
         float _unstickTimer;    // active reverse/forward escape pulse
         float _unstickCooldown;
         int _unstickDir;        // -1 = pulse backward (nose-in), +1 = pulse forward (backed-in)
@@ -485,20 +486,34 @@ namespace KareraSpec
                 else { _reversing = false; throttle = 0.65f; }
                 _throttle = throttle;
             }
-            else if (tryingToMove && !handbrake && speed < 1.2f
+            else if (tryingToMove && !handbrake && speed < 0.6f
                      && Mathf.Abs(rb.angularVelocity.y) < 0.6f && _unstickCooldown <= 0f)
             {
-                _stuckTimer += Time.fixedDeltaTime;
-                if (_stuckTimer > 1.25f)
+                // Anchor-based accumulation: a car launching from rest still
+                // translates >0.4 m quickly and resets the timer — only a truly
+                // wedged car (throttle held, no translation) reaches a pulse.
+                // (Previously speed<1.2 for 1.25s could false-trigger on slow
+                // launches and throw the car BACKWARD off the line.)
+                if (_stuckTimer <= 0f) _stuckAnchor = transform.position;
+                if (Vector3.Distance(transform.position, _stuckAnchor) > 0.4f)
                 {
                     _stuckTimer = 0f;
-                    _unstickTimer = 0.9f;
-                    _unstickCooldown = 2.5f;
-                    _unstickDir = _reversing ? 1 : -1;
-                    _slowAmount = 0f; _slowRate = 0f; // don't let a queued tree shed fight the escape
-                    if (!rb.isKinematic)
-                        rb.AddForce(transform.forward * (_unstickDir * massKg * 3f), ForceMode.Impulse);
-                    Debug.Log($"Vehicle unstuck pulse (dir {_unstickDir}) at {transform.position}");
+                    _stuckAnchor = transform.position;
+                }
+                else
+                {
+                    _stuckTimer += Time.fixedDeltaTime;
+                    if (_stuckTimer > 1.6f)
+                    {
+                        _stuckTimer = 0f;
+                        _unstickTimer = 0.9f;
+                        _unstickCooldown = 2.5f;
+                        _unstickDir = _reversing ? 1 : -1;
+                        _slowAmount = 0f; _slowRate = 0f; // don't let a queued tree shed fight the escape
+                        if (!rb.isKinematic)
+                            rb.AddForce(transform.forward * (_unstickDir * massKg * 3f), ForceMode.Impulse);
+                        Debug.Log($"Vehicle unstuck pulse (dir {_unstickDir}) at {transform.position}");
+                    }
                 }
             }
             else _stuckTimer = 0f;

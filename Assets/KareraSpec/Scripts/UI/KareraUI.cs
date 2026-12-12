@@ -336,8 +336,8 @@ namespace KareraSpec
             _ae86Cluster = BuildAe86Cluster(root.transform);
             _ae86Cluster.gameObject.SetActive(false);
 
-            TxtAt(root.transform, "W throttle · S front brake · Space/H handbrake · Shift nitro · Esc pause",
-                15, TextAnchor.MiddleLeft, new Color(1, 1, 1, 0.6f), BL, new Vector2(24, 18), new Vector2(760, 26));
+            TxtAt(root.transform, "W throttle · S front brake · Space/H handbrake · Shift nitro · R return to road · F reset · Esc pause",
+                15, TextAnchor.MiddleLeft, new Color(1, 1, 1, 0.6f), BL, new Vector2(24, 18), new Vector2(920, 26));
 
             _countdownText = TxtAt(root.transform, "", 110, TextAnchor.MiddleCenter, Accent, new Vector2(0.5f, 0.62f), Vector2.zero, new Vector2(600, 180), true);
             _countdownText.gameObject.SetActive(false);

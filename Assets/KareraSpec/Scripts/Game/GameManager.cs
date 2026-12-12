@@ -55,6 +55,7 @@ namespace KareraSpec
         float _nextLapBoundary;
         float _lapStartTime;
         float _countdownTimer;
+        float _returnToRoadTimer = -1f; // >=0: counting down (3.00s) to return-to-road via R
         float _goFlashTimer;
         float _finishDist;
         int _finishedCount;
@@ -394,6 +395,7 @@ namespace KareraSpec
             Time.timeScale = 1f;
             _ui.ShowPause(false);
             StartRace(IsRaceMode);
+            _returnToRoadTimer = -1f;
         }
 
         public void QuitToMenu()
@@ -423,6 +425,7 @@ namespace KareraSpec
         public void StartRace(bool isRace)
         {
             IsRaceMode = isRace;
+            _returnToRoadTimer = -1f;
             DeselectUI();
             Time.timeScale = 1f;
             CleanupBots();
@@ -660,8 +663,32 @@ namespace KareraSpec
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
         }
 
+        void StartReturnToRoad()
+        {
+            if (_playerBuilt == null || _playerBuilt.Controller == null || _playerBuilt.Root == null) return;
+            _returnToRoadTimer = 3f;
+            var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+            if (rb != null) rb.isKinematic = true; // freeze in place during the countdown
+            _playerBuilt.Controller.ControlsEnabled = false;
+            _ui.SetCountdown("3.00");
+            _ui.Notify("Returning to road... (R again to cancel)");
+        }
+
+        void CancelReturnToRoad()
+        {
+            _returnToRoadTimer = -1f;
+            if (_playerBuilt != null && _playerBuilt.Root != null)
+            {
+                var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+                if (rb != null) rb.isKinematic = false;
+            }
+            if (_playerBuilt?.Controller != null) _playerBuilt.Controller.ControlsEnabled = true;
+            _ui.SetCountdown("");
+        }
+
         void PauseGame()
         {
+            if (_returnToRoadTimer >= 0f) CancelReturnToRoad();
             if (_state != State.Racing && _state != State.Countdown) return;
             _stateBeforePause = _state;
             _state = State.Paused;
@@ -692,14 +719,18 @@ namespace KareraSpec
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.R) && (_state == State.Racing || _state == State.Countdown || _state == State.Finished || _state == State.Paused))
+            // R: timed return to road (3.00s decimal countdown, press again to cancel).
+            // (Race restart now lives in the pause menu.)
+            if (Input.GetKeyDown(KeyCode.R) && _state == State.Racing)
             {
-                RestartRace();
+                if (_returnToRoadTimer >= 0f) CancelReturnToRoad();
+                else StartReturnToRoad();
                 return;
             }
 
             if (Input.GetKeyDown(KeyCode.F) && _state == State.Racing)
             {
+                if (_returnToRoadTimer >= 0f) CancelReturnToRoad();
                 RespawnPlayer();
                 return;
             }
@@ -728,6 +759,23 @@ namespace KareraSpec
             }
             else if (_state == State.Racing)
             {
+                if (_returnToRoadTimer >= 0f)
+                {
+                    _returnToRoadTimer -= Time.deltaTime;
+                    if (_returnToRoadTimer <= 0f)
+                    {
+                        _returnToRoadTimer = -1f;
+                        _ui.SetCountdown("");
+                        if (_playerBuilt != null && _playerBuilt.Root != null)
+                        {
+                            var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+                            if (rb != null) rb.isKinematic = false;
+                        }
+                        RespawnPlayer("Returned to the road (R)");
+                        if (_playerBuilt?.Controller != null) _playerBuilt.Controller.ControlsEnabled = true;
+                    }
+                    else _ui.SetCountdown(_returnToRoadTimer.ToString("0.00"));
+                }
                 UpdateRaceProgress(Time.deltaTime);
             }
             else if (_state == State.Finished)
