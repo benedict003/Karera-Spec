@@ -11,17 +11,41 @@ namespace KareraSpec
     // material we assign (atlas / alpha-cutout / flat tint).
     static class PackVariantUtil
     {
+        // Builds a variant from every MeshFilter in the prefab. Each mesh is
+        // cloned and vertex-translated so its pivot sits at the base centre
+        // (min-Y = 0, XZ centred) — harmless for already-normalized exports,
+        // and fixes pivots on directly-imported FBXs (e.g. mango pack).
         public static PineVariant FromPrefab(GameObject prefab, Material[] mats)
         {
             if (prefab == null) return null;
             var mfs = prefab.GetComponentsInChildren<MeshFilter>(true);
-            if (mfs.Length == 0 || mfs[0].sharedMesh == null) return null;
-            var mesh = mfs[0].sharedMesh;
+            var parts = new List<PinePart>();
+            var union = new Bounds();
+            bool first = true;
+            foreach (var mf in mfs)
+            {
+                if (mf.sharedMesh == null || mf.sharedMesh.vertexCount == 0) continue;
+                var mesh = UnityEngine.Object.Instantiate(mf.sharedMesh);
+                var b = mesh.bounds;
+                var off = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+                if (off.sqrMagnitude > 1e-6f)
+                {
+                    var vs = mesh.vertices;
+                    for (int i = 0; i < vs.Length; i++) vs[i] += off;
+                    mesh.vertices = vs;
+                    mesh.RecalculateBounds();
+                }
+                var useMats = mats ?? mf.GetComponent<Renderer>().sharedMaterials;
+                parts.Add(new PinePart { Mesh = mesh, Materials = useMats });
+                if (first) { union = mesh.bounds; first = false; }
+                else union.Encapsulate(mesh.bounds);
+            }
+            if (parts.Count == 0) return null;
             return new PineVariant
             {
-                Height = Mathf.Max(mesh.bounds.size.y, 0.1f),
-                Size = mesh.bounds.size,
-                Parts = new[] { new PinePart { Mesh = mesh, Materials = mats } },
+                Height = Mathf.Max(union.size.y, 0.1f),
+                Size = union.size,
+                Parts = parts.ToArray(),
             };
         }
     }
@@ -176,6 +200,77 @@ namespace KareraSpec
             if (v == null) Debug.LogWarning($"TreePackFactory: {name} missing");
             else Debug.Log($"TreePack {name}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
             _byName[name] = v;
+            return v;
+        }
+
+        static Material _mangoLeavesMat, _mangoBarkMat, _vcLiteMat;
+
+        static Material MangoLeavesMat()
+        {
+            if (_mangoLeavesMat != null) return _mangoLeavesMat;
+            var tex = Resources.Load<Texture2D>("Textures/mango_leaves");
+            _mangoLeavesMat = MatUtil.Create(Color.white, 0f, 0.5f);
+            _mangoLeavesMat.name = "MangoLeavesMat";
+            if (tex != null) _mangoLeavesMat.mainTexture = tex;
+            _mangoLeavesMat.EnableKeyword("_ALPHATEST_ON");
+            if (_mangoLeavesMat.HasProperty("_Cutoff")) _mangoLeavesMat.SetFloat("_Cutoff", 0.4f);
+            _mangoLeavesMat.renderQueue = 2450;
+            if (_mangoLeavesMat.HasProperty("_Cull")) _mangoLeavesMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            _mangoLeavesMat.enableInstancing = true;
+            return _mangoLeavesMat;
+        }
+
+        static Material MangoBarkMat()
+        {
+            if (_mangoBarkMat != null) return _mangoBarkMat;
+            var tex = Resources.Load<Texture2D>("Textures/mango_bark");
+            _mangoBarkMat = MatUtil.Create(Color.white, 0f, 0.5f);
+            _mangoBarkMat.name = "MangoBarkMat";
+            if (tex != null) _mangoBarkMat.mainTexture = tex;
+            _mangoBarkMat.enableInstancing = true;
+            return _mangoBarkMat;
+        }
+
+        static Material VcLiteMat()
+        {
+            if (_vcLiteMat == null) _vcLiteMat = MatUtil.CreateLite(Color.white);
+            return _vcLiteMat;
+        }
+
+        // Real mango pack variants (01/02/03): slot0 = leaves (alpha-cutout), slot1 = bark.
+        public static PineVariant GetMango(int n)
+        {
+            string key = $"mango{n}";
+            if (_byName.TryGetValue(key, out var v)) return v;
+            var prefab = Resources.Load<GameObject>($"Models/TreesPack/tree_mango_0{n}");
+            v = PackVariantUtil.FromPrefab(prefab, new[] { MangoLeavesMat(), MangoBarkMat() });
+            if (v == null) Debug.LogWarning($"TreePackFactory: mango{n} missing");
+            else Debug.Log($"TreePack tree_mango_0{n}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
+            _byName[key] = v;
+            return v;
+        }
+
+        // Acacia (umbrella): merged + decimated + vertex-coloured export.
+        public static PineVariant GetAcacia()
+        {
+            if (_byName.TryGetValue("acacia", out var v)) return v;
+            var prefab = Resources.Load<GameObject>("Models/TreesPack/acacia_tree");
+            v = PackVariantUtil.FromPrefab(prefab, new[] { VcLiteMat() });
+            if (v == null) Debug.LogWarning("TreePackFactory: acacia missing");
+            else Debug.Log($"TreePack acacia: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
+            _byName["acacia"] = v;
+            return v;
+        }
+
+        // Coconut palm: decimated + rescaled (12 m native) + vertex colours.
+        public static PineVariant GetPalm()
+        {
+            if (_byName.TryGetValue("palm", out var v)) return v;
+            var prefab = Resources.Load<GameObject>("Models/TreesPack/palm_tree");
+            v = PackVariantUtil.FromPrefab(prefab, new[] { VcLiteMat() });
+            if (v == null) Debug.LogWarning("TreePackFactory: palm missing");
+            else Debug.Log($"TreePack palm: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
+            _byName["palm"] = v;
             return v;
         }
     }

@@ -1094,6 +1094,11 @@ namespace KareraSpec
             var bush = TreePackFactory.Get("Bush_average");
             var flowerRed = TreePackFactory.Get("Flower_bush_red");
             var flowerWhite = TreePackFactory.Get("Flower_bush_white");
+            var mangoVariants = new List<PineVariant>();
+            foreach (var mv in new[] { TreePackFactory.GetMango(1), TreePackFactory.GetMango(2), TreePackFactory.GetMango(3) })
+                if (mv != null) mangoVariants.Add(mv);
+            var acacia = TreePackFactory.GetAcacia();
+            var palm = TreePackFactory.GetPalm();
             if (lush == null && regular == null)
             {
                 Debug.LogWarning("TrackBuilder: tree pack missing, skipping Philippine trees");
@@ -1103,6 +1108,7 @@ namespace KareraSpec
             group.transform.SetParent(Root.transform, false);
             var rng = new System.Random(def.propSeed + 424242);
             float R01() => (float)rng.NextDouble();
+            PineVariant PickMango() => mangoVariants.Count > 0 ? mangoVariants[rng.Next(mangoVariants.Count)] : lush;
             float L = Profile.Length;
             var samples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
             for (float qs = 0f; qs < L; qs += 2f)
@@ -1184,7 +1190,7 @@ namespace KareraSpec
                 float side = R01() < 0.5f ? -1f : 1f;
                 float roll = R01();
                 PineVariant v; float hMin, hMax;
-                if (roll < 0.34f) { v = lush; hMin = 7f; hMax = 10f; }          // Mango
+                if (roll < 0.34f) { v = PickMango(); hMin = 6.5f; hMax = 9.5f; } // Mango (real pack variants)
                 else if (roll < 0.52f) { v = regular; hMin = 9f; hMax = 13f; } // Sampalok (tamarind)
                 else if (roll < 0.70f) { v = lush; hMin = 8f; hMax = 12f; }    // Duhat
                 else if (roll < 0.86f) { v = small; hMin = 6f; hMax = 9f; }    // Star Apple
@@ -1199,7 +1205,10 @@ namespace KareraSpec
                 var f0 = Profile.FrameAt(Profile.Wrap(s));
                 float side = R01() < 0.5f ? -1f : 1f;
                 bool rain = R01() < 0.55f;
-                RoadsideTree(s, side, f0.HalfWidth + 6f + R01() * 7f, rain ? lush : regular, rain ? 13f : 12f, rain ? 17f : 16f, 2.4f);
+                var shadeV = rain ? (acacia ?? lush) : regular;
+                float shadeH0 = rain ? (acacia != null ? 7.5f : 13f) : 12f;
+                float shadeH1 = rain ? (acacia != null ? 10f : 17f) : 16f;
+                RoadsideTree(s, side, f0.HalfWidth + 6f + R01() * 7f, shadeV, shadeH0, shadeH1, 2.4f);
                 placedShade++;
             }
             // Flowering bushes at the verge (visual only).
@@ -1211,6 +1220,19 @@ namespace KareraSpec
                 RoadsideTree(s, side, f0.HalfWidth + 2.8f + R01() * 2.2f,
                     R01() < 0.5f ? flowerRed : flowerWhite, 0.8f, 1.3f, 1.2f, false);
                 placedBush++;
+            }
+            // Coconut palms along the road (villages + rural stretches).
+            int placedPalm = 0;
+            if (palm != null)
+            {
+                for (float s = 12f; s < L - 10f; s += 24f + R01() * 18f)
+                {
+                    if (R01() < 0.45f) continue;
+                    var f0 = Profile.FrameAt(Profile.Wrap(s));
+                    float side = R01() < 0.5f ? -1f : 1f;
+                    RoadsideTree(s, side, f0.HalfWidth + 4.5f + R01() * 5.5f, palm, 9f, 14f, 2.2f);
+                    placedPalm++;
+                }
             }
             // Native forest scatter deep in the fields.
             for (float s = 10f; s < L - 10f; s += 13f + R01() * 8f)
@@ -1249,7 +1271,7 @@ namespace KareraSpec
                     placedForest++;
                 }
             }
-            Debug.Log($"TrackBuilder: Philippine trees on {def.id}: {placedFruit} fruit (mango/tamarind/duhat/star apple/kamanchile), {placedShade} shade (rain tree/mahogany), {placedForest} native forest (narra/molave/almaciga/yakal/kamagong/banaba/dao/kalumpit/benegad), {placedBush} flower bushes");
+            Debug.Log($"TrackBuilder: Philippine trees on {def.id}: {placedFruit} fruit (mango/tamarind/duhat/star apple/kamanchile), {placedShade} shade (rain tree/mahogany), {placedPalm} coconut palms, {placedForest} native forest (narra/molave/almaciga/yakal/kamagong/banaba/dao/kalumpit/benegad), {placedBush} flower bushes");
         }
 
         // Landmarks + guide props for the Quirino loop (procedural low-poly,
