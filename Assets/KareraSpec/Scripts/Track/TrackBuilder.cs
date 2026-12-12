@@ -210,6 +210,7 @@ namespace KareraSpec
         public GameObject Root { get; private set; }
         public GameObject GroundPlane { get; private set; }
         readonly List<Material> _mats = new List<Material>();
+        readonly List<Transform> _houseRoots = new List<Transform>();
 
         Material Mat(Color c, bool doubleSided = false)
         {
@@ -238,6 +239,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
+            if (def.id == "quirino") BuildVillageHouses(def);
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -245,6 +247,7 @@ namespace KareraSpec
                 culler.Register(f.transform.parent != null ? f.transform.parent : f.transform);
             foreach (var r in Root.GetComponentsInChildren<RockPush>(true))
                 culler.Register(r.transform);
+            foreach (var h in _houseRoots) culler.Register(h);
             Debug.Log($"TrackBuilder: {def.id} length={Profile.Length:0} m samples={Profile.Count}");
             return Profile;
         }
@@ -312,6 +315,76 @@ namespace KareraSpec
                 _asphaltTex.anisoLevel = 4;
             }
             return _asphaltTex;
+        }
+
+        // Roadside village houses (Kenney CC0 suburban/modular FBX in
+        // Resources/Models/Houses): placed along the village segments of
+        // the Quirino loop (Gundaway/Zamora near start, Burgos south,
+        // Santo Domingo east), sized to ~5-6.5 m tall with bounds-fitted
+        // box colliders so they cannot be driven through.
+        void BuildVillageHouses(TrackDef def)
+        {
+            _houseRoots.Clear();
+            string[] modelNames =
+            {
+                "building-type-a", "building-type-c", "building-type-e", "building-type-g",
+                "building-type-i", "building-type-k", "building-type-m", "building-type-o",
+                "building-type-q", "building-type-s", "building-type-u",
+                "building-sample-house-a", "building-sample-house-b", "building-sample-house-c",
+            };
+            var prefabs = new List<GameObject>();
+            foreach (var n in modelNames)
+            {
+                var p = Resources.Load<GameObject>("Models/Houses/" + n);
+                if (p != null) prefabs.Add(p);
+            }
+            if (prefabs.Count == 0)
+            {
+                Debug.LogWarning("TrackBuilder: no house prefabs found under Resources/Models/Houses");
+                return;
+            }
+            var group = new GameObject("VillageHouses");
+            group.transform.SetParent(Root.transform, false);
+            var rng = new System.Random(def.propSeed + 4242);
+            float L = Profile.Length;
+            // (startFrac, endFrac) village clusters along the lap.
+            var clusters = new[] { (0.00f, 0.17f), (0.44f, 0.56f), (0.80f, 0.92f) };
+            int placed = 0;
+            foreach (var (f0, f1) in clusters)
+            {
+                float s = f0 * L + 15f;
+                float sEnd = f1 * L;
+                int side = rng.Next(2) == 0 ? -1 : 1;
+                while (s < sEnd)
+                {
+                    var f = Profile.FrameAt(Profile.Wrap(s));
+                    float lat = side * (f.HalfWidth + 7f + (float)rng.NextDouble() * 6f);
+                    Vector3 pos = f.Position + f.Right * lat;
+                    pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.05f;
+                    var prefab = prefabs[rng.Next(prefabs.Count)];
+                    var house = Instantiate(prefab, group.transform, false);
+                    house.name = "House";
+                    var rends = house.GetComponentsInChildren<Renderer>(true);
+                    if (rends.Length == 0) { Destroy(house); s += 40f; continue; }
+                    var bounds = rends[0].bounds;
+                    for (int i = 1; i < rends.Length; i++) bounds.Encapsulate(rends[i].bounds);
+                    if (bounds.size.y < 0.1f) { Destroy(house); s += 40f; continue; }
+                    var bc = house.AddComponent<BoxCollider>();
+                    bc.size = bounds.size;
+                    bc.center = bounds.center;
+                    float targetH = 5f + (float)rng.NextDouble() * 1.5f;
+                    float sf = Mathf.Clamp(targetH / bounds.size.y, 0.5f, 2.5f);
+                    house.transform.position = pos;
+                    float headingDeg = f.HeadingRad * Mathf.Rad2Deg;
+                    house.transform.rotation = Quaternion.Euler(0f, headingDeg + (side > 0 ? -90f : 90f), 0f);
+                    house.transform.localScale = Vector3.one * sf;
+                    _houseRoots.Add(house.transform);
+                    placed++;
+                    side = -side;
+                    s += 32f + (float)rng.NextDouble() * 22f;
+                }
+            }
+            Debug.Log($"TrackBuilder: placed {placed} village houses on {def.id}");
         }
 
         void BuildRoad(PaletteDef pal)

@@ -52,8 +52,8 @@ namespace KareraSpec
         Button _garagePrimaryButton, _resetButton;
         readonly Button[] _upgradeButtons = new Button[3];
         readonly Text[] _upgradeLabels = new Text[3];
-        readonly Button[] _trackButtons = new Button[3];
-        readonly Text[] _trackLabels = new Text[3];
+        readonly Button[] _trackButtons = new Button[6];
+        readonly Text[] _trackLabels = new Text[6];
         Button _modeRaceButton, _modeFreeButton;
         RectTransform _rpmFill, _minimapRect;
         RawImage _minimapRaw;
@@ -199,27 +199,27 @@ namespace KareraSpec
             TxtAt(side, "TRACK", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -282), new Vector2(300, 24), true);
             if (Manager != null) GameData.Load();
             int trackCount = GameData.Tracks.Length;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < _trackButtons.Length; i++)
             {
                 int idx = i;
                 Action trackAction = null;
                 if (idx < trackCount) trackAction = () => Manager?.SelectTrack(idx);
-                _trackButtons[i] = BtnAt(side, "", trackAction, TL, new Vector2(38, -(318 + i * 52)), new Vector2(524, 44), PanelMid, 17);
+                _trackButtons[i] = BtnAt(side, "", trackAction, TL, new Vector2(38, -(312 + i * 48)), new Vector2(524, 42), PanelMid, 17);
                 _trackLabels[i] = _trackButtons[i].GetComponentInChildren<Text>();
                 if (idx >= trackCount) _trackButtons[i].gameObject.SetActive(false);
             }
 
-            TxtAt(side, "MODE", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -482), new Vector2(300, 24), true);
-            _modeRaceButton = BtnAt(side, "RACE (3 LAPS)", () => Manager?.SelectMode(true), TL, new Vector2(38, -512), new Vector2(256, 44), PanelMid, 18);
-            _modeFreeButton = BtnAt(side, "FREE DRIVE", () => Manager?.SelectMode(false), TL, new Vector2(306, -512), new Vector2(256, 44), PanelMid, 18);
+            TxtAt(side, "MODE", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -522), new Vector2(300, 24), true);
+            _modeRaceButton = BtnAt(side, "RACE (3 LAPS)", () => Manager?.SelectMode(true), TL, new Vector2(38, -552), new Vector2(256, 44), PanelMid, 18);
+            _modeFreeButton = BtnAt(side, "FREE DRIVE", () => Manager?.SelectMode(false), TL, new Vector2(306, -552), new Vector2(256, 44), PanelMid, 18);
 
-            BtnAt(side, "START RACE", () => Manager?.StartRaceFromUI(), TL, new Vector2(38, -576), new Vector2(524, 64), Accent, 28);
-            BtnAt(side, "GARAGE & SHOP", () => Manager?.GoGarage(), TL, new Vector2(38, -656), new Vector2(524, 52), PanelMid, 22);
-            BtnAt(side, "HOW TO PLAY", ToggleHelp, TL, new Vector2(38, -724), new Vector2(256, 48), PanelMid, 19);
-            _resetButton = BtnAt(side, "RESET SAVE", ResetSaveClicked, TL, new Vector2(306, -724), new Vector2(256, 48), PanelMid, 19);
+            BtnAt(side, "START RACE", () => Manager?.StartRaceFromUI(), TL, new Vector2(38, -616), new Vector2(524, 64), Accent, 28);
+            BtnAt(side, "GARAGE & SHOP", () => Manager?.GoGarage(), TL, new Vector2(38, -696), new Vector2(524, 52), PanelMid, 22);
+            BtnAt(side, "HOW TO PLAY", ToggleHelp, TL, new Vector2(38, -764), new Vector2(256, 48), PanelMid, 19);
+            _resetButton = BtnAt(side, "RESET SAVE", ResetSaveClicked, TL, new Vector2(306, -764), new Vector2(256, 48), PanelMid, 19);
             _resetButtonLabel = _resetButton.GetComponentInChildren<Text>();
-            BtnAt(side, "DEV: +500,000 cr & ALL CARS", () => Manager?.DebugGrant(), TL, new Vector2(38, -788), new Vector2(524, 38), PanelMid, 16);
-            TxtAt(side, "W/Space/A/D drive · Esc pause · M mute", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -838), new Vector2(524, 28));
+            BtnAt(side, "DEV: +500,000 cr & ALL CARS", () => Manager?.DebugGrant(), TL, new Vector2(38, -828), new Vector2(524, 38), PanelMid, 16);
+            TxtAt(side, "W/Space/A/D drive · Esc pause · M mute", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -878), new Vector2(524, 28));
 
             _helpPanel = At(root.transform, "HelpPanel", C, C, Vector2.zero, new Vector2(700, 470), PanelDark).gameObject;
             TxtAt(_helpPanel.transform,
@@ -428,7 +428,7 @@ namespace KareraSpec
             if (_menuCar != null)
                 _menuCar.text = $"Current car: {cur.name} ({cur.rarity}) · {Mathf.RoundToInt(cur.topSpeed * 3.6f)} km/h";
             GameData.Load();
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < _trackButtons.Length; i++)
             {
                 if (_trackLabels[i] == null) continue;
                 if (i < GameData.Tracks.Length)
