@@ -118,4 +118,33 @@ namespace KareraSpec
             return _variants;
         }
     }
+
+    /// <summary>
+    /// Gas station (user-supplied FBX, 210 sub-meshes merged in Blender into one
+    /// vertex-coloured mesh with base-centre pivot). Karera/Lite multiplies
+    /// vertex colours, so one shared white material colours the whole station.
+    /// </summary>
+    public static class GasStationFactory
+    {
+        static PineVariant _variant;
+        static bool _tried;
+
+        public static PineVariant GetVariant()
+        {
+            if (_tried) return _variant;
+            _tried = true;
+            var prefab = Resources.Load<GameObject>("Models/Buildings/gas_station");
+            if (prefab == null)
+            {
+                Debug.LogWarning("GasStationFactory: gas_station prefab missing");
+                return null;
+            }
+            var mat = MatUtil.CreateLite(Color.white);
+            mat.name = "GasStationMat";
+            _variant = PackVariantUtil.FromPrefab(prefab, new[] { mat });
+            if (_variant != null)
+                Debug.Log($"GasStationFactory: native {_variant.Size.x:F2} x {_variant.Size.y:F2} x {_variant.Size.z:F2} m");
+            return _variant;
+        }
+    }
 }

@@ -56,6 +56,9 @@ namespace KareraSpec
         readonly Text[] _trackLabels = new Text[6];
         Button _modeRaceButton, _modeFreeButton;
         RectTransform _rpmFill, _minimapRect;
+        RectTransform _ae86Cluster, _ae86SpeedNeedle, _ae86TachNeedle;
+        float _ae86SpeedAngle = 135f, _ae86TachAngle = 135f;
+        static Sprite _needleSprite;
         RawImage _minimapRaw;
         readonly List<RectTransform> _mapDots = new List<RectTransform>();
         float _notifyUntil;
@@ -309,6 +312,11 @@ namespace KareraSpec
             _hudNitroText = TxtAt(br, "", 18, TextAnchor.MiddleLeft, new Color(0.45f, 0.8f, 1f), BL, new Vector2(16, 66), new Vector2(136, 28), true);
             _hudAssists = TxtAt(br, "", 13, TextAnchor.MiddleRight, TxtDim, BR, new Vector2(-16, 66), new Vector2(216, 28));
 
+            // AE86 (Trueno) analog cluster over the supplied dashboard artwork —
+            // shown only while driving the Trueno (replaces digital speed + RPM bar).
+            _ae86Cluster = BuildAe86Cluster(root.transform);
+            _ae86Cluster.gameObject.SetActive(false);
+
             TxtAt(root.transform, "W throttle · S front brake · Space/H handbrake · Shift nitro · Esc pause",
                 15, TextAnchor.MiddleLeft, new Color(1, 1, 1, 0.6f), BL, new Vector2(24, 18), new Vector2(760, 26));
 
@@ -317,6 +325,76 @@ namespace KareraSpec
             _notifyText = TxtAt(root.transform, "", 26, TextAnchor.MiddleCenter, Txt, new Vector2(0.5f, 0.74f), Vector2.zero, new Vector2(1000, 60), true);
             _notifyText.gameObject.SetActive(false);
             return root;
+        }
+
+        // Procedural needle sprite: orange blade above pivot, dark tail below.
+        // Texture 32x192, pivot at (0.5, 24/192) so RectTransform rotation about
+        // its pivot swings the needle around the gauge centre.
+        static Sprite MakeNeedleSprite()
+        {
+            if (_needleSprite != null) return _needleSprite;
+            const int w = 32, h = 192, pivotY = 24;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            var orange = new Color(1f, 0.52f, 0.08f, 1f);
+            var dark = new Color(0.10f, 0.10f, 0.11f, 1f);
+            var clear = new Color(0f, 0f, 0f, 0f);
+            for (int y = 0; y < h; y++)
+            {
+                float halfW;
+                Color col;
+                if (y < pivotY) { halfW = 5f - 2f * (pivotY - y) / pivotY; col = dark; }
+                else
+                {
+                    float t = (y - pivotY) / Mathf.Max(h - 1 - pivotY, 1);
+                    halfW = Mathf.Lerp(4.5f, 0.8f, t);
+                    col = orange;
+                }
+                for (int x = 0; x < w; x++)
+                {
+                    float d = Mathf.Abs(x - (w - 1) * 0.5f);
+                    tex.SetPixel(x, y, d <= halfW ? col : clear);
+                }
+            }
+            tex.Apply();
+            _needleSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, pivotY / (float)h));
+            return _needleSprite;
+        }
+
+        RectTransform BuildAe86Cluster(Transform parent)
+        {
+            const float pw = 720f;
+            float ph = pw * 756f / 1344f;
+            var panel = At(parent, "Ae86Cluster", C, C, new Vector2(0f, -325f), new Vector2(pw, ph));
+            var tex = Resources.Load<Texture2D>("Textures/ae86_cluster");
+            if (tex != null)
+            {
+                var img = panel.gameObject.AddComponent<Image>();
+                img.sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+                img.raycastTarget = false;
+            }
+            var needleSprite = MakeNeedleSprite();
+            // Gauge centres as fractions of the artwork (x, y-from-bottom), needle
+            // above-pivot length as a fraction of panel width.
+            RectTransform AddNeedle(string name, float fx, float fyBottom, float aboveLenFrac)
+            {
+                float rectH = aboveLenFrac * pw / 0.875f; // pivot at 12.5% of sprite height
+                var rt = At(panel, name, C, new Vector2(0.5f, 0.125f),
+                    new Vector2((fx - 0.5f) * pw, (fyBottom - 0.5f) * ph), new Vector2(11f, rectH));
+                var im = rt.gameObject.AddComponent<Image>();
+                im.sprite = needleSprite;
+                im.raycastTarget = false;
+                rt.localRotation = Quaternion.Euler(0f, 0f, 135f); // zero mark (down-left)
+                return rt;
+            }
+            _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 0.312f, 0.50f, 0.115f);
+            _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 0.648f, 0.50f, 0.115f);
+            // Fuel needle: static near FULL as in the artwork (fuel system is cosmetic).
+            var fuel = AddNeedle("Ae86FuelNeedle", 0.117f, 0.355f, 0.032f);
+            fuel.localRotation = Quaternion.Euler(0f, 0f, -52f);
+            // Temp needle: static at warm mid-scale.
+            var temp = AddNeedle("Ae86TempNeedle", 0.868f, 0.378f, 0.032f);
+            temp.localRotation = Quaternion.Euler(0f, 0f, 22f);
+            return panel;
         }
 
         GameObject BuildPause(Transform canvas)
@@ -558,6 +636,25 @@ namespace KareraSpec
             if (_hudSpeed != null) _hudSpeed.text = $"{Mathf.RoundToInt(c.SpeedKmh)}";
             if (_hudGear != null) _hudGear.text = c.IsReversing ? "R" : c.GearIndex.ToString();
             if (_rpmFill != null) _rpmFill.localScale = new Vector3(Mathf.Clamp01(c.Rpm01), 1f, 1f);
+            // AE86 cluster (Trueno only): swap digital speed/RPM bar for analog needles.
+            bool isTrueno = m.Profile != null && m.Profile.CurrentDef() != null && m.Profile.CurrentDef().id == "trueno";
+            if (_ae86Cluster != null && _ae86Cluster.gameObject.activeSelf != isTrueno)
+            {
+                _ae86Cluster.gameObject.SetActive(isTrueno);
+                if (_hudSpeed != null) _hudSpeed.gameObject.SetActive(!isTrueno);
+                if (_rpmFill != null) _rpmFill.parent.gameObject.SetActive(!isTrueno);
+            }
+            if (isTrueno && _ae86SpeedNeedle != null)
+            {
+                // 270 deg sweep: 0 at down-left (rotation +135) clockwise to max.
+                float spTarget = 135f - Mathf.Clamp(c.SpeedKmh, 0f, 180f) / 180f * 270f;
+                float taTarget = 135f - Mathf.Clamp01(c.Rpm01) * 270f;
+                float k = 1f - Mathf.Exp(-10f * Time.deltaTime);
+                _ae86SpeedAngle += (spTarget - _ae86SpeedAngle) * k;
+                _ae86TachAngle += (taTarget - _ae86TachAngle) * k;
+                _ae86SpeedNeedle.localRotation = Quaternion.Euler(0f, 0f, _ae86SpeedAngle);
+                _ae86TachNeedle.localRotation = Quaternion.Euler(0f, 0f, _ae86TachAngle);
+            }
             if (_hudAssists != null)
                 _hudAssists.text = $"ABS {(c.AbsOn ? "ON" : "OFF")} · TCS {(c.TcsOn ? "ON" : "OFF")} · ESC {(c.StabilityOn ? "ON" : "OFF")} · {(c.ManualGears ? "MANUAL" : "AUTO")}";
             if (_hudNitroText != null) _hudNitroText.text = c.NitroActive ? "NITRO >>" : $"NITRO x{c.NitroChargesLeft}";

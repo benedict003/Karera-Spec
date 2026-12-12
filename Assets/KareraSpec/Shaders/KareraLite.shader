@@ -23,6 +23,7 @@ Shader "Karera/Lite"
             #pragma multi_compile_instancing
             #pragma multi_compile SHADOWS_SCREEN SHADOWS_SHADOWMASK
             #include "UnityCG.cginc"
+            #include "UnityLightingCommon.cginc"
             #include "AutoLight.cginc"
 
             sampler2D _MainTex;

@@ -14,8 +14,11 @@ namespace KareraSpec
     /// </summary>
     public class PropCuller : MonoBehaviour
     {
-        const float HideDist = 430f;
-        const float ShowDist = 330f;
+        // Fog runs 220-950 m; props beyond ~360 m are heavily fog-faded, so
+        // hiding there is seamless while keeping the visible set (and physics
+        // callbacks) limited to what the camera can actually see.
+        const float HideDist = 360f;
+        const float ShowDist = 260f;
         const float HideDistSq = HideDist * HideDist;
         const float ShowDistSq = ShowDist * ShowDist;
 

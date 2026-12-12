@@ -260,7 +260,7 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") { BuildVillageHouses(def); BuildTownBuildings(def); BuildBananaPlants(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
+            if (def.id == "quirino") { BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -786,6 +786,296 @@ namespace KareraSpec
             Debug.Log($"TrackBuilder: placed {placed} town buildings (fbx_files) on {def.id}");
         }
 
+        // Gas stations at real OSM locations around the Cabarroguis loop
+        // (amenity=fuel; game coords via the generator transform
+        // x=(lon-121.520)*106700*0.5, z=-(lat-16.487)*110574*0.5).
+        // Pushed Euclidean-clear of the playable road by bounding radius.
+        void BuildGasStations(TrackDef def)
+        {
+            var variant = GasStationFactory.GetVariant();
+            if (variant == null) return;
+            var group = new GameObject("GasStations");
+            group.transform.SetParent(Root.transform, false);
+            var rng = new System.Random(def.propSeed + 999);
+            float R01() => (float)rng.NextDouble();
+            var stations = new[]
+            {
+                ("Golden Gas Station", 1398.2f, -1539.3f),
+                ("Royal Gas Station", 131.1f, -2089.9f),
+                ("Jehovah Jireh Gas Station", 147.1f, -1799.2f),
+                ("Petron", 194.6f, -1743.8f),
+                ("JC Gas", 685.4f, -1606.6f),
+                ("Total", 151.0f, -1480.3f),
+                ("Fuel station", 128.1f, -1070.6f),
+                ("Fuel station", 388.9f, -1665.7f),
+            };
+            var samples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+            for (float qs = 0f; qs < Profile.Length; qs += 1f)
+            {
+                var qf = Profile.FrameAt(qs);
+                samples.Add((qf.Position, qf.HalfWidth, qf, qs));
+            }
+            ((Vector3 pos, float hw, TrackFrame frame, float s) smp, float dist) Nearest(Vector3 pos, int stride = 1)
+            {
+                int bi = 0; float best = float.MaxValue;
+                for (int i = 0; i < samples.Count; i += stride)
+                {
+                    var d = samples[i].pos - pos; d.y = 0f;
+                    float sq = d.sqrMagnitude;
+                    if (sq < best) { best = sq; bi = i; }
+                }
+                return (samples[bi], Mathf.Sqrt(best));
+            }
+            // Scenery-road segments (most OSM fuel stations front the neighbouring
+            // highway, which is a scenery road in-game, not the race loop).
+            var scenerySegs = new List<(Vector3 a, Vector3 b, float halfW)>();
+            var gasSceneryAsset = Resources.Load<TextAsset>("Data/scenery_roads");
+            if (gasSceneryAsset != null)
+            {
+                var sdata = JsonUtility.FromJson<SceneryRoadData>(gasSceneryAsset.text);
+                if (sdata != null && sdata.roads != null)
+                {
+                    foreach (var road in sdata.roads)
+                    {
+                        if (road.coords == null || road.coords.Length < 4) continue;
+                        float halfWs2 = Mathf.Max(road.width, 2f) * 0.5f;
+                        for (int i = 0; i + 2 < road.coords.Length; i += 2)
+                        {
+                            Vector3 pa = new Vector3(road.coords[i], 0f, road.coords[i + 1]);
+                            Vector3 pb = new Vector3(road.coords[i + 2], 0f, road.coords[i + 3]);
+                            scenerySegs.Add((pa, pb, halfWs2));
+                        }
+                    }
+                }
+            }
+            float GroundYScenery(Vector3 wp)
+            {
+                var (smp, _) = Nearest(wp, 5);
+                float latOff = Vector3.Dot(smp.frame.Right, wp - smp.frame.Position);
+                return TerrainHeightAt(smp.frame, latOff, smp.s);
+            }
+            int placed = 0;
+            foreach (var (stationName, gx, gz) in stations)
+            {
+                float targetH = 6.2f * (0.92f + R01() * 0.16f);
+                float sf = targetH / Mathf.Max(variant.Height, 0.1f);
+                sf = Mathf.Min(sf, 30f / Mathf.Max(variant.Size.x, 0.1f), 30f / Mathf.Max(variant.Size.z, 0.1f));
+                float boundR = 0.5f * Mathf.Sqrt(variant.Size.x * variant.Size.x + variant.Size.z * variant.Size.z) * sf;
+                Vector3 pos = new Vector3(gx, 0f, gz);
+                // Nearest road overall (playable samples + scenery segments,
+                // segment-aware): snap the station centre to desired frontage
+                // distance (road half-width + bounding radius + 1 m forecourt).
+                Vector3 roadPt = pos; float roadHalfW = 3.6f; Vector3 roadDir = Vector3.forward; float roadDist = float.MaxValue;
+                {
+                    var (smp0, d0) = Nearest(pos, 2);
+                    roadDist = d0; roadPt = smp0.pos; roadHalfW = smp0.hw; roadDir = smp0.frame.ForwardXZ;
+                }
+                foreach (var seg in scenerySegs)
+                {
+                    Vector3 ab = seg.b - seg.a; ab.y = 0f;
+                    float len2 = ab.sqrMagnitude;
+                    float t = len2 > 1e-6f ? Mathf.Clamp01(Vector3.Dot(pos - seg.a, ab) / len2) : 0f;
+                    Vector3 cp = seg.a + ab * t;
+                    float d = Vector3.Distance(new Vector3(pos.x, 0f, pos.z), cp);
+                    if (d < roadDist) { roadDist = d; roadPt = cp; roadHalfW = seg.halfW; roadDir = len2 > 1e-6f ? ab.normalized : Vector3.forward; }
+                }
+                float nearDist = roadDist;
+                float desired = roadHalfW + boundR + 1.0f;
+                Vector3 toStation = pos - roadPt; toStation.y = 0f;
+                pos = toStation.sqrMagnitude > 0.01f
+                    ? roadPt + toStation.normalized * desired
+                    : roadPt + new Vector3(-roadDir.z, 0f, roadDir.x) * desired;
+                // Final playable-road clearance check (never intrude the race surface).
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    var (smp, dist) = Nearest(pos);
+                    float need = smp.hw + boundR + 1.0f;
+                    if (dist >= need) break;
+                    Vector3 away = pos - smp.pos; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                    pos += away.normalized * (need - dist);
+                }
+                pos.y = GroundYScenery(pos) - 0.15f;
+                float yaw = Mathf.Atan2(roadPt.x - pos.x, roadPt.z - pos.z) * Mathf.Rad2Deg + (R01() - 0.5f) * 16f;
+                var go = new GameObject($"GasStation_{stationName}");
+                go.transform.SetParent(group.transform, false);
+                go.transform.position = pos;
+                go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                go.transform.localScale = Vector3.one * sf;
+                foreach (var part in variant.Parts)
+                {
+                    var ch = new GameObject("GasStationPart");
+                    ch.transform.SetParent(go.transform, false);
+                    ch.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
+                    var r = ch.AddComponent<MeshRenderer>();
+                    r.sharedMaterials = part.Materials;
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                }
+                var bc = go.AddComponent<BoxCollider>();
+                bc.size = variant.Size;
+                bc.center = new Vector3(0f, variant.Size.y * 0.5f, 0f);
+                _houseRoots.Add(go.transform); // distance-culled like houses
+                placed++;
+                Debug.Log($"GasStation {stationName}: OSM game ({gx:F0},{gz:F0}) placed ({pos.x:F0},{pos.z:F0}) roadDist {nearDist:F0} m scale {sf:F2}");
+            }
+            Debug.Log($"TrackBuilder: placed {placed} gas stations (OSM locations) on {def.id}");
+        }
+
+        // Merged static roadside ground cover (grass tufts + bushes) along the
+        // playable road and the scenery side streets: ONE mesh, one draw call,
+        // vertex-coloured — fills the empty verges without per-prop GameObjects
+        // (interactive trees/houses stay individual + distance-culled).
+        void BuildRoadsideVegetation(TrackDef def)
+        {
+            var rng = new System.Random(def.propSeed + 2024);
+            float R01() => (float)rng.NextDouble();
+            var verts = new List<Vector3>();
+            var cols = new List<Color>();
+            var tris = new List<int>();
+            void Tri(Vector3 a, Vector3 b, Vector3 c, Color col)
+            {
+                int i0 = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c);
+                cols.Add(col); cols.Add(col); cols.Add(col);
+                tris.Add(i0); tris.Add(i0 + 1); tris.Add(i0 + 2);
+            }
+            var tuftBase = new Color(0.16f, 0.32f, 0.11f);
+            var tuftTip = new Color(0.42f, 0.62f, 0.24f);
+            var bushCol = new Color(0.20f, 0.40f, 0.16f);
+            void Tuft(Vector3 pos, float scale, float yawDeg)
+            {
+                float hgt = 0.5f * scale;
+                var cc = Color.Lerp(tuftBase, tuftTip, R01() * 0.5f);
+                for (int k = 0; k < 3; k++)
+                {
+                    float a = (yawDeg + k * 60f) * Mathf.Deg2Rad;
+                    var right = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                    var fwd = new Vector3(-right.z, 0f, right.x);
+                    float wdt = 0.28f * scale;
+                    Vector3 bl = pos - right * wdt, br = pos + right * wdt;
+                    Vector3 tip = pos + fwd * (0.10f * scale) + Vector3.up * hgt;
+                    Tri(bl, br, tip, cc);
+                    Tri(br, bl, tip, cc);
+                }
+            }
+            void Bush(Vector3 pos, float scale, float yawDeg)
+            {
+                var cc = Color.Lerp(bushCol, new Color(0.32f, 0.52f, 0.20f), R01());
+                float r = 0.8f * scale;
+                var top = pos + Vector3.up * (0.75f * scale);
+                var bot = pos - Vector3.up * (0.15f * scale);
+                var eq = new Vector3[4];
+                for (int k = 0; k < 4; k++)
+                {
+                    float a = (yawDeg + k * 90f) * Mathf.Deg2Rad;
+                    eq[k] = pos + new Vector3(Mathf.Cos(a) * r, 0.18f * scale, Mathf.Sin(a) * r);
+                }
+                for (int k = 0; k < 4; k++)
+                {
+                    int n = (k + 1) % 4;
+                    Tri(eq[k], eq[n], top, cc);
+                    Tri(eq[n], eq[k], bot, cc);
+                }
+            }
+            float L = Profile.Length;
+            for (float s = 2f; s < L; s += 2.4f)
+            {
+                if (R01() < 0.35f) continue;
+                float sw = Profile.Wrap(s);
+                var f = Profile.FrameAt(sw);
+                float side = R01() < 0.5f ? -1f : 1f;
+                float lat = side * (f.HalfWidth + 1.15f + R01() * 1.6f);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, sw) - 0.03f;
+                Tuft(pos, 0.8f + R01() * 0.7f, R01() * 360f);
+            }
+            for (float s = 6f; s < L; s += 9f)
+            {
+                if (R01() < 0.3f) continue;
+                float sw = Profile.Wrap(s);
+                var f = Profile.FrameAt(sw);
+                float side = R01() < 0.5f ? -1f : 1f;
+                float lat = side * (f.HalfWidth + 2.6f + R01() * 3.5f);
+                Vector3 pos = f.Position + f.Right * lat;
+                pos.y = TerrainHeightAt(f, lat, sw) - 0.05f;
+                Bush(pos, 0.8f + R01() * 0.9f, R01() * 360f);
+            }
+            int sceneryTufts = 0, sceneryBushes = 0;
+            var sceneryAsset = Resources.Load<TextAsset>("Data/scenery_roads");
+            if (sceneryAsset != null)
+            {
+                var data = JsonUtility.FromJson<SceneryRoadData>(sceneryAsset.text);
+                if (data != null && data.roads != null)
+                {
+                    float GroundYScenery(Vector3 wp)
+                    {
+                        int bestI = 0; float bestD2 = float.MaxValue;
+                        for (int k = 0; k < Profile.Count; k += 5)
+                        {
+                            float dx = Profile.Points[k].x - wp.x, dz = Profile.Points[k].z - wp.z;
+                            float d2 = dx * dx + dz * dz;
+                            if (d2 < bestD2) { bestD2 = d2; bestI = k; }
+                        }
+                        float cs = bestI * Profile.Ds;
+                        var f = Profile.FrameAt(cs);
+                        float latOff = Vector3.Dot(f.Right, wp - f.Position);
+                        return TerrainHeightAt(f, latOff, cs);
+                    }
+                    foreach (var road in data.roads)
+                    {
+                        if (road.coords == null || road.coords.Length < 4) continue;
+                        float halfWs = Mathf.Max(road.width, 2f) * 0.5f;
+                        var pts = new List<Vector3>();
+                        for (int i = 0; i + 1 < road.coords.Length; i += 2)
+                            pts.Add(new Vector3(road.coords[i], 0f, road.coords[i + 1]));
+                        for (int i = 1; i < pts.Count; i++)
+                        {
+                            Vector3 a = pts[i - 1], b = pts[i];
+                            float segLen = Vector3.Distance(a, b);
+                            if (segLen < 0.01f) continue;
+                            Vector3 dir = (b - a) / segLen;
+                            var perp = new Vector3(-dir.z, 0f, dir.x);
+                            int steps = Mathf.Max(1, Mathf.FloorToInt(segLen / 4f));
+                            for (int k2 = 0; k2 < steps; k2++)
+                            {
+                                if (R01() < 0.4f) continue;
+                                float t = (k2 + R01()) / steps;
+                                Vector3 p = Vector3.Lerp(a, b, t);
+                                float sideS = R01() < 0.5f ? -1f : 1f;
+                                Vector3 tp = p + perp * (sideS * (halfWs + 0.9f + R01() * 1.4f));
+                                tp.y = GroundYScenery(tp) - 0.03f;
+                                Tuft(tp, 0.8f + R01() * 0.7f, R01() * 360f);
+                                sceneryTufts++;
+                                if (R01() < 0.12f)
+                                {
+                                    Vector3 bp = p + perp * (sideS * (halfWs + 2.2f + R01() * 2.5f));
+                                    bp.y = GroundYScenery(bp) - 0.05f;
+                                    Bush(bp, 0.8f + R01() * 0.9f, R01() * 360f);
+                                    sceneryBushes++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (verts.Count == 0) return;
+            var mesh = new Mesh { name = "RoadsideVegetation" };
+            mesh.vertices = verts.ToArray();
+            mesh.triangles = tris.ToArray();
+            mesh.uv = new Vector2[verts.Count]; // Lite shader samples TEXCOORD0; supply zeros
+            mesh.colors = cols.ToArray();
+            mesh.RecalculateNormals();
+            Debug.Log($"RoadsideVegetation mesh: verts={verts.Count} cols={cols.Count} meshCols={(mesh.colors != null ? mesh.colors.Length : -1)} firstCol={(mesh.colors != null && mesh.colors.Length > 0 ? mesh.colors[0].ToString() : "null")}");
+            var go = new GameObject("RoadsideVegetation");
+            go.transform.SetParent(Root.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var rend = go.AddComponent<MeshRenderer>();
+            rend.sharedMaterial = MatUtil.CreateLite(Color.white);
+            rend.shadowCastingMode = ShadowCastingMode.Off;
+            Debug.Log($"RoadsideVegetation shader: {rend.sharedMaterial.shader.name}");
+            Debug.Log($"TrackBuilder: roadside vegetation on {def.id}: {verts.Count / 3} tris ({sceneryTufts} scenery tufts, {sceneryBushes} scenery bushes)");
+        }
+
         // Landmarks + guide props for the Quirino loop (procedural low-poly,
         // shared lite materials): church at Gundaway, school, water tower at
         // Santo Domingo, basketball court at Burgos, market stalls along the
@@ -1099,6 +1389,22 @@ namespace KareraSpec
                     if (PlaceProp(cone, group.transform, pos, R01() * 360f, 0.75f, false, false) != null) cones++;
                 }
             }
+            // Pass-through conversion for Kenney scatter trees: strip any prefab
+            // colliders, add a trigger-only TreeFall (topples, sheds 15 mph).
+            void MakePassThroughTree(Transform placedTree)
+            {
+                foreach (var c in placedTree.GetComponentsInChildren<Collider>(true)) Destroy(c);
+                float inv = 1f / Mathf.Max(placedTree.lossyScale.x, 0.01f);
+                var tcol = new GameObject("TrunkTrigger");
+                tcol.transform.SetParent(placedTree, false);
+                var trig = tcol.AddComponent<CapsuleCollider>();
+                trig.isTrigger = true;
+                trig.radius = 0.4f * inv;
+                trig.height = 3.2f * inv;
+                trig.center = new Vector3(0f, 1.6f * inv, 0f);
+                tcol.AddComponent<TreeFall>();
+            }
+
             // Nature scatter across the fields (palms/oaks/rocks), no shadow
             // casting, distance-culled like other props. Rocks stay visual-only;
             // trees get a trigger-only TreeFall (prefab colliders stripped):
@@ -1118,22 +1424,63 @@ namespace KareraSpec
                     if (placedTree != null)
                     {
                         scatter++;
-                        foreach (var c in placedTree.GetComponentsInChildren<Collider>(true)) Destroy(c);
-                        float inv = 1f / Mathf.Max(placedTree.lossyScale.x, 0.01f);
-                        var tcol = new GameObject("TrunkTrigger");
-                        tcol.transform.SetParent(placedTree, false);
-                        var trig = tcol.AddComponent<CapsuleCollider>();
-                        trig.isTrigger = true;
-                        trig.radius = 0.4f * inv;
-                        trig.height = 3.2f * inv;
-                        trig.center = new Vector3(0f, 1.6f * inv, 0f);
-                        tcol.AddComponent<TreeFall>();
+                        MakePassThroughTree(placedTree);
                     }
                 }
                 else if (rocks.Count > 0)
                 {
                     pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.15f;
                     if (PlaceProp(rocks[rng.Next(rocks.Count)], group.transform, pos, R01() * 360f, 0.7f + R01() * 1.5f, false, false) != null) scatter++;
+                }
+            }
+            // Near-road tree band: denser Kenney trees just off the playable road
+            // (trunk Euclidean-clear >= edge + 2.2 m from the nearest centreline
+            // point on any arm; pass-through TreeFall like the field scatter).
+            if (trees.Count > 0)
+            {
+                var vegSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
+                for (float qs = 0f; qs < Profile.Length; qs += 2f)
+                {
+                    var qf = Profile.FrameAt(qs);
+                    vegSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
+                }
+                Vector3 ClearNear(Vector3 pos, float needBeyondEdge, out TrackFrame nearFrame, out float nearS)
+                {
+                    nearFrame = default; nearS = 0f;
+                    for (int iter = 0; iter < 4; iter++)
+                    {
+                        int bi = 0; float best = float.MaxValue;
+                        for (int i = 0; i < vegSamples.Count; i++)
+                        {
+                            var d = vegSamples[i].pos - pos; d.y = 0f;
+                            float sq = d.sqrMagnitude;
+                            if (sq < best) { best = sq; bi = i; }
+                        }
+                        var smp = vegSamples[bi];
+                        nearFrame = smp.frame; nearS = smp.s;
+                        float dist = Mathf.Sqrt(best);
+                        float need = smp.hw + needBeyondEdge;
+                        if (dist >= need) break;
+                        Vector3 away = pos - smp.pos; away.y = 0f;
+                        if (away.sqrMagnitude < 1e-4f) away = smp.frame.Right;
+                        pos += away.normalized * (need - dist);
+                    }
+                    return pos;
+                }
+                for (float s = 10f; s < Profile.Length - 10f; s += 15f + R01() * 9f)
+                {
+                    float side = R01() < 0.5f ? -1f : 1f;
+                    var f = Profile.FrameAt(Profile.Wrap(s));
+                    float lat = side * (f.HalfWidth + 4f + R01() * 5f);
+                    Vector3 pos = f.Position + f.Right * lat;
+                    pos = ClearNear(pos, 2.2f, out var nf3, out float ns3);
+                    pos.y = TerrainHeightAt(nf3, Vector3.Dot(nf3.Right, pos - nf3.Position), ns3) - 0.25f;
+                    var placedTree = PlaceProp(trees[rng.Next(trees.Count)], group.transform, pos, R01() * 360f, 5.5f + R01() * 3f, false, false);
+                    if (placedTree != null)
+                    {
+                        scatter++;
+                        MakePassThroughTree(placedTree);
+                    }
                 }
             }
             Debug.Log($"TrackBuilder: street props on {def.id}: {lamps} lamps, {signs} signs, {cones} cones, {scatter} nature scatter");
@@ -1716,7 +2063,10 @@ namespace KareraSpec
             go.transform.SetParent(Root.transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.tag = SurfaceTagForTheme(def.theme);
-            go.AddComponent<MeshRenderer>().sharedMaterial = Mat(baseGround, true);
+            // Vertex colours are absolute (baseGround * variation, converging to
+            // the far-plane colour at the ribbon edge) — material stays white so
+            // they are not multiplied by the palette colour a second time.
+            go.AddComponent<MeshRenderer>().sharedMaterial = Mat(Color.white, true);
             go.AddComponent<MeshCollider>().sharedMesh = mesh; // drivable off-road surface
         }
 
