@@ -124,16 +124,18 @@ namespace KareraSpec
                         bool pushing = toward > 0.35f || (throttleInto > 0f && touching);
                         if (pushing)
                         {
+                            // Weight-with-size pushing (one rule for every rock):
+                            // rock speed follows momentum transfer — the heavier
+                            // the rock vs the car, the slower it gets shoved.
+                            // Small rocks fly ahead near car speed; big ones grind.
                             float carMass = Mathf.Max(_veh.massKg, 1f);
                             float ratio = carMass / (carMass + massKg);
-                            float creep = isBig ? 0.9f : 1.6f;
-                            float rs = isBig
-                                ? Mathf.Clamp(toward * ratio * 3f, creep, 6f)
-                                : Mathf.Clamp(toward * 0.9f, creep, 16f);
-                            // In touching range the rock must stay at least as
-                            // fast as the car closing on it, or the car would
-                            // burrow into the mesh between physics steps.
-                            if (touching) rs = Mathf.Max(rs, toward * 0.92f);
+                            float creep = Mathf.Clamp(1.8f * ratio, 0.25f, 1.6f);
+                            float rs = Mathf.Clamp(toward * ratio * 2.2f, creep, toward * 0.95f + 0.5f);
+                            // In touching range keep the rock moving ahead of the
+                            // bumper (mass-scaled), or the car would burrow into
+                            // the mesh between physics steps.
+                            if (touching) rs = Mathf.Max(rs, toward * Mathf.Clamp(ratio * 2.2f, 0.35f, 0.92f));
                             _vel = dir * rs;
                         }
                     }
@@ -193,10 +195,13 @@ namespace KareraSpec
             }
             if (TryGroundY(transform.position, out float gy))
                 transform.position = new Vector3(transform.position.x, gy + _groundOffset, transform.position.z);
-            // Gentle tumble while sliding (small rocks roll; big rocks slide
-            // without rotating so their collider never sweeps through the car).
+            // Gentle tumble while sliding, scaled by mass ratio (light rocks
+            // roll freely; heavy ones barely rotate so their collider never
+            // sweeps through the car).
             float radiusRoll = Mathf.Max(0.2f, transform.localScale.y * 0.5f);
-            float rollDeg = (newSpeed / radiusRoll) * Mathf.Rad2Deg * Time.fixedDeltaTime * (isBig ? 0f : 0.55f);
+            float refMass = _veh != null ? Mathf.Max(_veh.massKg, 1f) : 900f;
+            float rollFactor = Mathf.Clamp(refMass / (refMass + massKg) * 0.75f, 0f, 0.55f);
+            float rollDeg = (newSpeed / radiusRoll) * Mathf.Rad2Deg * Time.fixedDeltaTime * rollFactor;
             if (rollDeg > 0.001f && _vel.sqrMagnitude > 0.01f)
             {
                 Vector3 axis = Vector3.Cross(Vector3.up, _vel.normalized);
@@ -215,9 +220,8 @@ namespace KareraSpec
             float carMass = Mathf.Max(veh.massKg, 1f);
             float massShare = massKg / (carMass + massKg);
             float ratio = carMass / (carMass + massKg);
-            float rockSpeed = isBig
-                ? Mathf.Clamp(impactAlong * ratio * 3f, 0.7f, 6f) // very heavy: grinds along slowly, car must shove it
-                : Mathf.Clamp(impactAlong * ratio * 1.7f, 0.8f, impactAlong * 0.95f + 0.5f);
+            // Elastic momentum transfer, mass-dependent for every rock size.
+            float rockSpeed = Mathf.Clamp(impactAlong * ratio * 2f, 0.7f, impactAlong * 0.95f + 0.5f);
             Vector3 desired = hitDir * rockSpeed;
             // Keep the stronger of existing slide vs new shove along dir.
             _vel = Vector3.Dot(_vel, hitDir) > rockSpeed ? _vel : desired;

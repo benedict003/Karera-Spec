@@ -788,9 +788,12 @@ namespace KareraSpec
                     // slowdowns while still on the asphalt).
                     var push = go.AddComponent<RockPush>();
                     push.isBig = big;
-                    push.massKg = big
-                        ? 2600f * Mathf.Pow(targetH, 1.5f) // smaller than before but denser/heavier per size
-                        : 320f * Mathf.Pow(targetH, 3f) + 25f;
+                    // Weight from size: ellipsoid volume of the scaled rock
+                    // at rock density (2600 kg/m3, 45% fill for irregular mesh),
+                    // so push resistance grows with the rock's actual bulk.
+                    float wWorld = variant.Width * sc;
+                    float rockVolume = (4f / 3f) * Mathf.PI * (wWorld * 0.5f) * (wWorld * 0.5f) * (targetH * 0.5f);
+                    push.massKg = Mathf.Max(8f, 2600f * rockVolume * 0.45f);
                     // FX/slowdown registration needs a real approach speed
                     // (measured pre-solver via relativeVelocity in RockPush);
                     // slower contact still shoves via drag/creep, so every
