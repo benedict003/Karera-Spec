@@ -33,6 +33,7 @@ Shader "Karera/Lite"
                 float4 vertex : POSITION;
                 float2 uv : TEXCOORD0;
                 float3 normal : NORMAL;
+                fixed4 color : COLOR;
             };
 
             struct v2f
@@ -40,6 +41,7 @@ Shader "Karera/Lite"
                 float4 pos : SV_POSITION;
                 float2 uv : TEXCOORD0;
                 float3 worldNormal : TEXCOORD1;
+                fixed4 vcolor : COLOR;
                 UNITY_FOG_COORDS(2)
                 SHADOW_COORDS(3)
             };
@@ -50,6 +52,7 @@ Shader "Karera/Lite"
                 o.pos = UnityObjectToClipPos(v.vertex);
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
+                o.vcolor = v.color;
                 TRANSFER_SHADOW(o);
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
@@ -57,7 +60,7 @@ Shader "Karera/Lite"
 
             fixed4 frag(v2f i) : SV_Target
             {
-                fixed3 tex = tex2D(_MainTex, i.uv).rgb;
+                fixed3 tex = tex2D(_MainTex, i.uv).rgb * i.vcolor.rgb;
                 float3 N = normalize(i.worldNormal);
                 float3 L = normalize(_WorldSpaceLightPos0.xyz);
                 float diff = max(dot(N, L), 0.0);

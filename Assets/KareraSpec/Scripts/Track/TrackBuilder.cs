@@ -271,6 +271,14 @@ namespace KareraSpec
             var mesh = new Mesh { name = name };
             mesh.SetVertices(verts);
             mesh.SetTriangles(tris, 0);
+            // White vertex colours by default (Karera/Lite multiplies them;
+            // authored colours, e.g. terrain, are set by their builders).
+            if (mesh.colors == null)
+            {
+                var cols = new Color[verts.Count];
+                for (int i = 0; i < cols.Length; i++) cols[i] = Color.white;
+                mesh.colors = cols;
+            }
             mesh.RecalculateNormals();
             var go = new GameObject(name);
             go.transform.SetParent(Root.transform, false);
@@ -348,7 +356,7 @@ namespace KareraSpec
             var rng = new System.Random(def.propSeed + 4242);
             float L = Profile.Length;
             // (startFrac, endFrac) village clusters along the lap.
-            var clusters = new[] { (0.00f, 0.17f), (0.44f, 0.56f), (0.80f, 0.92f) };
+            var clusters = new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
             int placed = 0;
             foreach (var (f0, f1) in clusters)
             {
@@ -358,7 +366,7 @@ namespace KareraSpec
                 while (s < sEnd)
                 {
                     var f = Profile.FrameAt(Profile.Wrap(s));
-                    float lat = side * (f.HalfWidth + 7f + (float)rng.NextDouble() * 6f);
+                    float lat = side * (f.HalfWidth + 5f + (float)rng.NextDouble() * 6f);
                     Vector3 pos = f.Position + f.Right * lat;
                     pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.05f;
                     var prefab = prefabs[rng.Next(prefabs.Count)];
@@ -381,7 +389,7 @@ namespace KareraSpec
                     _houseRoots.Add(house.transform);
                     placed++;
                     side = -side;
-                    s += 32f + (float)rng.NextDouble() * 22f;
+                    s += 24f + (float)rng.NextDouble() * 18f;
                 }
             }
             Debug.Log($"TrackBuilder: placed {placed} village houses on {def.id}");
@@ -710,14 +718,19 @@ namespace KareraSpec
                 var qf = Profile.FrameAt(qs);
                 centreSamples.Add((qf.Position, qf.HalfWidth, qf, qs));
             }
-            Vector3 PushOut(Vector3 pos, float minBeyondEdge, out TrackFrame nearFrame, out float nearS)
+            // Local-window search around the placement s (samples are 1 m):
+            // a global scan is O(track length) per prop and far too slow on
+            // the 14 km Quirino loop. +-180 m covers bend chords/hairpins.
+            Vector3 PushOut(Vector3 pos, float hintS, float minBeyondEdge, out TrackFrame nearFrame, out float nearS)
             {
                 nearFrame = default; nearS = 0f;
+                int hintIdx = Mathf.RoundToInt(Profile.Wrap(hintS)) % centreSamples.Count;
                 for (int iter = 0; iter < 3; iter++)
                 {
-                    float best = float.MaxValue; int bi = 0;
-                    for (int i = 0; i < centreSamples.Count; i++)
+                    float best = float.MaxValue; int bi = hintIdx;
+                    for (int k = -180; k <= 180; k++)
                     {
+                        int i = ((hintIdx + k) % centreSamples.Count + centreSamples.Count) % centreSamples.Count;
                         var d = centreSamples[i].pos - pos; d.y = 0f;
                         float sq = d.sqrMagnitude;
                         if (sq < best) { best = sq; bi = i; }
@@ -746,7 +759,7 @@ namespace KareraSpec
             var pineVariants = PineTreeFactory.GetVariants();
             int pineCount = 0;
             var pinePositions = new List<Vector3>(); // for rock deconfliction below
-            const int pineCap = 480;
+            int pineCap = Mathf.Max(480, Mathf.RoundToInt(Profile.Length / 9f)); // scales with track length (480 on short tracks)
 
             float R01() => (float)rng.NextDouble();
 
@@ -762,7 +775,7 @@ namespace KareraSpec
                 // intended offset — enforce it in Euclidean terms. 2.8 m past
                 // the edge keeps the trunk trigger (<=0.45 m wide) plus a
                 // kerb-hugging car's side (~0.9 m) well clear of the asphalt.
-                pos = PushOut(pos, 2.8f, out var nf, out float ns);
+                pos = PushOut(pos, sw, 2.8f, out var nf, out float ns);
                 pos.y = AdjustedY(pos, nf, ns);
                 pinePositions.Add(pos);
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
@@ -802,19 +815,22 @@ namespace KareraSpec
                 pineCount++;
             }
 
-            // 1) Continuous roadside rows, alternating sides (~10-13 m per side).
+            // 1) Continuous roadside rows, alternating sides (~10-13 m per side
+            //    on short tracks; step scales up on long tracks so the cap
+            //    covers the whole lap instead of running out part-way).
+            float rowStep = Mathf.Max(6.3f, Profile.Length / 900f);
             float sCursor = 4f; int rowIndex = 0;
             while (sCursor < Profile.Length - 4f)
             {
                 float side = rowIndex % 2 == 0 ? -1f : 1f;
                 AddPine(sCursor, side, 2.6f + R01() * 2.8f, 0.85f + R01() * 0.55f);
-                sCursor += 5.2f + R01() * 2.2f;
+                sCursor += rowStep * (0.82f + R01() * 0.36f);
                 rowIndex++;
             }
 
             // 2) Checkpoint clusters: dense rows flanking each gate so cutting
             //    around the poles or across the inside meets trunks.
-            int cpCount = Mathf.Clamp(Mathf.RoundToInt(Profile.Length / 425f), 3, 6);
+            int cpCount = Mathf.Max(Mathf.Clamp(Mathf.RoundToInt(Profile.Length / 425f), 3, 6), Mathf.Clamp(Mathf.RoundToInt(Profile.Length / 1100f), 0, 14));
             for (int ci = 1; ci < cpCount; ci++)
             {
                 float sc = Profile.Length * ci / cpCount;
@@ -853,7 +869,7 @@ namespace KareraSpec
             if (rockVariants != null && rockVariants.Length > 0)
             {
                 int placedRocks = 0;
-                const int rockCap = 420;
+                int rockCap = Mathf.Max(420, Mathf.RoundToInt(Profile.Length / 16f)); // scales with track length
 
                 void AddRock(float s, float side, float extra, float targetH, bool big)
                 {
@@ -875,7 +891,7 @@ namespace KareraSpec
                         // Same bend-chord clearance as the pines: big rocks
                         // (radius up to ~1.8 m) get a wider margin so their
                         // surface still clears the edge at apexes.
-                        pos = PushOut(pos, big ? 3.4f : 2.6f, out var nf, out float ns);
+                        pos = PushOut(pos, sw, big ? 3.4f : 2.6f, out var nf, out float ns);
                         pos.y = AdjustedY(pos, nf, ns);
                         placed = true;
                         foreach (var pp in pinePositions)
@@ -928,12 +944,14 @@ namespace KareraSpec
                 }
 
                 // Small rocks close to the road edge, alternating sides.
+                // Step scales on long tracks so the cap covers the whole lap.
+                float rockStep = Mathf.Max(9f, Profile.Length / 500f);
                 float rs = 5f; int rIdx = 0;
                 while (rs < Profile.Length - 5f)
                 {
                     float side = rIdx % 2 == 0 ? -1f : 1f;
                     AddRock(rs, side, 2.4f + R01() * 1.4f, 0.5f + R01() * 0.55f, false);
-                    rs += 6.5f + R01() * 5f;
+                    rs += rockStep * (0.72f + R01() * 0.55f);
                     rIdx++;
                 }
 

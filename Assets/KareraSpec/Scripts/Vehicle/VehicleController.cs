@@ -358,7 +358,7 @@ namespace KareraSpec
             // Donut tap at ANY speed (formerly <~40 mph only): longer,
             // stronger tap so a Space tap breaks the rear loose and holds
             // the slide whatever the speed.
-            if (handbrake && !_prevHandbrake) _handbrakeTapTimer = 0.55f;
+            if (handbrake && !_prevHandbrake) _handbrakeTapTimer = 0.38f;
             _prevHandbrake = handbrake;
             _handbrakeTapTimer = Mathf.Max(0f, _handbrakeTapTimer - Time.fixedDeltaTime);
             bool hbTapping = handbrake && _handbrakeTapTimer > 0f;
@@ -374,7 +374,9 @@ namespace KareraSpec
             float rampTarget = handbrake ? Mathf.Clamp01((_handbrakeHoldTime - 0.35f) / rampDur) : 0f;
             float rampRate = rampTarget > _holdRamp ? 1.2f : 2.0f;
             _holdRamp = Mathf.MoveTowards(_holdRamp, rampTarget, rampRate * Time.fixedDeltaTime);
-            float hbTarget = handbrake ? (hbTapping ? 0.95f : 0.75f + 0.17f * _holdRamp) : 0f;
+            // Less sensitive tap/plateau than before (0.95/.75+.17 -> 0.82/.70+.14):
+            // gentler initial bite, same gradual hold build direction.
+            float hbTarget = handbrake ? (hbTapping ? 0.82f : 0.70f + 0.14f * _holdRamp) : 0f;
             float hbRate;
             if (!handbrake) hbRate = 3f;
             else if (_handbrakeAmount < hbTarget) hbRate = _handbrakeAmount < 0.6f ? 10f : (hbTapping ? 5f : 0.30f);
