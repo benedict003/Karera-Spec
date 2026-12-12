@@ -82,6 +82,8 @@ namespace KareraSpec
         float _lockSmooth = -1f;
         float _handbrakeTimer;
         float _handbrakeAmount;
+        float _handbrakeTapTimer;
+        bool _prevHandbrake;
         float _counterPushTimer;
         float _slowAmount;
         float _slowRate;
@@ -161,6 +163,8 @@ namespace KareraSpec
             _pendingShift = 0;
             steerVisSmooth = 0f;
             _betaLockSmooth = 0f;
+            _handbrakeTapTimer = 0f;
+            _prevHandbrake = false;
             _lockSmooth = -1f;
             for (int i = 0; i < _spinDeg.Length; i++) _spinDeg[i] = 0f;
         }
@@ -329,11 +333,20 @@ namespace KareraSpec
             bool rearPedal = inp.RearBrake;
             bool handbrake = inp.Handbrake;
             bool stabilityOn = StabilityOn;
-            // Two-stage handbrake engagement: fast bite to 60% (initiate — taps feel the same),
-            // then a very slow creep capped at 75% — holding past ~0.4 s no longer escalates
-            // to full lock, so a held handbrake stays a controllable slide instead of scrubbing to a stop.
-            float hbTarget = handbrake ? 0.75f : 0f;
-            float hbRate = handbrake ? (_handbrakeAmount < 0.6f ? 7f : 0.30f) : 3f;
+            // Handbrake engagement: fast bite to 60%, then a tap boost — for
+            // ~0.3 s after the press the target is 92% (strong initiation for
+            // drift flicks/donuts when tapping Space), settling back to the
+            // 75% plateau for long holds so a held handbrake stays a
+            // controllable slide instead of escalating to a scrubbed stop.
+            if (handbrake && !_prevHandbrake) _handbrakeTapTimer = 0.3f;
+            _prevHandbrake = handbrake;
+            _handbrakeTapTimer = Mathf.Max(0f, _handbrakeTapTimer - Time.fixedDeltaTime);
+            bool hbTapping = handbrake && _handbrakeTapTimer > 0f;
+            float hbTarget = handbrake ? (hbTapping ? 0.92f : 0.75f) : 0f;
+            float hbRate;
+            if (!handbrake) hbRate = 3f;
+            else if (_handbrakeAmount < hbTarget) hbRate = _handbrakeAmount < 0.6f ? 10f : (hbTapping ? 5f : 0.30f);
+            else hbRate = 2.5f; // settling from tap peak back to the held plateau
             _handbrakeAmount = Mathf.MoveTowards(_handbrakeAmount, hbTarget, hbRate * Time.fixedDeltaTime);
 
             // Hold the brake pedal at a standstill (or while rolling backward slowly) to reverse.
@@ -400,7 +413,7 @@ namespace KareraSpec
             float betaRamp = Mathf.SmoothStep(10f, 18f, _betaLockSmooth);
             if (betaRamp > 0f)
             {
-                float betaLock = Mathf.Min(config.maxSteerLowDeg, _betaLockSmooth * 1.02f);
+                float betaLock = Mathf.Min(config.maxSteerLowDeg, _betaLockSmooth * 0.82f); // -20% slide-steering sensitivity (trustier countersteer)
                 lockDeg = Mathf.Max(lockDeg, Mathf.Lerp(lockDeg, betaLock, betaRamp));
             }
             _lockSmooth = _lockSmooth < 0f ? lockDeg
@@ -550,6 +563,19 @@ namespace KareraSpec
                 float maxEscTorque = massKg * 2.64f; // +20% recovery authority (still capped: driver-limited at extremes)
                 dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
                 rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
+            }
+
+            // Handbrake yaw assist (donut initiation): while the handbrake is
+            // bitten down, steer input also gets a direct yaw torque around
+            // the locked rears — strongest at low speed (donuts from a
+            // standstill or slow drift), fading at pace so fast drifts and
+            // held-handbrake control stay driver-led, not assist-led.
+            if (_handbrakeAmount > 0.3f && Mathf.Abs(inp.Steer) > 0.05f)
+            {
+                float sf = Mathf.Clamp(1.2f - speed * 0.018f, 0.25f, 1.2f);
+                float tq = inp.Steer * _handbrakeAmount * sf * massKg * 1.15f;
+                tq = Mathf.Clamp(tq, -massKg * 2.2f, massKg * 2.2f);
+                rb.AddTorque(new Vector3(0f, tq, 0f), ForceMode.Force);
             }
         }
 
