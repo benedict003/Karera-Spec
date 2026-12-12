@@ -14,6 +14,8 @@ What it does:
 """
 import bpy
 import os
+import math
+import numpy as np
 from mathutils import Vector
 
 BLEND = r"C:\Users\benedict\Downloads\takumi+AE86+tureno.blend"
@@ -109,6 +111,35 @@ for ob in list(bpy.data.objects):
     ob.parent = None
     ob.matrix_world = Matrix.Translation(centre)
 print("FLATTENED meshes at world scale")
+
+# 4c) Un-steer the wheels: the source model poses the FRONT wheels turned
+# (~33 deg in the ground XY plane), which baked into the spin pivots made
+# front tyres sit angled and spin crooked in-game. Align each wheel's axle
+# (smallest PCA axis, projected to XY) to X by rotating verts about Z
+# through the wheel centre (origin in flattened local space). Rears are
+# already aligned (no-op).
+for ob in bpy.data.objects:
+    if ob.type != "MESH" or not ob.name.startswith("Wheel_"):
+        continue
+    me = ob.data
+    pts = np.empty((len(me.vertices), 3), dtype=np.float32)
+    me.vertices.foreach_get("co", pts.ravel())
+    if len(pts) < 10:
+        continue
+    cov = np.cov((pts - pts.mean(axis=0)).T)
+    vals, vecs = np.linalg.eigh(cov)
+    axle = vecs[:, int(np.argmin(vals))]
+    # Blender ground plane is XY (Z up): steer yaw lives there.
+    ax_xy = np.array([axle[0], axle[1]], dtype=np.float64)
+    n = np.linalg.norm(ax_xy)
+    if n < 0.2:
+        continue
+    ax_xy /= n
+    yaw = math.atan2(ax_xy[1], ax_xy[0])
+    if abs(math.degrees(yaw)) < 1.5 or abs(abs(math.degrees(yaw)) - 180.0) < 1.5:
+        continue
+    me.transform(Matrix.Rotation(-yaw, 4, 'Z'))
+    print(f"UNSTEER {ob.name}: yaw {math.degrees(yaw):.1f} deg -> axle aligned to X")
 
 # 5) FBX for Unity (flat objects, wheel origins at centres, textures embedded).
 fbx_kwargs = dict(

@@ -93,14 +93,18 @@ namespace KareraSpec
                             ? Mathf.Clamp(spd * ratio * 3f, 0.7f, 5f)
                             : spd * 0.9f;
                         // Big rocks are never passable: if the gap closes below
-                        // bumper+rock-radius, reposition the rock ahead of the
-                        // car this step (shoved along, never entered). Small
-                        // rocks use the plain drag above (previous behaviour).
+                        // bumper+rock-radius while actually heading into the
+                        // rock, reposition it ahead of the car this step
+                        // (shoved along, never entered — and never teleported
+                        // sideways on a graze, which would open a pass-through).
                         float minDist = _rockRadiusWorld + 2.15f;
-                        if (isBig && dist < minDist)
+                        float carSpeed = rb != null ? rb.linearVelocity.magnitude : 0f;
+                        bool headOn = carSpeed > 0.1f && Vector3.Dot(rb.linearVelocity, dir) / carSpeed > 0.45f;
+                        if (isBig && dist < minDist && headOn)
                         {
                             Vector3 ahead = _veh.transform.position + dir * minDist;
                             transform.position = new Vector3(ahead.x, transform.position.y, ahead.z);
+                            drag = Mathf.Max(drag, spd * 0.85f);
                         }
                         _vel = dir * drag;
                         if (_cooldown <= 0f) ApplyHit(_veh, _veh.transform.position);

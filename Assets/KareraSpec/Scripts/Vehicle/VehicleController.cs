@@ -102,6 +102,7 @@ namespace KareraSpec
             EnsureComponents();
             rb = GetComponent<Rigidbody>();
             rb.interpolation = RigidbodyInterpolation.Interpolate; // smooth transforms between physics steps (no judder)
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative; // no tunnelling through rocks/trees at speed
             rb.mass = massKg;
             rb.inertiaTensor = new Vector3(massKg * 1.7f, massKg * 1.05f, massKg * 1.7f);
             rb.centerOfMass = new Vector3(0f, -0.15f, 0f);
@@ -631,9 +632,9 @@ namespace KareraSpec
                 var wc = wheels[i];
                 if (wc == null) continue;
                 // Smooth visual spin/steer (physics-rate values strobe/wobble at render rate).
-                _visualSpinVel[i] = Mathf.Lerp(_visualSpinVel[i], wc.rpm * 6f, 1f - Mathf.Exp(-13f * Time.deltaTime));
+                _visualSpinVel[i] = Mathf.Lerp(_visualSpinVel[i], wc.rpm * 6f, 1f - Mathf.Exp(-18f * Time.deltaTime));
                 _spinDeg[i] = Mathf.Repeat(_spinDeg[i] + _visualSpinVel[i] * Time.deltaTime, 360f);
-                _visualSteer[i] = Mathf.Lerp(_visualSteer[i], wc.steerAngle, 1f - Mathf.Exp(-10f * Time.deltaTime));
+                _visualSteer[i] = Mathf.Lerp(_visualSteer[i], wc.steerAngle, 1f - Mathf.Exp(-16f * Time.deltaTime));
                 float steer = _visualSteer[i];
                 if (steerPivots != null && spinPivots != null && i < steerPivots.Length && steerPivots[i] != null && spinPivots[i] != null)
                 {
