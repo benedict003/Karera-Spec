@@ -55,9 +55,20 @@ namespace KareraSpec
             // with speed, like air over the car in real life.
             if (_wind != null)
             {
-                float windT = Mathf.Clamp01((controller.SpeedMs - 16f) / 18f);
-                float wind01 = windT * windT * (3f - 2f * windT); // smoothstep 16->34 m/s, 0..1 (Unity SmoothStep interpolates between its endpoints — do not use it for 0..1 progress)
-                if (controller.NitroActive) wind01 = Mathf.Max(wind01, 0.9f);
+                // Two-tier wind: onset stays 80 km/h for every car. Base tier
+                // rises 80->130 km/h and caps at 55% (all cars); the strongest
+                // tier develops 100->200 km/h ONLY for faster cars (catalogue
+                // top speed >=200 km/h — Trueno at 195 never gets it).
+                // Nitro adds +8 m/s effective speed within the car's tier.
+                float effSpd = controller.SpeedMs + (controller.NitroActive ? 8f : 0f);
+                float tBase = Mathf.Clamp01((effSpd - 22.2f) / 13.9f);
+                float wind01 = tBase * tBase * (3f - 2f * tBase) * 0.55f;
+                if (controller.BaseTopSpeedMs >= 55.6f)
+                {
+                    float tBoost = Mathf.Clamp01((effSpd - 27.8f) / 27.8f);
+                    wind01 += tBoost * tBoost * (3f - 2f * tBoost) * 0.45f;
+                }
+                wind01 = Mathf.Clamp01(wind01);
                 float windVol = 0.65f * Mathf.Pow(wind01, 1.5f);
                 _wind.volume = Mathf.Lerp(_wind.volume, windVol, Time.unscaledDeltaTime * 3f);
                 _wind.pitch = 0.75f + 0.8f * wind01;

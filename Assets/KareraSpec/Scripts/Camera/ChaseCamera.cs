@@ -210,8 +210,8 @@ namespace KareraSpec
             // never pumps.
             float spdMs = _controller != null ? _controller.SpeedMs
                 : (_targetRb != null ? _targetRb.linearVelocity.magnitude : 0f);
-            float speedT = Mathf.Clamp01((spdMs - 18f) / 20f);
-            float speedTarget = speedT * speedT * (3f - 2f * speedT); // smoothstep 18->38 m/s, 0..1
+            float speedT = Mathf.Clamp01((spdMs - 22.2f) / 20f);
+            float speedTarget = speedT * speedT * (3f - 2f * speedT); // smoothstep 80->152 km/h, 0..1 (onset aligned with wind)
             if (_controller != null && _controller.NitroActive) speedTarget = Mathf.Max(speedTarget, 0.9f);
             float speedRate = speedTarget > _speed01 ? 3f : 2f;
             _speed01 = Mathf.MoveTowards(_speed01, speedTarget, speedRate * dt);
@@ -242,9 +242,9 @@ namespace KareraSpec
             if (_speed01 > 0.02f)
             {
                 float t = Time.time;
-                float amp = 0.04f * _speed01 * _speed01;
+                float amp = 0.015f * _speed01 * _speed01;
                 transform.position += (transform.right * Mathf.Sin(t * 47f + 1.3f) + transform.up * Mathf.Sin(t * 39f)) * amp;
-                transform.Rotate(Mathf.Sin(t * 53f) * 0.10f * _speed01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.16f * _speed01);
+                transform.Rotate(Mathf.Sin(t * 53f) * 0.04f * _speed01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.06f * _speed01);
             }
         }
     }

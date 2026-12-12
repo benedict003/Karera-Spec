@@ -34,6 +34,7 @@ namespace KareraSpec
         // Telemetry for HUD / debug overlay.
         public float SpeedKmh => rb != null ? rb.linearVelocity.magnitude * 3.6f : 0f;
         public float SpeedMs => rb != null ? rb.linearVelocity.magnitude : 0f;
+        public float BaseTopSpeedMs => _baseTopSpeedMs; // catalogue top speed (no tuning) — for speed-effect tiering
         public int GearIndex => _powertrain != null ? _powertrain.Gear : 1;
         public float Rpm01 => _powertrain != null ? _powertrain.Rpm01 : 0f;
         public float EngineRpmLive => _powertrain != null ? _powertrain.EngineRpm : 0f;
@@ -62,7 +63,7 @@ namespace KareraSpec
         ChaseCamera _chaseCam;
         float _impactJiggle;
         float _rpm01, _throttle;
-        float _grip = 1f, _aeroDrag, _downforce, _topSpeedLimit = 61f, _nitroBoostSpeed;
+        float _grip = 1f, _aeroDrag, _downforce, _topSpeedLimit = 61f, _baseTopSpeedMs = 61f, _nitroBoostSpeed;
         int _maxNitroCharges = 3, _nitroCharges = 3;
         float _nitroTime;
         bool _configured;
@@ -136,6 +137,7 @@ namespace KareraSpec
             _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult);
             _aeroDrag = def.aeroDrag;
             _downforce = def.downforce;
+            _baseTopSpeedMs = def.topSpeed;
             _topSpeedLimit = def.topSpeed * tuning.TopSpeedMult;
             _nitroBoostSpeed = def.nitroBoost;
             _maxNitroCharges = Mathf.Max(0, def.nitroCharges);
