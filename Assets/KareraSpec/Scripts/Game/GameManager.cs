@@ -74,6 +74,7 @@ namespace KareraSpec
             _trackBuilder = GetComponent<TrackBuilder>() ?? gameObject.AddComponent<TrackBuilder>();
             _ui = GetComponent<KareraUI>() ?? gameObject.AddComponent<KareraUI>();
             _engine = GetComponent<EngineAudio>() ?? gameObject.AddComponent<EngineAudio>();
+            if (GetComponent<FpsCounter>() == null) gameObject.AddComponent<FpsCounter>();
         }
 
         void Start()
