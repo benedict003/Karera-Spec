@@ -33,6 +33,7 @@ namespace KareraSpec
         float _boundsRadius = 0.5f;
         VehicleController _veh;
         Collider[] _ownColliders;
+        static readonly Collider[] _overlapBuf = new Collider[8];
 
         float RockRadius => radiusWorld > 0f ? radiusWorld : _boundsRadius;
 
@@ -155,7 +156,41 @@ namespace KareraSpec
             float newSpeed = Mathf.Max(0f, speed - decel * Time.fixedDeltaTime);
             _vel = _vel.normalized * newSpeed;
             Vector3 step = _vel * Time.fixedDeltaTime;
-            transform.position += step;
+            // Sliding is scripted, so respect solid obstacles ourselves:
+            // never slide through a tree trunk or another rock (that layered
+            // overlap is what made big rocks beside trees passable/unhittable).
+            Vector3 candidate = transform.position + step;
+            int hitCount = Physics.OverlapSphereNonAlloc(candidate + Vector3.up * 0.4f,
+                RockRadius * 0.9f, _overlapBuf, ~0, QueryTriggerInteraction.Ignore);
+            bool blocked = false;
+            Vector3 blockNormal = Vector3.zero;
+            for (int i = 0; i < hitCount; i++)
+            {
+                var h = _overlapBuf[i];
+                bool own = false;
+                foreach (var c in _ownColliders)
+                    if (h == c) { own = true; break; }
+                if (own) continue;
+                if (h.GetComponentInParent<TreeFall>() == null && h.GetComponentInParent<RockPush>() == null)
+                    continue;
+                Vector3 closest = h.ClosestPoint(candidate + Vector3.up * 0.4f);
+                blockNormal = candidate - closest;
+                blockNormal.y = 0f;
+                if (blockNormal.sqrMagnitude < 1e-4f) blockNormal = -_vel.normalized;
+                blockNormal.Normalize();
+                blocked = true;
+                break;
+            }
+            if (!blocked)
+            {
+                transform.position = candidate;
+            }
+            else
+            {
+                Vector3 tangent = step - blockNormal * Vector3.Dot(step, blockNormal);
+                transform.position += tangent;
+                if (tangent.magnitude < step.magnitude * 0.3f) _vel = Vector3.zero;
+            }
             if (TryGroundY(transform.position, out float gy))
                 transform.position = new Vector3(transform.position.x, gy + _groundOffset, transform.position.z);
             // Gentle tumble while sliding (small rocks roll; big rocks slide

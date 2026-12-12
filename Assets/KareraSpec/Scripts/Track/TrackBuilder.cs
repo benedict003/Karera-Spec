@@ -743,9 +743,10 @@ namespace KareraSpec
                 void AddRock(float s, float side, float extra, float targetH, bool big)
                 {
                     if (placedRocks >= rockCap) return;
+                    targetH *= 0.8f; // all rocks 20% smaller (small/medium/large)
                     // Deconflict with pines (especially big rocks): retry a few
                     // metres along the track before giving up.
-                    float clearance = big ? 2.4f : 1.3f;
+                    float clearance = big ? 3.4f : 1.6f; // keep rock/trunk colliders from layering into one passable zone
                     float sw = 0f, offAbs = 0f;
                     Vector3 pos = default;
                     bool placed = false;
