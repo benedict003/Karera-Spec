@@ -57,6 +57,7 @@ namespace KareraSpec
         Button _modeRaceButton, _modeFreeButton;
         RectTransform _rpmFill, _minimapRect;
         RectTransform _ae86Cluster, _ae86SpeedNeedle, _ae86TachNeedle;
+        Text _ae86GearText;
         float _ae86SpeedAngle = 135f, _ae86TachAngle = 135f;
         static Sprite _needleSprite;
         RawImage _minimapRaw;
@@ -303,14 +304,14 @@ namespace KareraSpec
             _minimapRaw = mm.gameObject.AddComponent<RawImage>();
             _minimapRaw.raycastTarget = false;
 
-            var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 80), new Color(0.05f, 0.06f, 0.09f, 0.62f));
-            _hudGear = TxtAt(br, "", 24, TextAnchor.MiddleRight, Accent, TR, new Vector2(-12, -6), new Vector2(90, 30), true);
-            _hudSpeed = TxtAt(br, "", 34, TextAnchor.MiddleRight, Txt, TR, new Vector2(-108, -6), new Vector2(120, 34), true);
-            var rpmBg = At(br, "RpmBg", BL, BL, new Vector2(12, 30), new Vector2(382, 10), new Color(0.2f, 0.2f, 0.22f, 0.9f));
-            _rpmFill = At(rpmBg, "Fill", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(382, 10), Accent);
+            var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 50), new Color(0.05f, 0.06f, 0.09f, 0.62f));
+            _hudGear = TxtAt(br, "", 22, TextAnchor.MiddleRight, Accent, TR, new Vector2(-12, -3), new Vector2(44, 24), true);
+            _hudSpeed = TxtAt(br, "", 28, TextAnchor.MiddleRight, Txt, TR, new Vector2(-62, -3), new Vector2(110, 26), true);
+            var rpmBg = At(br, "RpmBg", TR, TR, new Vector2(-62, -31), new Vector2(110, 7), new Color(0.2f, 0.2f, 0.22f, 0.9f));
+            _rpmFill = At(rpmBg, "Fill", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(110, 7), Accent);
             _rpmFill.pivot = new Vector2(0f, 0.5f);
-            _hudNitroText = TxtAt(br, "", 16, TextAnchor.MiddleLeft, new Color(0.45f, 0.8f, 1f), BL, new Vector2(12, 7), new Vector2(120, 20), true);
-            _hudAssists = TxtAt(br, "", 11, TextAnchor.MiddleRight, TxtDim, BR, new Vector2(-10, 7), new Vector2(230, 20));
+            _hudNitroText = TxtAt(br, "", 15, TextAnchor.MiddleLeft, new Color(0.45f, 0.8f, 1f), BL, new Vector2(12, 2), new Vector2(120, 18), true);
+            _hudAssists = TxtAt(br, "", 11, TextAnchor.MiddleRight, TxtDim, BR, new Vector2(-10, 2), new Vector2(230, 18));
 
             // AE86 (Trueno) analog cluster over the supplied dashboard artwork —
             // shown only while driving the Trueno (replaces digital speed + RPM bar).
@@ -364,8 +365,8 @@ namespace KareraSpec
         {
             const float pw = 620f;
             float ph = pw * 440f / 1000f; // HUD SVG viewBox aspect
-            // Bottom-right, stacked just above the (80px) gear/nitro/assists panel.
-            var panel = At(parent, "Ae86Cluster", BR, BR, new Vector2(-24f, 116f), new Vector2(pw, ph));
+            // Bottom-right, stacked just above the (50px) gear/nitro/assists panel.
+            var panel = At(parent, "Ae86Cluster", BR, BR, new Vector2(-24f, 86f), new Vector2(pw, ph));
             var tex = Resources.Load<Texture2D>("Textures/ae86_cluster");
             if (tex != null)
             {
@@ -394,6 +395,10 @@ namespace KareraSpec
             // Fuel/oil/temp are bar gauges in this artwork (static at defaults).
             _ae86SpeedNeedle = AddNeedle("Ae86SpeedNeedle", 300f / 1000f, 1f - 270f / 440f, 142f / 1000f, 0.0075f);
             _ae86TachNeedle = AddNeedle("Ae86TachNeedle", 650f / 1000f, 1f - 235f / 440f, 177f / 1000f, 0.0075f);
+            // Live gear readout over the artwork's digGear slot (right-aligned at
+            // SVG x=650, just left of the baked "MT" label).
+            _ae86GearText = TxtAt(panel, "1", 30, TextAnchor.MiddleRight, new Color(1f, 0.62f, 0.25f), C,
+                new Vector2((650f / 1000f - 0.5f) * pw - 32f, (1f - 398f / 440f - 0.5f) * ph + 8f), new Vector2(64f, 40f), true);
             return panel;
         }
 
@@ -643,7 +648,9 @@ namespace KareraSpec
                 _ae86Cluster.gameObject.SetActive(isTrueno);
                 if (_hudSpeed != null) _hudSpeed.gameObject.SetActive(!isTrueno);
                 if (_rpmFill != null) _rpmFill.parent.gameObject.SetActive(!isTrueno);
+                if (_hudGear != null) _hudGear.gameObject.SetActive(!isTrueno); // gear lives in the cluster for Trueno
             }
+            if (_ae86GearText != null) _ae86GearText.text = c.IsReversing ? "R" : c.GearIndex.ToString();
             if (isTrueno && _ae86SpeedNeedle != null)
             {
                 // 270 deg sweep: 0 at down-left (rotation +135) clockwise to max.
