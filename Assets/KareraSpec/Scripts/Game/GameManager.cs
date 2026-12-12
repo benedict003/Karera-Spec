@@ -686,7 +686,7 @@ namespace KareraSpec
             if (rb != null) rb.isKinematic = true; // freeze in place during the countdown
             _playerBuilt.Controller.ControlsEnabled = false;
             _ui.SetCountdown("3.00");
-            _ui.Notify("Returning to road... (R again to cancel)");
+            _ui.Notify("Returning to road...");
         }
 
         void CancelReturnToRoad()
@@ -734,15 +734,15 @@ namespace KareraSpec
                 return;
             }
 
-            // R: timed return to road (3.00s decimal countdown, press again to cancel).
+            // R: timed return to road (3.00s decimal countdown). One press starts
+            // it; further presses while counting are ignored (no cancel toggle).
             // (Race restart now lives in the pause menu.) Latched until key release
-            // so OS auto-repeat can't toggle it multiple times per press.
+            // so OS auto-repeat can't retrigger it either.
             if (Input.GetKeyUp(KeyCode.R)) _returnKeyLatched = false;
             if (Input.GetKeyDown(KeyCode.R) && _state == State.Racing && !_returnKeyLatched)
             {
                 _returnKeyLatched = true;
-                if (_returnToRoadTimer >= 0f) CancelReturnToRoad();
-                else StartReturnToRoad();
+                if (_returnToRoadTimer < 0f) StartReturnToRoad();
                 return;
             }
 
