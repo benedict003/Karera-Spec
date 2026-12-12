@@ -55,7 +55,8 @@ namespace KareraSpec
             // with speed, like air over the car in real life.
             if (_wind != null)
             {
-                float wind01 = Mathf.SmoothStep(16f, 34f, controller.SpeedMs);
+                float windT = Mathf.Clamp01((controller.SpeedMs - 16f) / 18f);
+                float wind01 = windT * windT * (3f - 2f * windT); // smoothstep 16->34 m/s, 0..1 (Unity SmoothStep interpolates between its endpoints — do not use it for 0..1 progress)
                 if (controller.NitroActive) wind01 = Mathf.Max(wind01, 0.9f);
                 float windVol = 0.65f * Mathf.Pow(wind01, 1.5f);
                 _wind.volume = Mathf.Lerp(_wind.volume, windVol, Time.unscaledDeltaTime * 3f);
