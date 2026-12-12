@@ -5,10 +5,14 @@ Run: blender --background --python Tools/convert_scots_pine.py
 Source: 5 tree variants (~400k tris each, cm units) in
 Downloads/Christmas_Scots+Pine-vray-FBX.rar, with real textures in the
 accompanying Downloads/Map.rar (extracted to the temp scots_pine/Map folder
-next to the FBX). Each variant is flattened (pivot at base, ~7 m tall),
-decimated to ~8k tris, loose verts cleaned, and its 5 original material
-slots kept (3 needle alpha-cutout materials, bark, cap), with diffuse+
-opacity composited into single RGBA textures.
+next to the FBX). Each variant is flattened (pivot at base, ~7 m tall) and
+reduced by deleting whole needle cards/clusters at random (KEEP_FRACTION):
+the foliage is ~149k disconnected card components, and collapse-decimation
+merges neighbouring cards into paper-like shards, while deleting whole
+components keeps the survivors' original needle geometry intact. Trunk/cap
+components are always kept. The 5 original material slots are kept (3 needle
+alpha-cutout materials, bark, cap), with diffuse+opacity composited into
+single RGBA textures.
 
 Outputs:
 - Assets/KareraSpec/Resources/Models/pine.fbx (5 variant meshes)
@@ -34,7 +38,8 @@ FBX_OUT = os.path.join(ROOT, "Assets", "KareraSpec", "Resources", "Models", "pin
 RES_DIR = os.path.join(ROOT, "Assets", "KareraSpec", "Resources", "Models")
 TEX_DIR = os.path.join(ROOT, "Models", "pine_textures")
 TARGET_HEIGHT = 7.0
-DECIMATE_RATIO = 0.02
+KEEP_FRACTION = 0.14  # fraction of needle card components kept whole
+COMPONENT_SCALE = 1.25  # scale kept needle components about their centre (restores coverage without oversizing fronds)
 
 
 def load_rgba(path):
@@ -156,16 +161,65 @@ for idx, ob in enumerate(trees, 1):
     me.transform(m)
     ob.matrix_world = Matrix.Identity(4)
 
-    bpy.context.view_layer.objects.active = ob
-    ob.select_set(True)
-    mod = ob.modifiers.new("Decimate", 'DECIMATE')
-    mod.decimate_type = 'COLLAPSE'
-    mod.ratio = DECIMATE_RATIO
-    mod.use_collapse_triangulate = True
-    bpy.ops.object.modifier_apply(modifier=mod.name)
+    # Reduce by deleting whole needle card components (connected face groups):
+    # survivors keep their original needle geometry/texture mapping intact,
+    # unlike collapse-decimation which merges cards into paper-like shards.
+    parent = list(range(len(me.polygons)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    edge_first = {}
+    for poly in me.polygons:
+        verts = poly.vertices
+        for i in range(len(verts)):
+            a, b = verts[i], verts[(i + 1) % len(verts)]
+            key = (a, b) if a < b else (b, a)
+            if key in edge_first:
+                ra, rb = find(poly.index), find(edge_first[key])
+                if ra != rb:
+                    parent[ra] = rb
+            else:
+                edge_first[key] = poly.index
+
+    from collections import defaultdict
+    comp_mats = defaultdict(set)
+    for poly in me.polygons:
+        comp_mats[find(poly.index)].add(src_names[poly.material_index] if poly.material_index < len(src_names) else "")
+    rng = np.random.default_rng(1000 + idx)
+    keep_comp = {}
+    protected_comp = {}
+    for root, names in comp_mats.items():
+        protected = any("Bark" in n or "Cap" in n for n in names)
+        protected_comp[root] = protected
+        keep_comp[root] = protected or (rng.random() < KEEP_FRACTION)
+    delete_idx = {p.index for p in me.polygons if not keep_comp[find(p.index)]}
+    print(f"  components={len(comp_mats)} deleting faces={len(delete_idx)}/{len(me.polygons)}")
+
+    # Centroid per kept needle component (for coverage-restoring scale-up).
+    from collections import defaultdict as _dd
+    comp_verts = _dd(set)
+    for p in me.polygons:
+        r = find(p.index)
+        if keep_comp[r] and not protected_comp[r]:
+            comp_verts[r].update(p.vertices)
+    vert_pos = np.empty((len(me.vertices), 3), dtype=np.float32)
+    me.vertices.foreach_get("co", vert_pos.ravel())
+    new_pos = vert_pos.copy()
+    for r, vset in comp_verts.items():
+        idxs = np.fromiter(vset, dtype=int)
+        c = vert_pos[idxs].mean(axis=0)
+        new_pos[idxs] = c + (vert_pos[idxs] - c) * COMPONENT_SCALE
+    me.vertices.foreach_set("co", new_pos.ravel())
 
     bm = bmesh.new()
     bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    if delete_idx:
+        bmesh.ops.delete(bm, geom=[bm.faces[i] for i in delete_idx], context='FACES_ONLY')
     loose = [v for v in bm.verts if not v.link_faces]
     if loose:
         bmesh.ops.delete(bm, geom=loose, context='VERTS')
