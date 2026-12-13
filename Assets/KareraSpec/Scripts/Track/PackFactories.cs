@@ -328,11 +328,12 @@ namespace KareraSpec
                         float k = 0.7f + 0.45f * Mathf.Clamp01(lum);
                         c = new Color(0.09f * k, 0.32f * k, 0.08f * k, c.a);
                     }
-                    else if (lum > 0.55f && sat < 0.45f)
+                    else if (lum > 0.4f && sat < 0.45f)
                     {
                         // Pale verts (near-white canopy/trunk): deepen hard into
                         // the needle-texture albedo range so sun+ACES keeps them
-                        // saturated green/brown instead of washed grey.
+                        // saturated green/brown instead of washed grey. Threshold
+                        // lowered to 0.4 so mid-pale trunks darken to rich brown too.
                         c = new Color(c.r * 0.18f, c.g * 0.34f, c.b * 0.16f, c.a);
                     }
                     cc[i] = c;

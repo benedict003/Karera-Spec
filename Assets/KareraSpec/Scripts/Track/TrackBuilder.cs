@@ -1991,6 +1991,32 @@ namespace KareraSpec
         // a shared green replacement (never mutating the imported asset).
         static readonly Dictionary<int, Material> _foliageFixes = new Dictionary<int, Material>();
 
+        static readonly Dictionary<int, Material> _woodFixes = new Dictionary<int, Material>();
+
+        // Pale wood (Kenney woodBark (0.95,0.74,0.62) reads pinkish-white in the
+        // sun) -> deep brown clone. Only applied to wood/bark/trunk-named
+        // materials on treeish nodes, and only when already pale (lum > 0.5).
+        static Material WoodDark(Material m)
+        {
+            if (m == null) return m;
+            string ln = m.name.ToLowerInvariant();
+            if (!ln.Contains("wood") && !ln.Contains("bark") && !ln.Contains("trunk")) return m;
+            bool hasBase = m.HasProperty("_BaseColor");
+            bool hasColor = m.HasProperty("_Color");
+            if (!hasBase && !hasColor) return m;
+            int id = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(m);
+            if (_woodFixes.TryGetValue(id, out var cached)) return cached;
+            Color c = hasBase ? m.GetColor("_BaseColor") : m.GetColor("_Color");
+            if (c.grayscale <= 0.5f) return m; // already dark enough
+            var dark = new Color(c.r * 0.50f, c.g * 0.42f, c.b * 0.34f, c.a);
+            var nm = new Material(m) { name = m.name + "_DarkWood" };
+            if (nm.HasProperty("_Color")) nm.SetColor("_Color", dark);
+            if (nm.HasProperty("_BaseColor")) nm.SetColor("_BaseColor", dark);
+            nm.color = dark;
+            _woodFixes[id] = nm;
+            return nm;
+        }
+
         static Material FoliageGreen(Material m)
         {
             if (m == null) return m;
@@ -2040,6 +2066,7 @@ namespace KareraSpec
                 for (int i = 0; i < mats.Length; i++)
                 {
                     var fixedM = FoliageGreen(mats[i]);
+                    if (ReferenceEquals(fixedM, mats[i])) fixedM = WoodDark(mats[i]);
                     if (!ReferenceEquals(fixedM, mats[i]))
                     {
                         mats[i] = fixedM; changed = true;
