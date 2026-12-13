@@ -44,6 +44,15 @@ namespace KareraSpec
         public float SunWarmth = 0.7f; // 0 = white sun, 1 = full golden tint
         Light _sunLight;
 
+        // Phase 3 post-processing tunables (ACES grade + vignette; bloom is
+        // strong-GPU only). Applied once at startup.
+        public float PostExposure = 0.9f;
+        public float GradeContrast = 14f;
+        public float GradeSaturation = 20f;
+        public float VignetteIntensity = 0.20f;
+        public float BloomIntensity = 0.45f;
+        UnityEngine.Rendering.Volume _postVolume;
+
         KareraUI _ui;
         EngineAudio _engine;
         ChaseCamera _chaseCam;
@@ -96,6 +105,7 @@ namespace KareraSpec
             if (_cam != null)
             {
                 _chaseCam = _cam.GetComponent<ChaseCamera>() ?? _cam.gameObject.AddComponent<ChaseCamera>();
+                SetupPostFx();
             }
             _ui.Manager = this;
             BuildPodium();
@@ -130,6 +140,24 @@ namespace KareraSpec
             }
             Debug.Log($"ConfigureSun: weakGpu={weakGpu} ({SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsMemorySize} MB) " +
                       $"shadowRes={QualitySettings.shadowResolution} dist={QualitySettings.shadowDistance:0}m cascades={QualitySettings.shadowCascades}");
+        }
+
+        /// <summary>Phase 3: build the runtime post-processing Volume (ACES
+        /// grade + vignette; bloom only on strong GPUs) and enable it on the
+        /// main camera.</summary>
+        void SetupPostFx()
+        {
+            bool weak = IsWeakGpu();
+            var p = KareraPostFx.GradeParams.Default(!weak);
+            p.postExposure = PostExposure;
+            p.contrast = GradeContrast;
+            p.saturation = GradeSaturation;
+            p.vignette = VignetteIntensity;
+            p.bloomIntensity = BloomIntensity;
+            _postVolume = KareraPostFx.BuildVolume(gameObject, p);
+            KareraPostFx.EnableCameraPost(_cam);
+            Debug.Log($"PostFx: ACES exposure={PostExposure} contrast={GradeContrast} sat={GradeSaturation} " +
+                      $"vignette={VignetteIntensity} bloom={!weak} (weakGpu={weak})");
         }
 
         static bool IsWeakGpu()

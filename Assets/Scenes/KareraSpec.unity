@@ -474,6 +474,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::KareraSpec.KareraUI
   Manager: {fileID: 0}
+  MinimapForwardBiasPx: 42
+  MinimapSlantSquash: 0.82
 --- !u!114 &657644480
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -505,6 +507,14 @@ MonoBehaviour:
   RaceTimeSec: 0
   LastLapSec: 0
   BestLapSecSession: 0
+  SunIntensity: 1.3
+  AmbientIntensity: 0.95
+  SunWarmth: 0.7
+  PostExposure: 0.9
+  GradeContrast: 14
+  GradeSaturation: 20
+  VignetteIntensity: 0.2
+  BloomIntensity: 0.45
 --- !u!4 &657644482
 Transform:
   m_ObjectHideFlags: 0
