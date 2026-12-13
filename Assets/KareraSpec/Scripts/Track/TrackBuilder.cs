@@ -478,7 +478,12 @@ namespace KareraSpec
                         wsum += w; ysum += w * sy[i];
                         // Lowest banked asphalt surface of any nearby arm (lateral
                         // clamped at the kerb: no extrapolation beyond the road).
-                        float rim = shw[i] * 1.18f + 2f;
+                        // Rim widened +16m beyond the kerb so grid nodes between
+                        // switchback legs (25-35m apart, different heights) are
+                        // clamped by the LOWEST arm — otherwise 16m-cell
+                        // interpolation between arms poked through the lower
+                        // road by up to ~0.8m (found in MapCheckVerify).
+                        float rim = shw[i] * 1.18f + 16f;
                         if (d2 < rim * rim)
                         {
                             float hd = shd[i];
@@ -514,8 +519,8 @@ namespace KareraSpec
                     // triangle that can contain a road point is clamped.
                     if (minSurf < float.MaxValue)
                     {
-                        float roadClampW = 1f - SmoothStepEdge(0f, 18f, nearest - bestHw);
-                        h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.30f), roadClampW);
+                        float roadClampW = 1f - SmoothStepEdge(2f, 12f, nearest - bestHw);
+                        h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.45f), roadClampW);
                     }
                     _baseH[z * _baseNX + x] = h;
                 }
