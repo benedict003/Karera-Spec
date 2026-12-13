@@ -56,7 +56,9 @@ namespace KareraSpec
         float _lapStartTime;
         float _countdownTimer;
         float _returnToRoadTimer = -1f; // >=0: counting down (3.00s) to return-to-road via R
-        bool _rPrevHeld;    // previous frame's R level (edge detection, self-syncing)
+        bool _rPrevHeld;    // previous frame's return-key level (edge detection, self-syncing)
+        float _rHoldTime;   // accumulated hold time (covers flickery/ghosted key contact)
+        bool _rHoldLock;    // latched until key release after a successful trigger
         bool _returnPending; // R pressed during Countdown -> start return at GO
         float _goFlashTimer;
         float _finishDist;
@@ -430,6 +432,8 @@ namespace KareraSpec
             _returnToRoadTimer = -1f;
             _returnPending = false;
             _rPrevHeld = false;
+            _rHoldTime = 0f;
+            _rHoldLock = false;
             DeselectUI();
             Time.timeScale = 1f;
             CleanupBots();
@@ -725,14 +729,21 @@ namespace KareraSpec
                 _engine.active = _state == State.Racing || _state == State.Countdown || _state == State.Finished;
             }
 
-            // R edge via LEVEL sampling, synced every frame BEFORE any early
-            // return (Escape block below) so no frame ordering can desync it.
-            // (Replaces the old GetKeyDown/GetKeyUp latch, which could stick
-            // true forever if a release edge was missed — first press dead,
-            // second press works.)
-            bool rHeldNow = Input.GetKey(KeyCode.R);
-            bool rEdge = Input.GetKeyDown(KeyCode.R) || (rHeldNow && !_rPrevHeld);
+            // Return-to-road key (R primary; Backspace/Enter alternates) via LEVEL
+            // sampling, synced every frame BEFORE any early return (Escape block
+            // below) so no frame ordering can desync it. Trigger = fresh edge OR
+            // 0.4s accumulated hold (covers ghosting/flickery contact while WASD
+            // is held, where single-frame edges can be missed); latched until
+            // release so one press = one return, never zero or two.
+            bool rHeldNow = Input.GetKey(KeyCode.R) || Input.GetKey(KeyCode.Backspace)
+                || Input.GetKey(KeyCode.Return) || Input.GetKey(KeyCode.KeypadEnter);
+            bool rEdge = Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.Backspace)
+                || Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)
+                || (rHeldNow && !_rPrevHeld);
             _rPrevHeld = rHeldNow;
+            _rHoldTime = rHeldNow ? _rHoldTime + Time.deltaTime : Mathf.Max(0f, _rHoldTime - Time.deltaTime * 2f);
+            if (!rHeldNow) _rHoldLock = false;
+            bool rTrigger = (rEdge || _rHoldTime >= 0.4f) && !_rHoldLock;
 
             if (Input.GetKeyDown(KeyCode.M))
             {
@@ -753,14 +764,19 @@ namespace KareraSpec
             // it; further presses while counting are ignored (no cancel toggle).
             // Pressing during the race Countdown queues the return for GO.
             // (Race restart now lives in the pause menu.)
-            if (rEdge)
+            if (rTrigger)
             {
                 if (_state == State.Racing && _returnToRoadTimer < 0f)
                 {
+                    _rHoldLock = true;
                     StartReturnToRoad();
                     return;
                 }
-                if (_state == State.Countdown) _returnPending = true;
+                if (_state == State.Countdown)
+                {
+                    _returnPending = true;
+                    _rHoldLock = true;
+                }
             }
 
             if (Input.GetKeyDown(KeyCode.F) && _state == State.Racing)
