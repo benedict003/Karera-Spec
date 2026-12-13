@@ -414,18 +414,18 @@ namespace KareraSpec
                 return TerrainHeightAt(smp.frame, latOff, smp.s);
             }
 
-            // Dedupe on a 9 m grid so main-road / rural / scenery houses never overlap.
+            // Dedupe on a 12 m grid so main-road / rural / scenery houses never overlap/stack.
             var occupied = new HashSet<long>();
             long CellKey(int cx, int cz) => ((long)cx << 32) | (uint)cz;
             bool CellFree(Vector3 p)
             {
-                int cx = Mathf.RoundToInt(p.x / 9f), cz = Mathf.RoundToInt(p.z / 9f);
+                int cx = Mathf.RoundToInt(p.x / 12f), cz = Mathf.RoundToInt(p.z / 12f);
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dz = -1; dz <= 1; dz++)
                         if (occupied.Contains(CellKey(cx + dx, cz + dz))) return false;
                 return true;
             }
-            void MarkCell(Vector3 p) => occupied.Add(CellKey(Mathf.RoundToInt(p.x / 9f), Mathf.RoundToInt(p.z / 9f)));
+            void MarkCell(Vector3 p) => occupied.Add(CellKey(Mathf.RoundToInt(p.x / 12f), Mathf.RoundToInt(p.z / 12f)));
 
             int placed = 0;
             Physics.SyncTransforms(); // house raycast grounding below needs current colliders
@@ -450,7 +450,10 @@ namespace KareraSpec
                 // Definitive grounding: snap to the actual terrain mesh surface
                 // (analytic height can leave houses buried/floating where the
                 // ribbon mesh interpolation differs, esp. far scenery streets).
-                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var hit, 80f, ~0, QueryTriggerInteraction.Ignore))
+                // Mask excludes layer 8 (house/building colliders) so grounding
+                // never snaps onto a neighbouring roof (stacked houses); rocks excluded too.
+                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var hit, 80f, ~(1 << 8), QueryTriggerInteraction.Ignore)
+                    && hit.collider.GetComponentInParent<RockPush>() == null)
                     pos.y = hit.point.y - 0.25f;
                 var go = new GameObject("House");
                 go.transform.SetParent(group.transform, false);
@@ -469,6 +472,7 @@ namespace KareraSpec
                 var bc = go.AddComponent<BoxCollider>();
                 bc.size = v.Size;
                 bc.center = new Vector3(0f, v.Size.y * 0.5f, 0f);
+                go.layer = 8; // excluded from grounding raycasts (no roof-stacking)
                 _houseRoots.Add(go.transform);
                 MarkCell(pos);
                 placed++;
@@ -500,7 +504,7 @@ namespace KareraSpec
                         PlaceHouse(pos2, headingDeg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 30f, 4.8f + R01() * 2.8f, f.Position, f.HalfWidth);
                     }
                     side = -side;
-                    s += 11f + R01() * 7f;
+                    s += 14f + R01() * 8f;
                 }
             }
 
@@ -625,6 +629,7 @@ namespace KareraSpec
                     var bc = house.AddComponent<BoxCollider>();
                     bc.size = bounds.size;
                     bc.center = bounds.center;
+                    house.layer = 8; // excluded from grounding raycasts (no roof-stacking)
                     // Preserve authored proportions: native height clamped to a
                     // realistic house range (3.6-7.2 m) with +-8% variation.
                     float targetH = Mathf.Clamp(bounds.size.y * (0.92f + (float)rng.NextDouble() * 0.16f), 3.6f, 7.2f);
@@ -769,7 +774,8 @@ namespace KareraSpec
                 Vector3 pos = f.Position + f.Right * lat;
                 pos = ClearBuilding(pos, boundR + 1.0f, out var bf2, out float bs2);
                 pos.y = TerrainHeightAt(bf2, Vector3.Dot(bf2.Right, pos - bf2.Position), bs2) - 0.3f;
-                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var thit, 80f, ~0, QueryTriggerInteraction.Ignore))
+                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var thit, 80f, ~(1 << 8), QueryTriggerInteraction.Ignore)
+                    && thit.collider.GetComponentInParent<RockPush>() == null)
                     pos.y = thit.point.y - 0.3f;
                 var go = new GameObject("TownBuilding");
                 go.transform.SetParent(group.transform, false);
@@ -788,6 +794,7 @@ namespace KareraSpec
                 var bc = go.AddComponent<BoxCollider>();
                 bc.size = v.Size;
                 bc.center = new Vector3(0f, v.Size.y * 0.5f, 0f);
+                go.layer = 8; // excluded from grounding raycasts (no roof-stacking)
                 _houseRoots.Add(go.transform);
                 placed++;
             }
@@ -904,7 +911,8 @@ namespace KareraSpec
                     pos += away.normalized * (need - dist);
                 }
                 pos.y = GroundYScenery(pos) - 0.15f;
-                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var legit, 80f, ~0, QueryTriggerInteraction.Ignore))
+                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var legit, 80f, ~(1 << 8), QueryTriggerInteraction.Ignore)
+                    && legit.collider.GetComponentInParent<RockPush>() == null)
                     pos.y = legit.point.y - 0.15f;
                 float yaw = Mathf.Atan2(roadPt.x - pos.x, roadPt.z - pos.z) * Mathf.Rad2Deg + (R01() - 0.5f) * 16f;
                 var go = new GameObject($"GasStation_{stationName}");
@@ -924,6 +932,7 @@ namespace KareraSpec
                 var bc = go.AddComponent<BoxCollider>();
                 bc.size = variant.Size;
                 bc.center = new Vector3(0f, variant.Size.y * 0.5f, 0f);
+                go.layer = 8; // excluded from grounding raycasts (no roof-stacking)
                 _houseRoots.Add(go.transform); // distance-culled like houses
                 placed++;
                 Debug.Log($"GasStation {stationName}: OSM game ({gx:F0},{gz:F0}) placed ({pos.x:F0},{pos.z:F0}) roadDist {nearDist:F0} m scale {sf:F2}");
