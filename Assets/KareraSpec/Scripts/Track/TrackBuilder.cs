@@ -1993,10 +1993,16 @@ namespace KareraSpec
 
         static Material FoliageGreen(Material m)
         {
-            if (m == null || !m.HasProperty("_Color")) return m;
+            if (m == null) return m;
+            // URP Lit materials expose _BaseColor (not _Color): accept either.
+            // (Requiring _Color silently disabled the flip in player builds,
+            // leaving Kenney trees cyan there while editor audits looked clean.)
+            bool hasBase = m.HasProperty("_BaseColor");
+            bool hasColor = m.HasProperty("_Color");
+            if (!hasBase && !hasColor) return m;
             int id = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(m);
             if (_foliageFixes.TryGetValue(id, out var cached)) return cached;
-            Color c = m.GetColor("_Color");
+            Color c = hasBase ? m.GetColor("_BaseColor") : m.GetColor("_Color");
             // Only blue/cyan-dominant colours are flipped: the imported tree
             // leaf materials are (0.44, 0.90, 0.84) teal, while trunk tan is
             // untouched and genuinely blue props are never passed here.
@@ -2024,7 +2030,7 @@ namespace KareraSpec
                 for (var tr = r.transform; tr != null; tr = tr.parent)
                 {
                     string nm = tr.name.ToLowerInvariant();
-                    if (nm.Contains("tree") || nm.Contains("palm") || nm.Contains("bush") || nm.Contains("plant") || nm.Contains("rock") || nm.Contains("flower"))
+                    if (nm.Contains("tree") || nm.Contains("palm") || nm.Contains("bush") || nm.Contains("plant") || nm.Contains("rock") || nm.Contains("flower") || nm.Contains("pine") || nm.Contains("spruce") || nm.Contains("cone") || nm.Contains("cypress") || nm.Contains("leaf") || nm.Contains("canopy"))
                     { treeish = true; break; }
                     if (tr == go.transform) break;
                 }
