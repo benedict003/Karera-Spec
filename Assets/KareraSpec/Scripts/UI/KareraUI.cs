@@ -64,14 +64,20 @@ namespace KareraSpec
         float _ae86SpeedAngle = 135f, _ae86TachAngle = 135f;
         static Sprite _needleSprite;
         RawImage _minimapRaw;
-        RectTransform _minimapViewport, _minimapRotator, _minimapMapRect, _minimapNorth;
+        RectTransform _minimapViewport, _minimapSlant, _minimapRotator, _minimapMapRect, _minimapNorth;
+        // Slant-view tunables (live): the car rides below the circle centre so
+        // more of the view shows road ahead, and the map layer is squashed
+        // along the heading axis (foreshortened like a tilted map) so even
+        // more upcoming road fits in front of the car.
+        public float MinimapForwardBiasPx = 42f;
+        public float MinimapSlantSquash = 0.82f;
         static Sprite _mapMaskSprite, _mapBorderSprite, _mapArrowSprite;
         readonly List<RectTransform> _mapDots = new List<RectTransform>();
         float _notifyUntil;
         float _resetConfirmUntil;
         float _mapMinX, _mapMaxX, _mapMinZ, _mapMaxZ;
         float _mapMidX, _mapMidZ, _mapScale;
-        float _mapVisibleSpan = 320f;
+        float _mapVisibleSpan = 600f;
         float _mapDisplayScale = 1f;
         float _mapHeadingDeg;
         bool _mapHeadingInit;
@@ -79,7 +85,7 @@ namespace KareraSpec
 
         const int MapTexSize = 1024;
         const float MapViewportPx = 200f;
-        const float MapDefaultSpanM = 320f;
+        const float MapDefaultSpanM = 600f;
 
         void Awake()
         {
@@ -642,17 +648,30 @@ namespace KareraSpec
 
         // ---------- minimap ----------
 
-        /// <summary>World metres visible across the 200 px minimap viewport.</summary>
+        /// <summary>World metres across the 200 px minimap diameter (horizontal;
+        /// the slanted vertical axis covers more, see MinimapLookaheadMeters).</summary>
         public float MinimapVisibleSpanMeters => _mapVisibleSpan;
 
-        /// <summary>Viewport UI pixels per world metre.</summary>
+        /// <summary>Viewport UI pixels per world metre (pre-slant local units).</summary>
         public float MinimapPxPerMetre => MapViewportPx / Mathf.Max(_mapVisibleSpan, 0.01f);
+
+        /// <summary>Metres of road visible ahead of the car along its heading:
+        /// circle top from the forward-biased car position, slant included
+        /// (~490 m at the defaults, vs ~160 m centred/unslanted before).</summary>
+        public float MinimapLookaheadMeters =>
+            (MapViewportPx * 0.5f / Mathf.Clamp(MinimapSlantSquash, 0.5f, 1.25f) + MinimapForwardBiasPx) / MinimapPxPerMetre;
+
+        /// <summary>Metres visible behind the car.</summary>
+        public float MinimapBehindMeters =>
+            (MapViewportPx * 0.5f / Mathf.Clamp(MinimapSlantSquash, 0.5f, 1.25f) - MinimapForwardBiasPx) / MinimapPxPerMetre;
 
         /// <summary>
         /// Heading-up viewport mapping: rotate the world XZ offset by the car
-        /// heading, then scale to UI pixels. (0,0) is the viewport centre and
-        /// +y is up, so the player is always centred and the car's forward
-        /// direction points up the screen.
+        /// heading, then scale to UI pixels. (0,0) is the player and +y is up,
+        /// so the car's forward direction points up the screen. The live HUD
+        /// additionally offsets the player below centre (MinimapForwardBiasPx)
+        /// and squashes the map layer along this axis (MinimapSlantSquash) for
+        /// the slanted, look-ahead view; both affect map and dots equally.
         /// </summary>
         public static Vector2 MapToViewport(Vector2 worldXZ, Vector2 playerXZ, float headingRad, float pxPerMetre)
         {
@@ -673,8 +692,15 @@ namespace KareraSpec
             var mask = vp.gameObject.AddComponent<Mask>();
             mask.showMaskGraphic = true;
 
+            // Slant group: squashes everything under it along screen Y (the
+            // heading axis in this heading-up view) for the tilted,
+            // foreshortened map look. Mask, border and north marker stay
+            // outside it so the circle itself is undistorted.
+            _minimapSlant = At(vp, "MapSlant", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
+            _minimapSlant.localScale = new Vector3(1f, Mathf.Clamp(MinimapSlantSquash, 0.5f, 1.25f), 1f);
+
             // Rotating map layer: pivot centre, spun by the (smoothed) heading.
-            _minimapRotator = At(vp, "MapRotator", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
+            _minimapRotator = At(_minimapSlant, "MapRotator", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
             _minimapMapRect = At(_minimapRotator, "MapImage", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
             _minimapRaw = _minimapMapRect.gameObject.AddComponent<RawImage>();
             _minimapRaw.raycastTarget = false;
@@ -807,7 +833,9 @@ namespace KareraSpec
                 for (int i = 0; i < cnt; i++) sum += profile.HalfWidth[i];
                 if (cnt > 0) roadHalfM = sum / cnt;
             }
-            float ribbonHalf = Mathf.Clamp(roadHalfM * scale, 2f, 14f);
+            // Thickened vs real road width so the ribbon stays readable at
+            // the wide (600 m) slant-view zoom.
+            float ribbonHalf = Mathf.Clamp(roadHalfM * scale * 1.45f, 2.5f, 16f);
             float casingHalf = ribbonHalf * 1.6f;
 
             void Paint(int x, int y, Color c, float a)
@@ -944,7 +972,10 @@ namespace KareraSpec
         void EnsureMapDots()
         {
             if (_mapDots.Count > 0 || _minimapViewport == null) return;
-            var arrow = At(_minimapViewport, "PlayerArrow", C, C, Vector2.zero, new Vector2(18f, 18f));
+            // Dots live under the slant group so the squash/bias applied here
+            // in local heading-frame coords matches the map texture exactly.
+            Transform dotParent = _minimapSlant != null ? _minimapSlant : _minimapViewport;
+            var arrow = At(dotParent, "PlayerArrow", C, C, Vector2.zero, new Vector2(18f, 18f));
             var aimg = arrow.gameObject.AddComponent<Image>();
             aimg.sprite = MinimapArrowSprite();
             aimg.raycastTarget = false;
@@ -952,7 +983,7 @@ namespace KareraSpec
             for (int i = 1; i < 6; i++)
             {
                 // FH5 draws other cars as small neutral dots (player = white arrow).
-                var dot = At(_minimapViewport, $"Dot{i}", C, C, Vector2.zero, new Vector2(10f, 10f), new Color(0.80f, 0.84f, 0.88f, 0.95f));
+                var dot = At(dotParent, $"Dot{i}", C, C, Vector2.zero, new Vector2(10f, 10f), new Color(0.80f, 0.84f, 0.88f, 0.95f));
                 var dimg = dot.gameObject.GetComponent<Image>();
                 if (dimg != null) dimg.raycastTarget = false;
                 _mapDots.Add(dot);
@@ -962,7 +993,9 @@ namespace KareraSpec
         void PlaceDot(int i, Vector2 worldXZ, Vector2 playerXZ, float headingRad, float pxPerMetre)
         {
             if (i < 0 || i >= _mapDots.Count || _mapDots[i] == null) return;
-            _mapDots[i].anchoredPosition = MapToViewport(worldXZ, playerXZ, headingRad, pxPerMetre);
+            var p = MapToViewport(worldXZ, playerXZ, headingRad, pxPerMetre);
+            p.y -= MinimapForwardBiasPx; // car rides below centre: more road ahead in view
+            _mapDots[i].anchoredPosition = p;
             if (!_mapDots[i].gameObject.activeSelf) _mapDots[i].gameObject.SetActive(true);
         }
 
@@ -1037,13 +1070,21 @@ namespace KareraSpec
                 Vector3 ppos = m.PlayerRoot.position;
                 var playerXZ = new Vector2(ppos.x, ppos.z);
                 _minimapRotator.localRotation = Quaternion.Euler(0f, 0f, _mapHeadingDeg);
+                if (_minimapSlant != null)
+                    _minimapSlant.localScale = new Vector3(1f, Mathf.Clamp(MinimapSlantSquash, 0.5f, 1.25f), 1f);
 
-                // Pin the player's texel to the viewport centre: the map image
-                // slides opposite the player while the rotator spins around it.
+                // Pin the player's texel below the viewport centre by the
+                // forward bias: the map image slides opposite the player
+                // while the rotator spins around it, and the bias vector is
+                // counter-rotated into the rotator's local frame so the car
+                // stays below centre (more road ahead visible) at any heading.
+                float bias = MinimapForwardBiasPx;
                 float texC = (MapTexSize - 1) * 0.5f;
                 float ptx = (playerXZ.x - _mapMidX) * _mapScale + texC;
                 float ptz = (playerXZ.y - _mapMidZ) * _mapScale + texC;
-                _minimapMapRect.anchoredPosition = new Vector2(-(ptx - texC) * _mapDisplayScale, -(ptz - texC) * _mapDisplayScale);
+                _minimapMapRect.anchoredPosition = new Vector2(
+                    -(ptx - texC) * _mapDisplayScale - Mathf.Sin(headingRad) * bias,
+                    -(ptz - texC) * _mapDisplayScale - Mathf.Cos(headingRad) * bias);
 
                 if (_minimapNorth != null)
                 {

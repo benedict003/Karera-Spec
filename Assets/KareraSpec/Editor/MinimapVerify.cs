@@ -413,8 +413,17 @@ namespace KareraSpec.Editor
                 probe = new GameObject("MinimapVerifyProbe");
                 var ui = probe.AddComponent<KareraUI>();
                 float span = ui.MinimapVisibleSpanMeters;
-                bool ok = float.IsFinite(span) && span >= 150f && span <= 600f;
-                Check("D.visible_span", ok, $"MinimapVisibleSpanMeters={N(span)} (expected [150, 600])");
+                bool ok = float.IsFinite(span) && span >= 150f && span <= 900f;
+                Check("D.visible_span", ok, $"MinimapVisibleSpanMeters={N(span)} (expected [150, 900])");
+                // Slant view: car biased below centre + heading-axis squash must
+                // put substantially more road ahead than behind.
+                float ahead = ui.MinimapLookaheadMeters, behind = ui.MinimapBehindMeters;
+                bool okE = float.IsFinite(ahead) && float.IsFinite(behind)
+                    && ahead >= 350f && behind > 50f && ahead > behind * 1.5f
+                    && ui.MinimapForwardBiasPx > 0f
+                    && ui.MinimapSlantSquash > 0.6f && ui.MinimapSlantSquash <= 1f;
+                Check("E.lookahead", okE,
+                    $"ahead={N(ahead)} behind={N(behind)} biasPx={N(ui.MinimapForwardBiasPx)} squash={N(ui.MinimapSlantSquash)}");
             }
             catch (Exception e)
             {
