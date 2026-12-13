@@ -40,7 +40,8 @@ namespace KareraSpec
         VehicleController _controller;
         Rigidbody _targetRb;
         float _baseFov = 60f;
-        float _speed01;
+        float _speed01;   // camera framing / FOV factor (only above 250 km/h)
+        float _speedFx01; // wind + streak FX factor (keeps the original onset)
         ParticleSystem _speedLines;
         ParticleSystem.EmissionModule _speedEmission;
 
@@ -56,6 +57,7 @@ namespace KareraSpec
             _controller = t != null ? t.GetComponent<VehicleController>() : null;
             _targetRb = t != null ? t.GetComponent<Rigidbody>() : null;
             _speed01 = 0f;
+            _speedFx01 = 0f;
             _hasSmooth = false; // snap on (re)target: grid spawns, respawns, car swaps
             if (t != null && mode == CamMode.Chase) SnapToTarget();
         }
@@ -161,6 +163,7 @@ namespace KareraSpec
             _velLook = Vector3.zero;
             _velY = 0f;
             _speed01 = 0f;
+            _speedFx01 = 0f;
             Vector3 lookTarget = mode == CamMode.PodiumOrbit
                 ? target.position + Vector3.up * 0.8f
                 : target.position + Vector3.up * 1.1f;
@@ -204,23 +207,27 @@ namespace KareraSpec
             // Smoothed height (filters suspension bob).
             _smoothY = Mathf.SmoothDamp(_smoothY, target.position.y, ref _velY, 0.35f, Mathf.Infinity, dt);
 
-            // Sense of speed (Forza-style): FOV widens with speed above
-            // ~80 km/h (22 m/s) — higher FOV reads as faster peripheral
-            // motion — plus an extra kick under nitro. Smoothed so it
-            // never pumps.
+            // Sense of speed: NO camera zoom-out at normal racing speeds.
+            // The FOV widen / pull-back / lower framing only ramps in above
+            // 250 km/h (69.4 m/s) for top-speed runs. Smoothed so it never
+            // pumps.
             float spdMs = _controller != null ? _controller.SpeedMs
                 : (_targetRb != null ? _targetRb.linearVelocity.magnitude : 0f);
-            float speedT = Mathf.Clamp01((spdMs - 22.2f) / 20f);
-            float speedTarget = speedT * speedT * (3f - 2f * speedT); // smoothstep 80->152 km/h, 0..1 (onset aligned with wind)
-            if (_controller != null && _controller.NitroActive) speedTarget = Mathf.Max(speedTarget, 0.9f);
+            float speedT = Mathf.Clamp01((spdMs - 69.4f) / 19.4f); // 250 -> 320 km/h
+            float speedTarget = speedT * speedT * (3f - 2f * speedT);
             float speedRate = speedTarget > _speed01 ? 3f : 2f;
             _speed01 = Mathf.MoveTowards(_speed01, speedTarget, speedRate * dt);
+            // Wind/streak FX keep their original onset (~80 km/h): they are
+            // not camera zoom and the user only asked to stop the zoom-out.
+            float fxT = Mathf.Clamp01((spdMs - 22.2f) / 20f);
+            float fxTarget = fxT * fxT * (3f - 2f * fxT);
+            _speedFx01 = Mathf.MoveTowards(_speedFx01, fxTarget, (fxTarget > _speedFx01 ? 3f : 2f) * dt);
             if (_cam != null)
             {
-                float fovTarget = _baseFov + 2.75f * _speed01; // was +11deg: speed FOV kick cut 75%
+                float fovTarget = _baseFov + 2.75f * _speed01; // speed FOV kick only above 250 km/h
                 _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, fovTarget, 1f - Mathf.Exp(-4f * dt));
             }
-            if (_speedLines != null) _speedEmission.rateOverTime = 90f * _speed01;
+            if (_speedLines != null) _speedEmission.rateOverTime = 90f * _speedFx01;
             Vector3 desiredPos = DesiredChasePos();
             transform.position = Vector3.SmoothDamp(transform.position, desiredPos, ref _velPos, 0.16f, Mathf.Infinity, dt);
 
@@ -239,12 +246,12 @@ namespace KareraSpec
             // Wind buffet at speed: tiny high-frequency vibration that
             // grows with the speed factor (kept subtle to avoid fighting
             // the steering visually).
-            if (_speed01 > 0.02f)
+            if (_speedFx01 > 0.02f)
             {
                 float t = Time.time;
-                float amp = 0.0015f * _speed01 * _speed01; // buffet -90%
+                float amp = 0.0015f * _speedFx01 * _speedFx01; // buffet -90%
                 transform.position += (transform.right * Mathf.Sin(t * 47f + 1.3f) + transform.up * Mathf.Sin(t * 39f)) * amp;
-                transform.Rotate(Mathf.Sin(t * 53f) * 0.004f * _speed01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.006f * _speed01);
+                transform.Rotate(Mathf.Sin(t * 53f) * 0.004f * _speedFx01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.006f * _speedFx01);
             }
         }
     }

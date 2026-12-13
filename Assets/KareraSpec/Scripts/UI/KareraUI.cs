@@ -64,12 +64,22 @@ namespace KareraSpec
         float _ae86SpeedAngle = 135f, _ae86TachAngle = 135f;
         static Sprite _needleSprite;
         RawImage _minimapRaw;
+        RectTransform _minimapViewport, _minimapRotator, _minimapMapRect, _minimapNorth;
+        static Sprite _mapMaskSprite, _mapBorderSprite, _mapArrowSprite;
         readonly List<RectTransform> _mapDots = new List<RectTransform>();
         float _notifyUntil;
         float _resetConfirmUntil;
         float _mapMinX, _mapMaxX, _mapMinZ, _mapMaxZ;
         float _mapMidX, _mapMidZ, _mapScale;
+        float _mapVisibleSpan = 320f;
+        float _mapDisplayScale = 1f;
+        float _mapHeadingDeg;
+        bool _mapHeadingInit;
         bool _built;
+
+        const int MapTexSize = 1024;
+        const float MapViewportPx = 200f;
+        const float MapDefaultSpanM = 320f;
 
         void Awake()
         {
@@ -301,11 +311,11 @@ namespace KareraSpec
             _hudInfo = TxtAt(tl, "", 26, TextAnchor.MiddleLeft, Txt, TL, new Vector2(16, -10), new Vector2(398, 40), true);
             _hudTime = TxtAt(tl, "", 19, TextAnchor.UpperLeft, TxtDim, TL, new Vector2(16, -56), new Vector2(398, 62));
 
-            var tr = At(root.transform, "TopRight", TR, TR, new Vector2(-24, -24), new Vector2(240, 248), new Color(0.05f, 0.06f, 0.09f, 0.62f));
+            // FH5-style minimap: bottom-left corner, circular, heading-up.
+            // (Offset up so it clears the controls hint line along the bottom.)
+            var tr = At(root.transform, "MinimapPanel", BL, BL, new Vector2(24, 58), new Vector2(240, 248), new Color(0.05f, 0.06f, 0.09f, 0.62f));
             _minimapRect = tr;
-            var mm = At(tr, "Minimap", C, C, Vector2.zero, new Vector2(200, 200));
-            _minimapRaw = mm.gameObject.AddComponent<RawImage>();
-            _minimapRaw.raycastTarget = false;
+            BuildMinimapView(tr);
 
             var br = At(root.transform, "BottomRight", BR, BR, new Vector2(-24, 24), new Vector2(406, 30), new Color(0.05f, 0.06f, 0.09f, 0.62f));
             _hudGear = TxtAt(br, "", 20, TextAnchor.MiddleRight, Accent, TR, new Vector2(-6, -3), new Vector2(36, 24), true);
@@ -630,55 +640,330 @@ namespace KareraSpec
             return $"{m}:{s:00.0}";
         }
 
+        // ---------- minimap ----------
+
+        /// <summary>World metres visible across the 200 px minimap viewport.</summary>
+        public float MinimapVisibleSpanMeters => _mapVisibleSpan;
+
+        /// <summary>Viewport UI pixels per world metre.</summary>
+        public float MinimapPxPerMetre => MapViewportPx / Mathf.Max(_mapVisibleSpan, 0.01f);
+
+        /// <summary>
+        /// Heading-up viewport mapping: rotate the world XZ offset by the car
+        /// heading, then scale to UI pixels. (0,0) is the viewport centre and
+        /// +y is up, so the player is always centred and the car's forward
+        /// direction points up the screen.
+        /// </summary>
+        public static Vector2 MapToViewport(Vector2 worldXZ, Vector2 playerXZ, float headingRad, float pxPerMetre)
+        {
+            float dx = worldXZ.x - playerXZ.x;
+            float dz = worldXZ.y - playerXZ.y;
+            float c = Mathf.Cos(headingRad), s = Mathf.Sin(headingRad);
+            return new Vector2((dx * c - dz * s) * pxPerMetre, (dx * s + dz * c) * pxPerMetre);
+        }
+
+        void BuildMinimapView(Transform parent)
+        {
+            var vp = At(parent, "MinimapViewport", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
+            _minimapViewport = vp;
+            var bg = vp.gameObject.AddComponent<Image>();
+            bg.sprite = MinimapMaskSprite();
+            bg.color = new Color(0.043f, 0.063f, 0.078f, 0.85f); // #0B1014
+            bg.raycastTarget = false;
+            var mask = vp.gameObject.AddComponent<Mask>();
+            mask.showMaskGraphic = true;
+
+            // Rotating map layer: pivot centre, spun by the (smoothed) heading.
+            _minimapRotator = At(vp, "MapRotator", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
+            _minimapMapRect = At(_minimapRotator, "MapImage", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
+            _minimapRaw = _minimapMapRect.gameObject.AddComponent<RawImage>();
+            _minimapRaw.raycastTarget = false;
+
+            // North marker rides the rim opposite the map rotation.
+            var north = TxtAt(vp, "N", 13, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.6f), C,
+                new Vector2(0f, MapViewportPx * 0.5f - 16f), new Vector2(20f, 20f), true);
+            north.gameObject.name = "North";
+            _minimapNorth = north.rectTransform;
+
+            var border = At(vp, "Border", C, C, Vector2.zero, new Vector2(MapViewportPx, MapViewportPx));
+            var bi = border.gameObject.AddComponent<Image>();
+            bi.sprite = MinimapBorderSprite();
+            bi.color = new Color(1f, 1f, 1f, 0.35f);
+            bi.raycastTarget = false;
+        }
+
+        // Radius = half the viewport -> a circle, matching the FH5-style
+        // circular minimap (the rounded-rect SDF degenerates to a circle).
+        static Sprite MinimapMaskSprite()
+        {
+            if (_mapMaskSprite == null)
+                _mapMaskSprite = MakeRoundedRectSprite((int)MapViewportPx, MapViewportPx * 0.5f, false, 0f, "MinimapMask");
+            return _mapMaskSprite;
+        }
+
+        static Sprite MinimapBorderSprite()
+        {
+            if (_mapBorderSprite == null)
+                _mapBorderSprite = MakeRoundedRectSprite((int)MapViewportPx, MapViewportPx * 0.5f, true, 2f, "MinimapBorder");
+            return _mapBorderSprite;
+        }
+
+        static Sprite MinimapArrowSprite()
+        {
+            if (_mapArrowSprite != null) return _mapArrowSprite;
+            const int s = 32;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { name = "MinimapArrow" };
+            var px = new Color32[s * s];
+            var clear = new Color32(255, 255, 255, 0);
+            for (int i = 0; i < px.Length; i++) px[i] = clear;
+            for (int y = 4; y <= 29; y++)
+            {
+                float t = (y - 4f) / 25f;
+                float halfW = Mathf.Lerp(9.5f, 0.6f, t);
+                for (int x = 0; x < s; x++)
+                {
+                    float d = Mathf.Abs(x - (s - 1) * 0.5f);
+                    float a = Mathf.Clamp01(halfW - d + 0.5f);
+                    if (a > 0f) px[y * s + x] = new Color32(255, 255, 255, (byte)(a * 255f));
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false);
+            _mapArrowSprite = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f));
+            return _mapArrowSprite;
+        }
+
+        // Rounded-rect alpha mask / border ring, generated at viewport size so
+        // the corners stay crisp at the fixed 200x200 minimap size.
+        static Sprite MakeRoundedRectSprite(int size, float radius, bool ring, float thickness, string name)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[size * size];
+            float half = (size - 1) * 0.5f;
+            float inner = half - radius;
+            var clear = new Color32(255, 255, 255, 0);
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float qx = Mathf.Abs(x - half) - inner;
+                    float qy = Mathf.Abs(y - half) - inner;
+                    float ox = Mathf.Max(qx, 0f), oy = Mathf.Max(qy, 0f);
+                    float dist = Mathf.Sqrt(ox * ox + oy * oy) + Mathf.Min(Mathf.Max(qx, qy), 0f) - radius;
+                    float a = ring
+                        ? Mathf.Clamp01(Mathf.Min(-dist, dist + thickness) + 0.5f)
+                        : Mathf.Clamp01(0.5f - dist);
+                    px[y * size + x] = a > 0f ? new Color32(255, 255, 255, (byte)(a * 255f)) : clear;
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false);
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
+        }
+
+        // Pure minimap painter: dark plate, track ribbon over a wider casing,
+        // start/finish checker. Deterministic; no scene or instance state.
+        public static Texture2D GenerateMinimapTexture(TrackProfile profile, int size)
+        {
+            size = Mathf.Max(8, size);
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "Minimap",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            var px = new Color32[size * size];
+            var bg = (Color32)new Color(0.043f, 0.063f, 0.078f, 0.85f); // #0B1014
+            for (int i = 0; i < px.Length; i++) px[i] = bg;
+
+            if (profile == null || profile.Points == null || profile.Points.Length <= 0 || profile.Count <= 0)
+            {
+                tex.SetPixels32(px);
+                tex.Apply(false);
+                return tex;
+            }
+
+            // Same uniform-scale/centring mapping as the live viewport:
+            // [MinX-12..MaxX+12] x [MinZ-12..MaxZ+12], world z -> texture y.
+            float midX = (profile.MinX + profile.MaxX) * 0.5f;
+            float midZ = (profile.MinZ + profile.MaxZ) * 0.5f;
+            float maxRange = Mathf.Max(profile.MaxX - profile.MinX, profile.MaxZ - profile.MinZ) + 24f;
+            float scale = (size - 1) / Mathf.Max(maxRange, 0.01f);
+            float half = (size - 1) * 0.5f;
+
+            var ribbon = new Color(0.929f, 0.929f, 0.910f, 1f); // #EDEDE8
+            var casing = new Color(0.118f, 0.165f, 0.188f, 1f); // #1E2A30
+            var accent = new Color(1f, 0.353f, 0.235f, 1f);     // #FF5A3C
+            var checkLight = new Color(0.94f, 0.94f, 0.92f, 1f);
+            var checkDark = new Color(0.07f, 0.08f, 0.09f, 1f);
+
+            // Ribbon half-width from the track's real half-width when present,
+            // clamped so tiny/huge circuits stay readable at any texture size.
+            float roadHalfM = 6f;
+            if (profile.HalfWidth != null && profile.HalfWidth.Length > 0)
+            {
+                int cnt = Mathf.Min(profile.Count, profile.HalfWidth.Length);
+                float sum = 0f;
+                for (int i = 0; i < cnt; i++) sum += profile.HalfWidth[i];
+                if (cnt > 0) roadHalfM = sum / cnt;
+            }
+            float ribbonHalf = Mathf.Clamp(roadHalfM * scale, 2f, 14f);
+            float casingHalf = ribbonHalf * 1.6f;
+
+            void Paint(int x, int y, Color c, float a)
+            {
+                if (x < 0 || y < 0 || x >= size || y >= size || a <= 0f) return;
+                int idx = y * size + x;
+                px[idx] = Color.Lerp(px[idx], c, Mathf.Clamp01(a));
+            }
+
+            // Capsule stroke over every consecutive point pair (closing the
+            // loop), AA'd by distance to the segment. One distance evaluation
+            // per pixel serves both the casing and the ribbon: coverage is
+            // accumulated as a maximum per pixel and composited once at the
+            // end (painting directly per segment would let a later segment's
+            // casing overpaint an earlier segment's ribbon).
+            {
+                var casingCov = new float[size * size];
+                var ribbonCov = new float[size * size];
+                int n = Mathf.Min(profile.Count, profile.Points.Length);
+                float outerLim2 = (casingHalf + 0.5f) * (casingHalf + 0.5f);
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 a = profile.Points[i];
+                    Vector3 b = profile.Points[(i + 1) % n];
+                    float ax = (a.x - midX) * scale + half;
+                    float ay = (a.z - midZ) * scale + half;
+                    float bx = (b.x - midX) * scale + half;
+                    float by = (b.z - midZ) * scale + half;
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(ax, bx) - casingHalf - 1f));
+                    int x1 = Mathf.Min(size - 1, Mathf.CeilToInt(Mathf.Max(ax, bx) + casingHalf + 1f));
+                    int y0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(ay, by) - casingHalf - 1f));
+                    int y1 = Mathf.Min(size - 1, Mathf.CeilToInt(Mathf.Max(ay, by) + casingHalf + 1f));
+                    float vx = bx - ax, vy = by - ay;
+                    float len2 = vx * vx + vy * vy;
+                    for (int y = y0; y <= y1; y++)
+                    {
+                        int row = y * size;
+                        for (int x = x0; x <= x1; x++)
+                        {
+                            float wx = x - ax, wy = y - ay;
+                            float t = len2 > 1e-6f ? Mathf.Clamp01((wx * vx + wy * vy) / len2) : 0f;
+                            float dx = wx - vx * t, dy = wy - vy * t;
+                            float d2 = dx * dx + dy * dy;
+                            if (d2 > outerLim2) continue;
+                            float dist = Mathf.Sqrt(d2);
+                            int idx = row + x;
+                            float cc = casingHalf + 0.5f - dist;
+                            if (cc > casingCov[idx]) casingCov[idx] = cc;
+                            float rc = ribbonHalf + 0.5f - dist;
+                            if (rc > ribbonCov[idx]) ribbonCov[idx] = rc;
+                        }
+                    }
+                }
+                for (int idx = 0; idx < px.Length; idx++)
+                {
+                    if (casingCov[idx] > 0f) px[idx] = Color.Lerp(px[idx], casing, Mathf.Clamp01(casingCov[idx]));
+                    if (ribbonCov[idx] > 0f) px[idx] = Color.Lerp(px[idx], ribbon, Mathf.Clamp01(ribbonCov[idx]));
+                }
+            }
+
+            // Start/finish: accent disc with a small checkered band across it.
+            // (FrameAt(0).Position == Points[0] for a built profile; Points[0]
+            // keeps this painter usable on minimal synthetic profiles too.)
+            Vector3 s0 = profile.Points[0];
+            Vector3 s1 = profile.Points[profile.Points.Length > 1 ? 1 : 0];
+            float sx = (s0.x - midX) * scale + half;
+            float sy = (s0.z - midZ) * scale + half;
+            float fx = s1.x - s0.x, fz = s1.z - s0.z;
+            float fl = Mathf.Sqrt(fx * fx + fz * fz);
+            if (fl < 1e-4f) { fx = 0f; fz = 1f; fl = 1f; }
+            fx /= fl; fz /= fl;
+            float rx = fz, rz = -fx;
+            float mr = Mathf.Max(ribbonHalf * 1.5f, 5f);
+            int mx0 = Mathf.Max(0, Mathf.FloorToInt(sx - mr - 1f));
+            int mx1 = Mathf.Min(size - 1, Mathf.CeilToInt(sx + mr + 1f));
+            int my0 = Mathf.Max(0, Mathf.FloorToInt(sy - mr - 1f));
+            int my1 = Mathf.Min(size - 1, Mathf.CeilToInt(sy + mr + 1f));
+            for (int y = my0; y <= my1; y++)
+            {
+                for (int x = mx0; x <= mx1; x++)
+                {
+                    float dx = x - sx, dy = y - sy;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(mr - dist + 0.5f);
+                    if (a <= 0f) continue;
+                    float u = dx * rx + dy * rz;
+                    float v = dx * fx + dy * fz;
+                    Color c;
+                    if (Mathf.Abs(u) < mr * 0.9f && Mathf.Abs(v) < mr * 0.45f)
+                    {
+                        const float cell = 3f;
+                        int cu = Mathf.FloorToInt((u + mr) / cell);
+                        int cv = Mathf.FloorToInt((v + mr * 0.45f) / cell);
+                        c = ((cu + cv) & 1) == 0 ? checkLight : checkDark;
+                    }
+                    else c = accent;
+                    Paint(x, y, c, a);
+                }
+            }
+
+            tex.SetPixels32(px);
+            tex.Apply(false);
+            return tex;
+        }
+
         public void BuildMinimap(TrackProfile profile)
         {
-            if (_minimapRaw == null || profile == null) return;
-            const int S = 256;
-            var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { name = "Minimap", filterMode = FilterMode.Bilinear };
-            var px = new Color32[S * S];
-            var bg = new Color(0.05f, 0.07f, 0.09f, 0.9f);
-            for (int i = 0; i < px.Length; i++) px[i] = bg;
-            tex.SetPixels32(px);
+            if (profile == null || profile.Points == null || profile.Points.Length <= 0 || profile.Count <= 0) return;
+
+            // Mapping state first so the public values stay valid even when
+            // no HUD view has been built yet.
             _mapMinX = profile.MinX - 12f; _mapMaxX = profile.MaxX + 12f;
             _mapMinZ = profile.MinZ - 12f; _mapMaxZ = profile.MaxZ + 12f;
-            // Uniform scale + centring (NOT per-axis stretch): elongated
-            // loops stay elongated instead of squashing into a round blob.
             _mapMidX = (profile.MinX + profile.MaxX) * 0.5f;
             _mapMidZ = (profile.MinZ + profile.MaxZ) * 0.5f;
             float maxRange = Mathf.Max(_mapMaxX - _mapMinX, _mapMaxZ - _mapMinZ);
-            _mapScale = (S - 1) / Mathf.Max(maxRange, 0.01f);
-            var road = new Color(0.92f, 0.92f, 0.9f, 1f);
-            for (int i = 0; i < profile.Count; i += 2)
+            _mapScale = (MapTexSize - 1) / Mathf.Max(maxRange, 0.01f);
+            _mapVisibleSpan = Mathf.Clamp(maxRange, 1f, MapDefaultSpanM);
+            _mapDisplayScale = MinimapPxPerMetre / _mapScale;
+            _mapHeadingDeg = 0f;
+            _mapHeadingInit = false;
+
+            if (_minimapRaw == null) return;
+            _minimapRaw.texture = GenerateMinimapTexture(profile, MapTexSize);
+            if (_minimapMapRect != null)
             {
-                var p = profile.Points[i];
-                int tx = Mathf.RoundToInt((p.x - _mapMidX) * _mapScale + (S - 1) * 0.5f);
-                int ty = Mathf.RoundToInt((p.z - _mapMidZ) * _mapScale + (S - 1) * 0.5f);
-                for (int dy = -2; dy <= 2; dy++)
-                    for (int dx = -2; dx <= 2; dx++)
-                    {
-                        int x = tx + dx, y = ty + dy;
-                        if (x >= 0 && x < S && y >= 0 && y < S) tex.SetPixel(x, y, road);
-                    }
+                float mapPx = MapTexSize * _mapDisplayScale;
+                _minimapMapRect.sizeDelta = new Vector2(mapPx, mapPx);
             }
-            tex.Apply(false);
-            _minimapRaw.texture = tex;
-            // pooled dots parented to the minimap image itself (200x200 centre)
-            var mmRect = _minimapRaw.rectTransform;
-            _mapDots.Clear();
-            for (int i = 0; i < 6; i++)
+            if (_minimapRotator != null) _minimapRotator.localRotation = Quaternion.identity;
+            EnsureMapDots();
+        }
+
+        void EnsureMapDots()
+        {
+            if (_mapDots.Count > 0 || _minimapViewport == null) return;
+            var arrow = At(_minimapViewport, "PlayerArrow", C, C, Vector2.zero, new Vector2(18f, 18f));
+            var aimg = arrow.gameObject.AddComponent<Image>();
+            aimg.sprite = MinimapArrowSprite();
+            aimg.raycastTarget = false;
+            _mapDots.Add(arrow);
+            for (int i = 1; i < 6; i++)
             {
-                var dot = At(mmRect, $"Dot{i}", C, C, Vector2.zero, new Vector2(12, 12), i == 0 ? Color.white : new Color(1f, 0.35f, 0.25f));
+                // FH5 draws other cars as small neutral dots (player = white arrow).
+                var dot = At(_minimapViewport, $"Dot{i}", C, C, Vector2.zero, new Vector2(10f, 10f), new Color(0.80f, 0.84f, 0.88f, 0.95f));
+                var dimg = dot.gameObject.GetComponent<Image>();
+                if (dimg != null) dimg.raycastTarget = false;
                 _mapDots.Add(dot);
             }
         }
 
-        void PlaceDot(int i, Vector3 world)
+        void PlaceDot(int i, Vector2 worldXZ, Vector2 playerXZ, float headingRad, float pxPerMetre)
         {
-            if (i >= _mapDots.Count) return;
-            float pxOff = (world.x - _mapMidX) * _mapScale * (200f / 256f);
-            float pyOff = (world.z - _mapMidZ) * _mapScale * (200f / 256f);
-            _mapDots[i].anchoredPosition = new Vector2(pxOff, pyOff);
-            _mapDots[i].gameObject.SetActive(true);
+            if (i < 0 || i >= _mapDots.Count || _mapDots[i] == null) return;
+            _mapDots[i].anchoredPosition = MapToViewport(worldXZ, playerXZ, headingRad, pxPerMetre);
+            if (!_mapDots[i].gameObject.activeSelf) _mapDots[i].gameObject.SetActive(true);
         }
 
         public void RefreshHud(GameManager m)
@@ -730,16 +1015,58 @@ namespace KareraSpec
                 float frac = i < leftCh ? 1f : (i == leftCh && c.NitroActive) ? c.NitroCharge01 : 0f;
                 if (_nitroFills[i] != null) _nitroFills[i].fillAmount = frac;
             }
-            if (_mapDots.Count > 0 && m.PlayerRoot != null)
+            if (m.PlayerRoot != null && _minimapRotator != null && _minimapMapRect != null)
             {
-                PlaceDot(0, m.PlayerRoot.position);
-                for (int i = 0; i < m.Bots.Count && i + 1 < _mapDots.Count; i++)
+                // Heading from the car's forward projected to XZ; smoothed with
+                // a frame-rate independent LerpAngle.
+                Vector3 fwd = m.PlayerRoot.forward;
+                if (fwd.x * fwd.x + fwd.z * fwd.z > 1e-6f)
                 {
-                    if (m.Bots[i] != null && m.Bots[i].Built != null && m.Bots[i].Built.Root != null)
-                        PlaceDot(i + 1, m.Bots[i].Built.Root.transform.position);
-                    else if (i + 1 < _mapDots.Count) _mapDots[i + 1].gameObject.SetActive(false);
+                    float targetDeg = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
+                    if (!_mapHeadingInit)
+                    {
+                        _mapHeadingDeg = targetDeg;
+                        _mapHeadingInit = true;
+                    }
+                    else
+                    {
+                        _mapHeadingDeg = Mathf.LerpAngle(_mapHeadingDeg, targetDeg, 1f - Mathf.Exp(-8f * Time.deltaTime));
+                    }
                 }
-                for (int i = m.Bots.Count + 1; i < _mapDots.Count; i++) _mapDots[i].gameObject.SetActive(false);
+                float headingRad = _mapHeadingDeg * Mathf.Deg2Rad;
+                Vector3 ppos = m.PlayerRoot.position;
+                var playerXZ = new Vector2(ppos.x, ppos.z);
+                _minimapRotator.localRotation = Quaternion.Euler(0f, 0f, _mapHeadingDeg);
+
+                // Pin the player's texel to the viewport centre: the map image
+                // slides opposite the player while the rotator spins around it.
+                float texC = (MapTexSize - 1) * 0.5f;
+                float ptx = (playerXZ.x - _mapMidX) * _mapScale + texC;
+                float ptz = (playerXZ.y - _mapMidZ) * _mapScale + texC;
+                _minimapMapRect.anchoredPosition = new Vector2(-(ptx - texC) * _mapDisplayScale, -(ptz - texC) * _mapDisplayScale);
+
+                if (_minimapNorth != null)
+                {
+                    float nr = MapViewportPx * 0.5f - 16f;
+                    _minimapNorth.anchoredPosition = new Vector2(Mathf.Sin(-headingRad), Mathf.Cos(-headingRad)) * nr;
+                }
+
+                float k = MinimapPxPerMetre;
+                if (_mapDots.Count > 0)
+                {
+                    PlaceDot(0, playerXZ, playerXZ, headingRad, k);
+                    for (int i = 0; i < m.Bots.Count && i + 1 < _mapDots.Count; i++)
+                    {
+                        if (m.Bots[i] != null && m.Bots[i].Built != null && m.Bots[i].Built.Root != null)
+                        {
+                            Vector3 bp = m.Bots[i].Built.Root.transform.position;
+                            PlaceDot(i + 1, new Vector2(bp.x, bp.z), playerXZ, headingRad, k);
+                        }
+                        else if (_mapDots[i + 1] != null) _mapDots[i + 1].gameObject.SetActive(false);
+                    }
+                    for (int i = m.Bots.Count + 1; i < _mapDots.Count; i++)
+                        if (_mapDots[i] != null) _mapDots[i].gameObject.SetActive(false);
+                }
             }
         }
     }
