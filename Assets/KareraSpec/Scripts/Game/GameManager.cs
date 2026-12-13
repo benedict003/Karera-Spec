@@ -56,7 +56,8 @@ namespace KareraSpec
         float _lapStartTime;
         float _countdownTimer;
         float _returnToRoadTimer = -1f; // >=0: counting down (3.00s) to return-to-road via R
-        bool _returnKeyLatched; // ignores OS key-repeat so one press = one toggle
+        bool _rPrevHeld;    // previous frame's R level (edge detection, self-syncing)
+        bool _returnPending; // R pressed during Countdown -> start return at GO
         float _goFlashTimer;
         float _finishDist;
         int _finishedCount;
@@ -427,6 +428,8 @@ namespace KareraSpec
         {
             IsRaceMode = isRace;
             _returnToRoadTimer = -1f;
+            _returnPending = false;
+            _rPrevHeld = false;
             DeselectUI();
             Time.timeScale = 1f;
             CleanupBots();
@@ -538,6 +541,8 @@ namespace KareraSpec
         void FinishRace()
         {
             if (_playerFinished) return;
+            _returnToRoadTimer = -1f;
+            _returnPending = false;
             _playerFinished = true;
             _finishedCount++;
             _finalPlace = _finishedCount;
@@ -692,6 +697,7 @@ namespace KareraSpec
         void CancelReturnToRoad()
         {
             _returnToRoadTimer = -1f;
+            _returnPending = false;
             if (_playerBuilt != null && _playerBuilt.Root != null)
             {
                 var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
@@ -719,6 +725,15 @@ namespace KareraSpec
                 _engine.active = _state == State.Racing || _state == State.Countdown || _state == State.Finished;
             }
 
+            // R edge via LEVEL sampling, synced every frame BEFORE any early
+            // return (Escape block below) so no frame ordering can desync it.
+            // (Replaces the old GetKeyDown/GetKeyUp latch, which could stick
+            // true forever if a release edge was missed — first press dead,
+            // second press works.)
+            bool rHeldNow = Input.GetKey(KeyCode.R);
+            bool rEdge = Input.GetKeyDown(KeyCode.R) || (rHeldNow && !_rPrevHeld);
+            _rPrevHeld = rHeldNow;
+
             if (Input.GetKeyDown(KeyCode.M))
             {
                 AudioListener.pause = !AudioListener.pause;
@@ -736,14 +751,16 @@ namespace KareraSpec
 
             // R: timed return to road (3.00s decimal countdown). One press starts
             // it; further presses while counting are ignored (no cancel toggle).
-            // (Race restart now lives in the pause menu.) Latched until key release
-            // so OS auto-repeat can't retrigger it either.
-            if (Input.GetKeyUp(KeyCode.R)) _returnKeyLatched = false;
-            if (Input.GetKeyDown(KeyCode.R) && _state == State.Racing && !_returnKeyLatched)
+            // Pressing during the race Countdown queues the return for GO.
+            // (Race restart now lives in the pause menu.)
+            if (rEdge)
             {
-                _returnKeyLatched = true;
-                if (_returnToRoadTimer < 0f) StartReturnToRoad();
-                return;
+                if (_state == State.Racing && _returnToRoadTimer < 0f)
+                {
+                    StartReturnToRoad();
+                    return;
+                }
+                if (_state == State.Countdown) _returnPending = true;
             }
 
             if (Input.GetKeyDown(KeyCode.F) && _state == State.Racing)
@@ -771,6 +788,11 @@ namespace KareraSpec
                         var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
                         if (rb != null) rb.isKinematic = false;
                         if (_playerBuilt.Controller != null) _playerBuilt.Controller.ControlsEnabled = true;
+                    }
+                    if (_returnPending)
+                    {
+                        _returnPending = false;
+                        StartReturnToRoad();
                     }
                     _ui.Notify(IsRaceMode ? "Race on — 3 laps" : "Free drive — no laps");
                 }
