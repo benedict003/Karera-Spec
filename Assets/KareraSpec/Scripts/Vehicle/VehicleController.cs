@@ -153,7 +153,12 @@ namespace KareraSpec
             tuning = tuning ?? new Tuning();
             massKg = def.mass * tuning.MassMult;
             drive = def.drive == "f" ? Drivetrain.Front : def.drive == "a" ? Drivetrain.All : Drivetrain.Rear;
-            _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult);
+            // Global tyre improvement +20% peak grip (mu): scales _baseForward/
+            // _baseSide in ConfigureWheels, so decay/asymptote, load sensitivity
+            // (mu ~ Fz^-0.15) and the combined-slip ellipse all scale coherently.
+            // Cornering stiffness rises with peak grip at the same peak slip
+            // angle (BCD proportional to D), no geometry/ESC retune needed.
+            _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult) * 1.20f;
             _aeroDrag = def.aeroDrag;
             _downforce = def.downforce;
             _baseTopSpeedMs = def.topSpeed;
@@ -167,8 +172,8 @@ namespace KareraSpec
             config.cornerStiffness = def.cornerStiffness;
             config.frontWeightBias = def.drive == "f" ? 0.58f : def.drive == "a" ? 0.53f : 0.50f;
             config.maxSteerLowDeg = def.profile == "drift" ? 34f : def.profile == "rally" ? 36f : def.profile == "muscle" ? 26f : def.profile == "everyday" ? 30f : 32f;
-            config.steerResponseRate = def.profile == "muscle" ? 2.6f : def.profile == "drift" ? 3.8f : 3.2f;
-            config.steerReturnRate = def.profile == "drift" ? 5.0f : 4.2f;
+            config.steerResponseRate = (def.profile == "muscle" ? 2.6f : def.profile == "drift" ? 3.8f : 3.2f) * 1.20f; // +20% control response
+            config.steerReturnRate = (def.profile == "drift" ? 5.0f : 4.2f) * 1.20f;
             config.forwardGripScale = def.profile == "rally" ? 0.92f : 1.0f;
             config.sidewaysGripScale = def.profile == "drift" ? 0.96f : 1.0f;
             _input.steerResponseRate = config.steerResponseRate;

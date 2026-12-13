@@ -56,7 +56,7 @@ namespace KareraSpec
                 if (Mathf.Abs(fr.Curvature) > Mathf.Abs(worst)) worst = fr.Curvature;
             }
             var here = Track.FrameAt(Distance);
-            float gripA = Mathf.Max(Def != null ? Def.grip : 1f, 0.5f);
+            float gripA = Mathf.Max(Def != null ? Def.grip : 1f, 0.5f) * 1.20f; // matches player tyre +20% mu
             float cornerSpeed = Mathf.Abs(worst) > 0.001f
                 ? Mathf.Sqrt(gripA * 11f / Mathf.Abs(worst))
                 : float.MaxValue;
