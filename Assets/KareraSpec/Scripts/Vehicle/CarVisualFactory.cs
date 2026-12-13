@@ -206,10 +206,10 @@ namespace KareraSpec
                 built.Materials.Add(pipeMat);
                 float rearZ = finalBounds.center.z - finalBounds.size.z * 0.5f - 0.02f;
                 float tipX = finalBounds.size.x * 0.28f;
+                // Stock single exhaust: one tip on the right rear (not dual).
                 built.ExhaustTips = new[]
                 {
-                    AddTailpipe(root, new Vector3(-tipX, 0.30f, rearZ), pipeMat, "ExhaustTipL"),
-                    AddTailpipe(root, new Vector3(tipX, 0.30f, rearZ), pipeMat, "ExhaustTipR"),
+                    AddTailpipe(root, new Vector3(tipX, 0.30f, rearZ), pipeMat, "ExhaustTip"),
                 };
             }
 
@@ -381,10 +381,10 @@ namespace KareraSpec
             Box(root, "HeadR", new Vector3(0.34f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.62f, L * 0.465f), lampMat);
             Box(root, "TailL", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(-W * 0.28f, 0.64f, -L * 0.465f), tailMat);
             Box(root, "TailR", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.64f, -L * 0.465f), tailMat);
+            // Stock single exhaust: one tip on the right rear (not dual).
             built.ExhaustTips = new[]
             {
-                AddTailpipe(root, new Vector3(-0.5f, 0.30f, -L * 0.47f), darkMat, "ExhaustTipL"),
-                AddTailpipe(root, new Vector3(0.5f, 0.30f, -L * 0.47f), darkMat, "ExhaustTipR"),
+                AddTailpipe(root, new Vector3(0.5f, 0.30f, -L * 0.47f), darkMat, "ExhaustTip"),
             };
             if (def.profile == "muscle" || def.profile == "drift" || def.profile == "road" || def.rarity == "Legendary" || def.rarity == "Icon")
             {

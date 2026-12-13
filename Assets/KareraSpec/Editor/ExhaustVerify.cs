@@ -71,13 +71,13 @@ namespace KareraSpec.Editor
             var built = CarVisualFactory.Build(def, null, false, null);
             try
             {
-                bool ok = built.ExhaustTips != null && built.ExhaustTips.Length == 2
-                    && built.ExhaustTips[0] != null && built.ExhaustTips[1] != null
-                    && built.ExhaustTips[0].localPosition.z < -1f && built.ExhaustTips[1].localPosition.z < -1f;
+                bool ok = built.ExhaustTips != null && built.ExhaustTips.Length == 1
+                    && built.ExhaustTips[0] != null
+                    && built.ExhaustTips[0].localPosition.z < -1f;
                 int pipes = 0;
                 foreach (var r in built.Root.GetComponentsInChildren<MeshRenderer>(true))
                     if (r.gameObject.name.Contains("ExhaustTip") && r.gameObject.name.Contains("Pipe")) pipes++;
-                Check("B.procedural_tips", ok && pipes == 2,
+                Check("B.procedural_tips", ok && pipes == 1,
                     $"def={def.id} tips={(built.ExhaustTips != null ? built.ExhaustTips.Length.ToString() : "null")} pipes={pipes} z0={(built.ExhaustTips != null && built.ExhaustTips.Length > 0 ? N(built.ExhaustTips[0].localPosition.z) : "n/a")}");
             }
             finally { Cleanup(built); }
@@ -91,8 +91,8 @@ namespace KareraSpec.Editor
             var built = CarVisualFactory.Build(def, null, false, null);
             try
             {
-                bool ok = built.ExhaustTips != null && built.ExhaustTips.Length == 2
-                    && built.ExhaustTips[0] != null && built.ExhaustTips[1] != null;
+                bool ok = built.ExhaustTips != null && built.ExhaustTips.Length == 1
+                    && built.ExhaustTips[0] != null;
                 Check("C.fbx_tips", ok,
                     $"tips={(built.ExhaustTips != null ? built.ExhaustTips.Length.ToString() : "null")} z0={(built.ExhaustTips != null && built.ExhaustTips.Length > 0 ? N(built.ExhaustTips[0].localPosition.z) : "n/a")}");
             }
@@ -123,8 +123,8 @@ namespace KareraSpec.Editor
                     if (rend == null || rend.sharedMaterial == null || rend.sharedMaterial.name != "Flame") matOk = false;
                     if (ps.main.maxParticles != 64) matOk = false;
                 }
-                bool ctrlOk = built.Controller != null && built.Controller.exhaustTips != null && built.Controller.exhaustTips.Length == 2;
-                Check("D.flame_systems", flame != null && systems >= 2 && matOk && ctrlOk,
+                bool ctrlOk = built.Controller != null && built.Controller.exhaustTips != null && built.Controller.exhaustTips.Length == 1;
+                Check("D.flame_systems", flame != null && systems >= 1 && matOk && ctrlOk,
                     $"flame={(flame != null)} systems={systems} matOk={matOk} ctrlTips={ctrlOk}");
             }
             finally { Cleanup(built); }
