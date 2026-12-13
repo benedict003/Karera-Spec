@@ -241,11 +241,29 @@ namespace KareraSpec
             return _gradMat;
         }
 
+        static Material _flowerWhiteMat;
+
         public static PineVariant Get(string name)
         {
             if (_byName.TryGetValue(name, out var v)) return v;
             var prefab = Resources.Load<GameObject>($"Models/TreesPack/{name}");
-            v = PackVariantUtil.FromPrefab(prefab, new[] { GradMat() });
+            // Flower_bush_white samples near-white atlas cells (topAvg lum 0.86)
+            // and renders as giant pale umbrellas beside the road. Give it a
+            // tinted clone of the gradient material (deepens whites to green).
+            Material[] mats = new[] { GradMat() };
+            if (name == "Flower_bush_white")
+            {
+                if (_flowerWhiteMat == null)
+                {
+                    _flowerWhiteMat = new Material(GradMat()) { name = "FlowerWhiteMat" };
+                    var tint = new Color(0.55f, 0.68f, 0.50f);
+                    if (_flowerWhiteMat.HasProperty("_BaseColor")) _flowerWhiteMat.SetColor("_BaseColor", tint);
+                    if (_flowerWhiteMat.HasProperty("_Color")) _flowerWhiteMat.SetColor("_Color", tint);
+                    _flowerWhiteMat.color = tint;
+                }
+                mats = new[] { _flowerWhiteMat };
+            }
+            v = PackVariantUtil.FromPrefab(prefab, mats);
             if (v == null) Debug.LogWarning($"TreePackFactory: {name} missing");
             else Debug.Log($"TreePack {name}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
             _byName[name] = v;
@@ -304,14 +322,18 @@ namespace KareraSpec
                     float sat = mx > 0.001f ? (mx - mn) / mx : 0f;
                     if (c.b > c.g * 0.85f && c.b > c.r * 1.1f && c.g > 0.25f)
                     {
-                        float l = Mathf.Max(lum, 0.12f);
-                        c = new Color(l * 0.38f, l * 1.05f, l * 0.30f, c.a);
+                        // Deep foliage green in the same albedo range as the
+                        // needle/mango textures render correctly (ACES exposure
+                        // +0.9 makes brighter values wash to pastel/cyan).
+                        float k = 0.7f + 0.45f * Mathf.Clamp01(lum);
+                        c = new Color(0.09f * k, 0.32f * k, 0.08f * k, c.a);
                     }
                     else if (lum > 0.55f && sat < 0.45f)
                     {
-                        // Deepened further (0.62/0.78/0.55 washed out under the
-                        // warm sun + ACES exposure in-game): richer olive/brown.
-                        c = new Color(c.r * 0.50f, c.g * 0.66f, c.b * 0.42f, c.a);
+                        // Pale verts (near-white canopy/trunk): deepen hard into
+                        // the needle-texture albedo range so sun+ACES keeps them
+                        // saturated green/brown instead of washed grey.
+                        c = new Color(c.r * 0.18f, c.g * 0.34f, c.b * 0.16f, c.a);
                     }
                     cc[i] = c;
                 }
