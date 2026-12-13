@@ -1544,8 +1544,11 @@ namespace KareraSpec
         // Landmarks + guide props for the Quirino loop (procedural low-poly,
         // shared lite materials): church at Gundaway, school, water tower at
         // Santo Domingo, basketball court at Burgos, market stalls along the
-        // village segment, and fence barriers on bend outsides that block
-        // shortcut lines and funnel the car back onto the racing line.
+        // village segment, the town circle (Dr. B. Cu Circle in the real
+        // Cabarroguis map projects onto s~6114 on the loop), a 7-Eleven-style
+        // convenience store (market side, s~1074), and fence barriers on bend
+        // outsides that block shortcut lines and funnel the car back onto the
+        // racing line.
         void BuildLandmarksAndGuides(TrackDef def)
         {
             var group = new GameObject("Landmarks");
@@ -1703,6 +1706,68 @@ namespace KareraSpec
                     Box(r, "StallAwning", new Vector3(0f, 2.9f, 0f), new Vector3(3.6f, 0.15f, 3f), awnings[ai % 3], Quaternion.Euler(0f, 0f, 10f));
                     ai++;
                 }
+            }
+            // Town circle (like the real Dr. B. Cu Circle in Cabarroguis):
+            // round plaza, central monument, flag and hedge ring.
+            {
+                float circleS = def.id == "quirino" ? 6113f : Profile.Length * 0.30f;
+                float hwHere = Profile.FrameAt(Profile.Wrap(circleS)).HalfWidth;
+                var r = RootAt(circleS, hwHere + 15f, 0f, 15f);
+                var pave = new Color(0.72f, 0.70f, 0.66f);
+                var paveDark = new Color(0.55f, 0.53f, 0.50f);
+                var hedge = new Color(0.20f, 0.40f, 0.16f);
+                Cyl(r, "CirclePave", new Vector3(0f, 0.10f, 0f), new Vector3(18f, 0.10f, 18f), pave);
+                Cyl(r, "CircleRing", new Vector3(0f, 0.14f, 0f), new Vector3(19f, 0.06f, 19f), paveDark);
+                Cyl(r, "CircleIsland", new Vector3(0f, 0.30f, 0f), new Vector3(7f, 0.22f, 7f), new Color(0.30f, 0.50f, 0.22f));
+                // Hedge ring around the island.
+                for (int k = 0; k < 10; k++)
+                {
+                    float a = k * Mathf.PI * 2f / 10f;
+                    Box(r, "CircleHedge", new Vector3(Mathf.Cos(a) * 4.1f, 0.62f, Mathf.Sin(a) * 4.1f), new Vector3(1.8f, 0.5f, 1.0f), hedge, Quaternion.Euler(0f, -a * Mathf.Rad2Deg + 90f, 0f));
+                }
+                // Monument: pedestal + column + bust + finial.
+                Box(r, "MonPedestal", new Vector3(0f, 0.95f, 0f), new Vector3(2.4f, 1.2f, 2.4f), paveDark, collide: true);
+                Box(r, "MonColumn", new Vector3(0f, 3.2f, 0f), new Vector3(1.1f, 3.4f, 1.1f), white, collide: true);
+                Box(r, "MonBust", new Vector3(0f, 5.25f, 0f), new Vector3(0.8f, 0.9f, 0.8f), new Color(0.62f, 0.48f, 0.30f));
+                Cyl(r, "MonFinial", new Vector3(0f, 6.0f, 0f), new Vector3(0.9f, 0.5f, 0.9f), new Color(0.80f, 0.66f, 0.22f));
+                // Flagpole with the Philippine tricolour.
+                Cyl(r, "CircleFlagpole", new Vector3(-3.1f, 4.5f, 1.4f), new Vector3(0.18f, 9f, 0.18f), new Color(0.6f, 0.62f, 0.65f));
+                Box(r, "CircleFlagBlue", new Vector3(-3.1f, 8.3f, 2.25f), new Vector3(0.06f, 0.55f, 1.6f), new Color(0.12f, 0.25f, 0.65f));
+                Box(r, "CircleFlagRed", new Vector3(-3.1f, 7.75f, 2.25f), new Vector3(0.06f, 0.55f, 1.6f), new Color(0.70f, 0.15f, 0.12f));
+                Box(r, "CircleFlagWhite", new Vector3(-3.1f, 8.02f, 1.55f), new Vector3(0.06f, 0.55f, 0.22f), white);
+            }
+            // 7-Eleven-style convenience store (striped sign, glass front,
+            // canopy) on the market side of the loop.
+            {
+                float storeS = def.id == "quirino" ? 1074f : Profile.Length * 0.60f;
+                float hwStore = Profile.FrameAt(Profile.Wrap(storeS)).HalfWidth;
+                var r = RootAt(storeS, hwStore + 11f, 0f, 12f);
+                var wall = new Color(0.93f, 0.93f, 0.91f);
+                var glass = new Color(0.12f, 0.16f, 0.20f);
+                var stripeG = new Color(0.10f, 0.55f, 0.22f);
+                var stripeO = new Color(0.95f, 0.55f, 0.08f);
+                var stripeR = new Color(0.80f, 0.12f, 0.10f);
+                Box(r, "StoreBody", new Vector3(0f, 2.1f, 0f), new Vector3(9f, 4.2f, 7f), wall, collide: true);
+                Box(r, "StoreRoof", new Vector3(0f, 4.35f, 0f), new Vector3(9.6f, 0.3f, 7.6f), new Color(0.75f, 0.75f, 0.73f));
+                // Glass storefront facing the road (local -X side).
+                Box(r, "StoreGlass", new Vector3(-4.53f, 1.6f, 0f), new Vector3(0.1f, 2.6f, 5.6f), glass);
+                Box(r, "StoreDoor", new Vector3(-4.58f, 1.3f, -1.6f), new Vector3(0.08f, 2.1f, 1.1f), new Color(0.25f, 0.30f, 0.34f));
+                // Canopy over the entrance.
+                Box(r, "StoreCanopy", new Vector3(-5.6f, 3.25f, 0f), new Vector3(2.4f, 0.18f, 6.4f), stripeG);
+                // Fascia sign band with the green/orange/red stripes.
+                Box(r, "StoreSignBase", new Vector3(-4.56f, 4.0f, 0f), new Vector3(0.14f, 0.9f, 7.2f), white);
+                Box(r, "StoreSignG", new Vector3(-4.64f, 4.28f, 0f), new Vector3(0.06f, 0.18f, 7.0f), stripeG);
+                Box(r, "StoreSignO", new Vector3(-4.64f, 4.05f, 0f), new Vector3(0.06f, 0.18f, 7.0f), stripeO);
+                Box(r, "StoreSignR", new Vector3(-4.64f, 3.82f, 0f), new Vector3(0.06f, 0.18f, 7.0f), stripeR);
+                // Big "7" on the sign (two bars).
+                Box(r, "SevenTop", new Vector3(-4.69f, 4.28f, 1.8f), new Vector3(0.06f, 0.16f, 1.3f), new Color(0.12f, 0.12f, 0.12f));
+                Box(r, "SevenDiag", new Vector3(-4.69f, 4.07f, 2.25f), new Vector3(0.06f, 0.6f, 0.16f), new Color(0.12f, 0.12f, 0.12f), Quaternion.Euler(18f, 0f, 0f));
+                // Pole sign by the road.
+                Cyl(r, "StorePole", new Vector3(-7.2f, 2.6f, -3.4f), new Vector3(0.24f, 5.2f, 0.24f), new Color(0.55f, 0.57f, 0.60f));
+                Box(r, "StorePoleSign", new Vector3(-7.2f, 5.6f, -3.4f), new Vector3(0.18f, 1.5f, 2.6f), white);
+                Box(r, "StorePoleG", new Vector3(-7.3f, 6.0f, -3.4f), new Vector3(0.06f, 0.34f, 2.4f), stripeG);
+                Box(r, "StorePoleO", new Vector3(-7.3f, 5.6f, -3.4f), new Vector3(0.06f, 0.34f, 2.4f), stripeO);
+                Box(r, "StorePoleR", new Vector3(-7.3f, 5.2f, -3.4f), new Vector3(0.06f, 0.34f, 2.4f), stripeR);
             }
             // Guide fences on bend outsides: physical/visual channel that
             // blocks run-off lines and funnels the car back to the route.
