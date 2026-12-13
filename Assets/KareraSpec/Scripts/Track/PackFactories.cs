@@ -25,11 +25,17 @@ namespace KareraSpec
             foreach (var mf in mfs)
             {
                 if (mf.sharedMesh == null || mf.sharedMesh.vertexCount == 0) continue;
-                var mesh = UnityEngine.Object.Instantiate(mf.sharedMesh);
-                var b = mesh.bounds;
+                var srcMesh = mf.sharedMesh;
+                var b = srcMesh.bounds;
                 var off = new Vector3(-b.center.x, -b.min.y, -b.center.z);
-                if (off.sqrMagnitude > 1e-6f)
+                // Use the shared mesh directly when the pivot is already at the
+                // base centre (all Blender-normalized exports); only clone and
+                // translate when the pivot is actually offset. (Cloning every
+                // mesh regressed rendering in the player build.)
+                var mesh = srcMesh;
+                if (off.sqrMagnitude > 0.0025f)
                 {
+                    mesh = UnityEngine.Object.Instantiate(srcMesh);
                     var vs = mesh.vertices;
                     for (int i = 0; i < vs.Length; i++) vs[i] += off;
                     mesh.vertices = vs;
