@@ -309,7 +309,9 @@ namespace KareraSpec
                     }
                     else if (lum > 0.55f && sat < 0.45f)
                     {
-                        c = new Color(c.r * 0.62f, c.g * 0.78f, c.b * 0.55f, c.a);
+                        // Deepened further (0.62/0.78/0.55 washed out under the
+                        // warm sun + ACES exposure in-game): richer olive/brown.
+                        c = new Color(c.r * 0.50f, c.g * 0.66f, c.b * 0.42f, c.a);
                     }
                     cc[i] = c;
                 }
