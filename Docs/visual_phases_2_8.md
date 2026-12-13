@@ -79,7 +79,13 @@ was deleted — missing JSON now logs an error instead of inventing a circuit):
   hairpins like the real zigzag; `TrackGeometryReport` parity with Quirino).
   Theme `peaks` for full mountain horizon amplitude. Verified in-game:
   track builds, 1172 pines / 491 houses placed, clean drive log, minimap
-  texture passes (`MinimapVerify` now covers quirino + malico). Mountain
+  texture passes (`MinimapVerify` now covers quirino + malico). Satellite
+  check (Esri World Imagery, Malico 16.1573N 120.8267E): the real road is
+  near-empty mountain with one village cluster (~73 households) amid deeply
+  dissected brown/grey ridges — mountain tracks therefore use one summit
+  village cluster + sparse farm scatter (76 houses on Malico vs 491 before),
+  slope-based exposed-rock tint on ribbon/far-ground/ridge crests, and the
+  Quirino-OSM scenery streets are gated to Quirino only. Mountain
   shaping was later steepened from Street View analysis of the real pass
   (bench-cut slopes rising right beside the road, deep valley drop-offs,
   clouds at summit level): peaks theme now uses a tight 15 m road corridor,

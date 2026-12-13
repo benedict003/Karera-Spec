@@ -251,6 +251,8 @@ namespace KareraSpec
         // step anywhere on the map (see BaseGroundY).
         const float BaseCell = 16f;
         float[] _baseH;
+        float[] _baseNear; // per-cell distance to nearest road sample (build-time)
+        float[] _baseRock; // per-cell exposed-rock factor 0..1 (slope + distance fade)
         int _baseNX, _baseNZ;
         Vector3 _baseOrigin;
         readonly List<Material> _mats = new List<Material>();
@@ -312,7 +314,11 @@ namespace KareraSpec
             // banana plants, Philippine trees, roadside vegetation, landmarks,
             // street props, parked vehicles, scenery side streets) runs on ALL
             // maps so every track has the same roadside topology.
-            BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildPhilippineTrees(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal);
+            BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildPhilippineTrees(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def);
+            // Scenery side streets are Quirino OSM data at Quirino world coords —
+            // only draw them on Quirino (elsewhere they streak across unrelated
+            // terrain near the origin, visible as dark ribbons on the hills).
+            if (def.id == "quirino") BuildSceneryRoads(def, pal);
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -465,6 +471,7 @@ namespace KareraSpec
             _baseNX = Mathf.CeilToInt((Profile.MaxX - Profile.MinX + margin * 2f) / BaseCell) + 1;
             _baseNZ = Mathf.CeilToInt((Profile.MaxZ - Profile.MinZ + margin * 2f) / BaseCell) + 1;
             _baseH = new float[_baseNX * _baseNZ];
+            _baseNear = new float[_baseNX * _baseNZ];
             // Road influence samples every ~12 m (elevation varies slowly).
             int stride = Mathf.Max(1, Mathf.RoundToInt(12f / Profile.Ds));
             int ns = (Profile.Count + stride - 1) / stride;
@@ -544,6 +551,23 @@ namespace KareraSpec
                         h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.45f), roadClampW);
                     }
                     _baseH[z * _baseNX + x] = h;
+                    _baseNear[z * _baseNX + x] = nearest;
+                }
+            }
+            // Exposed-rock factor per cell for the far-ground vertex tint:
+            // steep cells far from the road read as bare rock/earth (the real
+            // Malico ridges are heavily dissected with brown-grey exposed
+            // slopes), fading out near the road so the ribbon seam stays clean.
+            _baseRock = new float[_baseH.Length];
+            for (int z = 0; z < _baseNZ; z++)
+            {
+                for (int x = 0; x < _baseNX; x++)
+                {
+                    int idx = z * _baseNX + x;
+                    float slx = Mathf.Abs(_baseH[z * _baseNX + Mathf.Min(x + 1, _baseNX - 1)] - _baseH[z * _baseNX + Mathf.Max(x - 1, 0)]) / (2f * BaseCell);
+                    float slz = Mathf.Abs(_baseH[Mathf.Min(z + 1, _baseNZ - 1) * _baseNX + x] - _baseH[Mathf.Max(z - 1, 0) * _baseNX + x]) / (2f * BaseCell);
+                    float slope = Mathf.Max(slx, slz);
+                    _baseRock[idx] = SmoothStepEdge(0.3f, 0.65f, slope) * SmoothStepEdge(15f, 60f, _baseNear[idx]);
                 }
             }
         }
@@ -552,7 +576,9 @@ namespace KareraSpec
         {
             var verts = new List<Vector3>();
             var uvs = new List<Vector2>();
+            var cols = new List<Color>();
             var tris = new List<int>();
+            var rockTint = new Color(0.62f, 0.57f, 0.50f); // exposed rock/earth absolute tint (multiplied over the ground texture+material tint)
             for (int z = 0; z < _baseNZ; z++)
             {
                 float wz = _baseOrigin.z + z * BaseCell;
@@ -561,6 +587,8 @@ namespace KareraSpec
                     float wx = _baseOrigin.x + x * BaseCell;
                     verts.Add(new Vector3(wx, _baseH[z * _baseNX + x], wz));
                     uvs.Add(new Vector2(wx / 9f, wz / 9f)); // same 9 m tile as the ribbon
+                    float rf = _baseRock != null ? _baseRock[z * _baseNX + x] : 0f;
+                    cols.Add(Color.Lerp(Color.white, rockTint, rf));
                 }
             }
             for (int z = 0; z < _baseNZ - 1; z++)
@@ -577,6 +605,7 @@ namespace KareraSpec
             mesh.indexFormat = verts.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
+            mesh.colors = cols.ToArray();
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             var ground = new GameObject("Ground");
@@ -762,7 +791,13 @@ namespace KareraSpec
 
             // 1) Village frontages (Gundaway hub / Zamora / Burgos / Santo Domingo):
             //    dense alternating rows close to the kerb + a second row behind.
-            var clusters = new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
+            //    Mountain tracks (satellite-verified): the real road is mostly
+            //    empty — keep ONE village cluster around the summit/viewpoint
+            //    stretch (Malico village ~73 households) instead of three.
+            bool mountain = def.theme == "peaks";
+            var clusters = mountain
+                ? new[] { (0.08f, 0.26f) }
+                : new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
             foreach (var (f0, f1) in clusters)
             {
                 float s = f0 * L + 12f;
@@ -789,8 +824,12 @@ namespace KareraSpec
                 }
             }
 
-            // 2) Rural scatter along the whole lap (isolated farmhouses in the fields).
-            for (float s = 20f; s < L - 10f; s += 38f + R01() * 30f)
+            // 2) Rural scatter along the whole lap (isolated farmhouses in the
+            //    fields). Mountain roads stay near-empty (satellite: isolated
+            //    farms only), so the scatter step roughly triples there.
+            float scatterStep = mountain ? 125f : 38f;
+            float scatterVar = mountain ? 95f : 30f;
+            for (float s = 20f; s < L - 10f; s += scatterStep + R01() * scatterVar)
             {
                 if (R01() < 0.3f) continue;
                 float sw = Profile.Wrap(s);
@@ -805,7 +844,10 @@ namespace KareraSpec
             // 3) Scenery (non-playable) OSM side streets: houses fronting them,
             //    denser near the playable loop / village clusters, sparser far out.
             int sceneryPlaced = 0;
-            var sceneryAsset = Resources.Load<TextAsset>("Data/scenery_roads");
+            // Scenery side streets are Quirino OSM data — only front them with
+            // houses on Quirino itself (elsewhere they would scatter through
+            // unrelated mountain/interior terrain near the world origin).
+            var sceneryAsset = def.id == "quirino" ? Resources.Load<TextAsset>("Data/scenery_roads") : null;
             if (sceneryAsset != null)
             {
                 var data = JsonUtility.FromJson<SceneryRoadData>(sceneryAsset.text);
@@ -2844,6 +2886,8 @@ namespace KareraSpec
             var tris = new List<int>();
             Color topCol = Color.Lerp(Color.Lerp(pal.Ground(), pal.Fog(), 0.35f), pal.Fog(), 0.30f) * 0.85f;
             Color botCol = topCol * 0.5f;
+            // Rocky crests: high points of the ridge profile read bare rock.
+            Color rockFog = Color.Lerp(new Color(0.52f, 0.50f, 0.46f), pal.Fog(), 0.5f);
             float baseY = GroundBaseY - 80f;
             float maxTop = GroundBaseY;
             for (int i = 0; i <= seg; i++)
@@ -2857,7 +2901,7 @@ namespace KareraSpec
                 verts.Add(new Vector3(p.x, baseY, p.z));
                 cols.Add(botCol);
                 verts.Add(new Vector3(p.x, topY, p.z));
-                cols.Add(topCol);
+                cols.Add(Color.Lerp(topCol, rockFog, v * 0.55f));
             }
             for (int i = 0; i < seg; i++)
             {
@@ -2942,6 +2986,11 @@ namespace KareraSpec
                 variation *= Mathf.Lerp(contact * (1f - 0.22f * hollow), 1f, farT);
                 // Dirt shoulder tint near the kerb fading into the field.
                 float dirtF = edgeDist < 10f ? 0.35f : edgeDist < 14f ? 0.15f : 0f;
+                // Exposed-rock tint on steep faces (cut slopes beside mountain
+                // roads read bare rock/earth, not grass), faded out by farT so
+                // the far-ground seam (neutral white there) stays exact.
+                float slopeR = Mathf.Abs(BaseGroundY(f.Position + f.Right * (signedOff + 6f)) - BaseGroundY(f.Position + f.Right * (signedOff - 6f))) / 12f;
+                float rockF = SmoothStepEdge(0.3f, 0.65f, slopeR) * (1f - farT) * 0.85f;
                 if (useGroundTex)
                 {
                     // Texture carries the colour: vertex colours become neutral
@@ -2951,9 +3000,11 @@ namespace KareraSpec
                     float pr = Mathf.Lerp(0.94f + 0.09f * Mathf.Sin(s * 0.047f + signedOff * 0.17f), 1f, farT);
                     float pb = Mathf.Lerp(0.95f + 0.08f * Mathf.Sin(s * 0.031f - signedOff * 0.13f + 2.1f), 1f, farT);
                     var gc = new Color(variation * pr, variation, variation * pb);
+                    gc = Color.Lerp(gc, new Color(0.58f, 0.53f, 0.46f), rockF); // bare rock/earth on steep faces
                     return Color.Lerp(gc, new Color(0.74f, 0.62f, 0.48f), dirtF);
                 }
                 var c = baseGround * variation;
+                c = Color.Lerp(c, new Color(0.45f, 0.42f, 0.38f), rockF);
                 return Color.Lerp(c, dirt, dirtF);
             }
 
