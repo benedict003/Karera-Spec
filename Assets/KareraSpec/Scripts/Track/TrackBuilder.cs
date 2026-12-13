@@ -428,6 +428,7 @@ namespace KareraSpec
             void MarkCell(Vector3 p) => occupied.Add(CellKey(Mathf.RoundToInt(p.x / 9f), Mathf.RoundToInt(p.z / 9f)));
 
             int placed = 0;
+            Physics.SyncTransforms(); // house raycast grounding below needs current colliders
             // avoidPt/avoidBase: also keep the footprint clear of this point
             // (the centreline point of the road being fronted).
             bool PlaceHouse(Vector3 pos, float yawDeg, float targetH, Vector3 avoidPt, float avoidBase)
@@ -446,6 +447,11 @@ namespace KareraSpec
                 }
                 if (!CellFree(pos)) return false;
                 pos.y = GroundYAt(pos) - 0.25f;
+                // Definitive grounding: snap to the actual terrain mesh surface
+                // (analytic height can leave houses buried/floating where the
+                // ribbon mesh interpolation differs, esp. far scenery streets).
+                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var hit, 80f, ~0, QueryTriggerInteraction.Ignore))
+                    pos.y = hit.point.y - 0.25f;
                 var go = new GameObject("House");
                 go.transform.SetParent(group.transform, false);
                 go.transform.position = pos;
@@ -486,7 +492,7 @@ namespace KareraSpec
                     Vector3 pos = f.Position + f.Right * lat;
                     pos.y = TerrainHeightAt(f, lat, sw) - 0.25f;
                     PlaceHouse(pos, headingDeg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 14f, 4.8f + R01() * 2.8f, f.Position, f.HalfWidth);
-                    if (R01() < 0.4f)
+                    if (R01() < 0.5f)
                     {
                         float lat2 = side * (f.HalfWidth + 11f + R01() * 6f);
                         Vector3 pos2 = f.Position + f.Right * lat2 + f.ForwardXZ * (5f + R01() * 6f);
@@ -545,7 +551,7 @@ namespace KareraSpec
                             float sideSign = R01() < 0.5f ? -1f : 1f;
                             Vector3 cand = p + perp * (sideSign * (halfWs + 4.5f + R01() * 4f));
                             var (_, distToRoad) = NearestSample(cand, 3);
-                            float prob = distToRoad < 55f ? 0.8f : distToRoad < 130f ? 0.5f : 0.22f;
+                            float prob = distToRoad < 55f ? 0.9f : distToRoad < 130f ? 0.65f : 0.35f;
                             if (R01() > prob) continue;
                             cand.y = GroundYAt(cand) - 0.25f;
                             float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg + (sideSign > 0 ? -90f : 90f) + (R01() - 0.5f) * 16f;
@@ -763,6 +769,8 @@ namespace KareraSpec
                 Vector3 pos = f.Position + f.Right * lat;
                 pos = ClearBuilding(pos, boundR + 1.0f, out var bf2, out float bs2);
                 pos.y = TerrainHeightAt(bf2, Vector3.Dot(bf2.Right, pos - bf2.Position), bs2) - 0.3f;
+                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var thit, 80f, ~0, QueryTriggerInteraction.Ignore))
+                    pos.y = thit.point.y - 0.3f;
                 var go = new GameObject("TownBuilding");
                 go.transform.SetParent(group.transform, false);
                 go.transform.position = pos;
@@ -896,6 +904,8 @@ namespace KareraSpec
                     pos += away.normalized * (need - dist);
                 }
                 pos.y = GroundYScenery(pos) - 0.15f;
+                if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var legit, 80f, ~0, QueryTriggerInteraction.Ignore))
+                    pos.y = legit.point.y - 0.15f;
                 float yaw = Mathf.Atan2(roadPt.x - pos.x, roadPt.z - pos.z) * Mathf.Rad2Deg + (R01() - 0.5f) * 16f;
                 var go = new GameObject($"GasStation_{stationName}");
                 go.transform.SetParent(group.transform, false);

@@ -14,11 +14,11 @@ namespace KareraSpec
     /// </summary>
     public class PropCuller : MonoBehaviour
     {
-        // Fog runs 220-950 m; props beyond ~360 m are heavily fog-faded, so
-        // hiding there is seamless while keeping the visible set (and physics
-        // callbacks) limited to what the camera can actually see.
-        const float HideDist = 360f;
-        const float ShowDist = 260f;
+        // Fog runs 220-950 m. Hide beyond 520 m (fog ~41% there — distant
+        // silhouettes like scenery-road houses stay visible from the playable
+        // road), show within 380 m. Hysteresis prevents flicker at the boundary.
+        const float HideDist = 520f;
+        const float ShowDist = 380f;
         const float HideDistSq = HideDist * HideDist;
         const float ShowDistSq = ShowDist * ShowDist;
 
