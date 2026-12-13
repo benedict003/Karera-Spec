@@ -41,17 +41,24 @@ namespace KareraSpec
             }
         }
 
+        static Font s_font;
+        static bool s_fontTried;
+
         void OnGUI()
         {
             if (!showOverlay || controller == null) return;
-            var f = Resources.Load<Font>("Fonts/Inter-Regular");
+            if (!s_fontTried) { s_fontTried = true; s_font = Resources.Load<Font>("Fonts/Inter-Regular"); }
             Font prev = GUI.skin.font;
-            if (f != null) GUI.skin.font = f;
-            var style = new GUIStyle(GUI.skin.label) { fontSize = 14 };
+            if (s_font != null) GUI.skin.font = s_font;
+            // Phase 8: sit BELOW the TopLeft lap/position panel (y 24..150 at
+            // 1080p reference) instead of overlapping it, and scale with the
+            // actual screen height so small windows stay readable.
+            float sc = Mathf.Clamp(Screen.height / 1080f, 0.6f, 1.15f);
+            var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Mathf.RoundToInt(14 * sc)) };
             style.normal.textColor = Color.white;
             style.richText = false;
-            GUI.Box(new Rect(10, 110, 450, 330), "");
-            GUI.Label(new Rect(18, 118, 434, 314), controller.BuildTelemetryText(), style);
+            GUI.Box(new Rect(10 * sc, 160 * sc, 450 * sc, 300 * sc), "");
+            GUI.Label(new Rect(18 * sc, 168 * sc, 434 * sc, 284 * sc), controller.BuildTelemetryText(), style);
             GUI.skin.font = prev;
         }
 

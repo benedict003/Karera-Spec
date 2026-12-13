@@ -583,7 +583,7 @@ namespace KareraSpec
             if (_groundTex != null)
             {
                 _groundTex.wrapMode = TextureWrapMode.Repeat;
-                _groundTex.anisoLevel = 4;
+                _groundTex.anisoLevel = 8; // Phase 8: sharper at grazing angles
             }
             return _groundTex;
         }
@@ -1360,7 +1360,7 @@ namespace KareraSpec
                     // Dense verge band just beyond the kerb.
                     for (float s = 1f; s < L; s += 1.1f + R01() * 0.7f)
                     {
-                        if (R01() < 0.30f) continue;
+                        if (R01() < 0.18f) continue;
                         var f0 = Profile.FrameAt(Profile.Wrap(s));
                         float side = R01() < 0.5f ? -1f : 1f;
                         float latAbs = f0.HalfWidth * 1.18f + 0.25f + Mathf.Pow(R01(), 1.6f) * 4.2f;
@@ -1382,7 +1382,7 @@ namespace KareraSpec
                     {
                         int ci = kv.Key;
                         var centre = Profile.FrameAt(Profile.Wrap(ci * chunkLen + chunkLen * 0.5f)).Position;
-                        var gv = new List<Vector3>(); var guv = new List<Vector2>(); var gt = new List<int>();
+                        var gv = new List<Vector3>(); var guv = new List<Vector2>(); var gt = new List<int>(); var gcol = new List<Color>();
                         foreach (var (v, pos, yaw, sc) in kv.Value)
                         {
                             var part = v.Parts[0];
@@ -1392,10 +1392,20 @@ namespace KareraSpec
                             int b = gv.Count;
                             var sv = src.vertices;
                             var suv = src.uv;
+                            // Phase 8 per-instance tint (brightness + green<->yellow
+                            // hue) in RGB; alpha = blade-height fraction for the
+                            // Lite shader's wind sway weight.
+                            float tb = 0.82f + R01() * 0.38f;
+                            float th = R01();
+                            float srcH = Mathf.Max(v.Size.y, 0.05f);
+                            var tint = new Color(tb * (0.92f + 0.16f * th), tb, tb * (1.05f - 0.18f * th), 1f);
                             for (int vi = 0; vi < sv.Length; vi++)
                             {
                                 gv.Add(mtx.MultiplyPoint3x4(sv[vi]));
                                 guv.Add(suv != null && suv.Length == sv.Length ? suv[vi] : Vector2.zero);
+                                var tc = tint;
+                                tc.a = Mathf.Clamp01(sv[vi].y / srcH);
+                                gcol.Add(tc);
                             }
                             var idx = src.GetIndices(0);
                             if (idx == null || idx.Length == 0) idx = src.triangles;
@@ -1408,6 +1418,7 @@ namespace KareraSpec
                         var gm = new Mesh { name = $"GrassChunk{ci}" };
                         gm.vertices = gv.ToArray();
                         gm.uv = guv.ToArray();
+                        gm.colors = gcol.ToArray();
                         gm.triangles = gt.ToArray();
                         gm.RecalculateNormals();
                         var ggo = new GameObject($"GrassChunk{ci}");
@@ -2909,7 +2920,11 @@ namespace KareraSpec
                 {
                     // Texture carries the colour: vertex colours become neutral
                     // variation (dirt-brown near the kerb), tint comes from material.
-                    var gc = new Color(variation, variation, variation);
+                    // Phase 8: chromatic patch variation (warm/cool drift) that
+                    // converges to neutral with farT so the seam stays invisible.
+                    float pr = Mathf.Lerp(0.94f + 0.09f * Mathf.Sin(s * 0.047f + signedOff * 0.17f), 1f, farT);
+                    float pb = Mathf.Lerp(0.95f + 0.08f * Mathf.Sin(s * 0.031f - signedOff * 0.13f + 2.1f), 1f, farT);
+                    var gc = new Color(variation * pr, variation, variation * pb);
                     return Color.Lerp(gc, new Color(0.74f, 0.62f, 0.48f), dirtF);
                 }
                 var c = baseGround * variation;

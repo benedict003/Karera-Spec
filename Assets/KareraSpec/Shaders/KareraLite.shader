@@ -10,6 +10,7 @@ Shader "Karera/Lite"
         _Color ("Color", Color) = (1,1,1,1)
         _MainTex ("Map", 2D) = "white" {}
         _Cull ("Cull", Float) = 2
+        _WindStrength ("Wind Strength", Float) = 0
     }
     SubShader
     {
@@ -34,6 +35,7 @@ Shader "Karera/Lite"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Color;
                 float4 _MainTex_ST;
+                float _WindStrength;
             CBUFFER_END
 
             TEXTURE2D(_MainTex);
@@ -67,6 +69,19 @@ Shader "Karera/Lite"
 
                 VertexPositionInputs positionInputs = GetVertexPositionInputs(v.positionOS.xyz);
                 VertexNormalInputs normalInputs = GetVertexNormalInputs(v.normalOS);
+
+                // Wind sway (Phase 8): only materials that opt in via
+                // _WindStrength>0 (grass pack). Weight = vertex colour alpha
+                // (blade-height fraction baked at build). Grass chunk GOs are
+                // unrotated, so object-space offset equals world offset.
+                // ShadowCaster does not sway (grass casts no shadows).
+                float windW = v.color.a;
+                if (_WindStrength > 0.001f && windW > 0.001f)
+                {
+                    float ph = _Time.y * 1.9f + positionInputs.positionWS.x * 0.33f + positionInputs.positionWS.z * 0.27f;
+                    float sway = sin(ph) * _WindStrength * windW * windW;
+                    positionInputs.positionCS = TransformWorldToHClip(positionInputs.positionWS + float3(sway, sway * 0.35f, sway * 0.45f));
+                }
 
                 o.positionCS = positionInputs.positionCS;
                 o.normalWS = normalInputs.normalWS;

@@ -136,6 +136,7 @@ namespace KareraSpec
             _mat.name = "GrassPackMat";
             if (tex != null) MatUtil.SetMainTex(_mat, tex);
             if (_mat.HasProperty("_Cull")) _mat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            if (_mat.HasProperty("_WindStrength")) _mat.SetFloat("_WindStrength", 0.055f); // Phase 8 sway
             _mat.enableInstancing = true;
             return _mat;
         }
