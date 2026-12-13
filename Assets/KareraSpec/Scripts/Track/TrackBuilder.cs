@@ -256,6 +256,7 @@ namespace KareraSpec
         readonly List<Material> _mats = new List<Material>();
         readonly List<Transform> _houseRoots = new List<Transform>();
         readonly List<ReflectionProbe> _reflectionProbes = new List<ReflectionProbe>();
+        float _horizonAmp = 1f; // Phase 4 far-hill/ridge amplitude by theme
         readonly HashSet<string> _propSizeLogged = new HashSet<string>();
 
         Material Mat(Color c, bool doubleSided = false)
@@ -271,6 +272,7 @@ namespace KareraSpec
         public TrackProfile BuildTrack(TrackDef def)
         {
             Profile = TrackProfile.Build(def);
+            _horizonAmp = def.theme == "canyon" ? 1.2f : def.theme == "peaks" ? 1.45f : def.theme == "coast" ? 0.8f : 0.85f;
             BuildBaseGroundGrid();
             if (Root != null) Destroy(Root);
             foreach (var m in _mats) if (m != null) Destroy(m);
@@ -279,6 +281,7 @@ namespace KareraSpec
             Root.transform.SetParent(transform, false);
             var pal = def.palette ?? new PaletteDef();
             BuildGround(def, pal);
+            BuildHorizonRidge(def, pal);
             BuildRoad(pal);
             BuildKerbsAndLines(pal);
             BuildTerrain(def, pal);
@@ -438,7 +441,7 @@ namespace KareraSpec
         // near the road (cut/fill) and fades out over a few hundred metres.
         void BuildBaseGroundGrid()
         {
-            const float margin = 300f;
+            const float margin = 550f; // Phase 4: room for horizon hills to rise
             _baseOrigin = new Vector3(Profile.MinX - margin, 0f, Profile.MinZ - margin);
             _baseNX = Mathf.CeilToInt((Profile.MaxX - Profile.MinX + margin * 2f) / BaseCell) + 1;
             _baseNZ = Mathf.CeilToInt((Profile.MaxZ - Profile.MinZ + margin * 2f) / BaseCell) + 1;
@@ -464,10 +467,6 @@ namespace KareraSpec
                 for (int x = 0; x < _baseNX; x++)
                 {
                     float wx = _baseOrigin.x + x * BaseCell;
-                    // Rolling base landscape (long wavelengths: 300-750 m).
-                    float roll = Mathf.Sin(wx * 0.011f + 1.3f) * Mathf.Sin(wz * 0.0083f - 0.7f) * 1.6f
-                               + Mathf.Sin(wx * 0.021f - 0.4f) * 0.8f
-                               + Mathf.Sin(wz * 0.017f + 2.0f) * 0.7f;
                     float wsum = 0f, ysum = 0f, bestD2 = float.MaxValue, bestHw = 0f, minSurf = float.MaxValue;
                     for (int i = 0; i < ns; i++)
                     {
@@ -494,6 +493,20 @@ namespace KareraSpec
                     // Full road height within 80 m of the road, fading to the
                     // rolling base by 260 m (smooth, no crease).
                     float infl = 1f - SmoothStepEdge(80f, 260f, nearest);
+                    // Rolling base landscape (long wavelengths: 300-750 m),
+                    // plus Phase 4 horizon hills: large swells that ramp up
+                    // with distance from the road (zero inside the road
+                    // influence zone, full beyond ~850 m) so the far ground
+                    // rises into a hill horizon instead of a flat plane.
+                    // Positive-only (peaks, never pits), theme-scaled.
+                    float roll = Mathf.Sin(wx * 0.011f + 1.3f) * Mathf.Sin(wz * 0.0083f - 0.7f) * 1.6f
+                               + Mathf.Sin(wx * 0.021f - 0.4f) * 0.8f
+                               + Mathf.Sin(wz * 0.017f + 2.0f) * 0.7f;
+                    float hillAmp = SmoothStepEdge(240f, 700f, nearest) * _horizonAmp;
+                    float hillWave = Mathf.Sin(wx * 0.0042f + 1.7f) * Mathf.Sin(wz * 0.0036f - 0.6f) * 0.6f
+                                   + Mathf.Sin((wx + wz) * 0.0021f - 0.3f) * 0.4f;
+                    float hillPos = Mathf.Max(0f, hillWave);
+                    roll += hillPos * hillPos * 105f * hillAmp;
                     float h = Mathf.Lerp(baseY + roll, roadY, infl);
                     // Safety: under/next to the asphalt the ground must stay
                     // below the lowest nearby road surface (never poke through
@@ -2773,6 +2786,63 @@ namespace KareraSpec
                 result = Mathf.Min(result, Mathf.Lerp(y, Mathf.Min(y, surf - 0.22f), w));
             }
             return result;
+        }
+
+        // Phase 4 distant ridge ring: silhouette hills beyond the far-ground
+        // grid so every direction ends in a hazy ridge line instead of flat
+        // green running into the fog. Two rows (base buried below ground,
+        // top at the ridge profile); vertex colours pre-blend toward the fog
+        // colour and the Lite shader's distance fog (now ending at 1500 m)
+        // does the rest. Display-only: no collider, no shadows.
+        void BuildHorizonRidge(TrackDef def, PaletteDef pal)
+        {
+            float cx = (Profile.MinX + Profile.MaxX) * 0.5f;
+            float cz = (Profile.MinZ + Profile.MaxZ) * 0.5f;
+            float dx = Profile.MaxX - Profile.MinX, dz = Profile.MaxZ - Profile.MinZ;
+            float radius = 0.5f * Mathf.Sqrt(dx * dx + dz * dz) + 850f;
+            const int seg = 180;
+            float seed = (def.propSeed % 628) * 0.01f;
+            var verts = new List<Vector3>();
+            var cols = new List<Color>();
+            var tris = new List<int>();
+            Color topCol = Color.Lerp(Color.Lerp(pal.Ground(), pal.Fog(), 0.35f), pal.Fog(), 0.30f) * 0.85f;
+            Color botCol = topCol * 0.5f;
+            float baseY = GroundBaseY - 80f;
+            float maxTop = GroundBaseY;
+            for (int i = 0; i <= seg; i++)
+            {
+                float th = i / (float)seg * Mathf.PI * 2f;
+                float v = 0.45f + 0.30f * Mathf.Sin(th * 3f + seed) + 0.25f * Mathf.Sin(th * 7f + seed * 1.7f) + 0.15f * Mathf.Sin(th * 13f + seed * 2.3f);
+                v = Mathf.Clamp(v, 0.10f, 1f);
+                float topY = GroundBaseY + v * (120f * _horizonAmp);
+                if (topY > maxTop) maxTop = topY;
+                var p = new Vector3(cx + Mathf.Cos(th) * radius, 0f, cz + Mathf.Sin(th) * radius);
+                verts.Add(new Vector3(p.x, baseY, p.z));
+                cols.Add(botCol);
+                verts.Add(new Vector3(p.x, topY, p.z));
+                cols.Add(topCol);
+            }
+            for (int i = 0; i < seg; i++)
+            {
+                int b0 = i * 2, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;
+                tris.Add(b0); tris.Add(b1); tris.Add(t1);
+                tris.Add(b0); tris.Add(t1); tris.Add(t0);
+            }
+            var mesh = new Mesh { name = "HorizonRidge" };
+            mesh.SetVertices(verts);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            var go = new GameObject("HorizonRidge");
+            go.transform.SetParent(Root.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var rend = go.AddComponent<MeshRenderer>();
+            rend.sharedMaterial = Mat(Color.white, true);
+            rend.shadowCastingMode = ShadowCastingMode.Off;
+            rend.receiveShadows = false;
+            rend.lightProbeUsage = LightProbeUsage.Off;
+            rend.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            Debug.Log($"TrackBuilder: horizon ridge radius={radius:0} maxTop={maxTop:0} amp={_horizonAmp}");
         }
 
         void BuildTerrain(TrackDef def, PaletteDef pal)

@@ -12,6 +12,8 @@ Shader "Karera/SkyClouds"
         _CloudColor ("Cloud Color", Color) = (1, 1, 1, 1)
         _Coverage ("Cloud Coverage", Range(0, 1)) = 0.60
         _CloudScale ("Cloud Scale", Float) = 0.95
+        _HazeColor ("Haze Color", Color) = (0.78, 0.84, 0.86, 1)
+        _HazeStrength ("Haze Strength", Range(0, 1)) = 0.35
     }
     SubShader
     {
@@ -34,6 +36,8 @@ Shader "Karera/SkyClouds"
             float4 _CloudColor;
             float _Coverage;
             float _CloudScale;
+            float4 _HazeColor;
+            float _HazeStrength;
 
             struct Attributes { float4 positionOS : POSITION; };
             struct Varyings { float4 positionCS : SV_POSITION; float3 dir : TEXCOORD0; };
@@ -102,6 +106,11 @@ Shader "Karera/SkyClouds"
                     float3 cloudCol = _CloudColor.rgb * (0.82 + 0.30 * n + 0.30 * pow(sdAmt, 3.0));
                     col = lerp(col, cloudCol, cover * horizonFade * 0.96);
                 }
+                // Phase 4 haze band: extra fog-coloured veil hugging the
+                // horizon (per-palette strength) so ridges and far ground
+                // melt into the sky instead of ending at a hard line.
+                float hazeBand = exp(-max(dir.y, 0.0) * 9.0);
+                col = lerp(col, _HazeColor.rgb, hazeBand * _HazeStrength * 0.85);
                 col = lerp(_Horizon.rgb * 0.94, col, smoothstep(-0.08, 0.015, dir.y));
                 return float4(col, 1.0);
             }

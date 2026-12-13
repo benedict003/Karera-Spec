@@ -9,10 +9,12 @@ Shader "Karera/Lite"
     {
         _Color ("Color", Color) = (1,1,1,1)
         _MainTex ("Map", 2D) = "white" {}
+        _Cull ("Cull", Float) = 2
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" "RenderPipeline"="UniversalPipeline" }
+        Cull [_Cull]
         Pass
         {
             Name "ForwardLite"

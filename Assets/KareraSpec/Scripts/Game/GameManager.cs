@@ -493,7 +493,7 @@ namespace KareraSpec
                 RenderSettings.fogMode = FogMode.Linear;
                 RenderSettings.fogColor = pal.Fog();
                 RenderSettings.fogStartDistance = 220f;
-                RenderSettings.fogEndDistance = 950f;
+                RenderSettings.fogEndDistance = 1500f; // Phase 4: lets the horizon ridge read through haze
                 // Phase 2: gradient (trilight) ambient + warm sun from the
                 // track palette (was: flat ambient + white sun).
                 KareraLighting.ApplyAmbient(pal, AmbientIntensity);
@@ -513,6 +513,10 @@ namespace KareraSpec
                     skyMat.SetVector("_SunDir", sunDir.normalized);
                     skyMat.SetFloat("_Coverage", 0.60f);
                     skyMat.SetFloat("_CloudScale", 0.95f);
+                    // Phase 4 haze band (per-theme strength; colour = fog).
+                    skyMat.SetColor("_HazeColor", pal.Fog());
+                    string theme = def.theme ?? "";
+                    skyMat.SetFloat("_HazeStrength", theme == "canyon" ? 0.5f : theme == "coast" ? 0.35f : theme == "peaks" ? 0.3f : 0.4f);
                     RenderSettings.skybox = skyMat;
                     // Sky dome mesh parented to the camera (URP 17.x does not reliably
                     // draw custom skybox passes from RenderSettings.skybox; a forward
