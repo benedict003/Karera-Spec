@@ -42,3 +42,23 @@ new code, tunables as public fields. Vehicle physics untouched throughout.
 5. `EnsureComponents` adds components during the controller's `Awake`, before
    `CarVisualFactory` wires fields like `exhaustTips` — effects must lazy-init
    (Start/retry), not assume wiring in Awake.
+
+## Post-audit fixes (swarm verification + final QA, 2026-12-13)
+
+- `Flame.mat` additive repair (`b17a930`): blend props are Float-typed;
+  `SetInt` silently no-ops. Verified in player log (`srcBlend=5 dstBlend=1`).
+  The Editor particles GUI rewrites `_DstBlend` in memory on load — player
+  builds are unaffected.
+- Sky dome counter-rotation (`0d8dd94`): clouds were glued to the camera.
+  Alignment now runs in `SkyDomeAligner` (`[DefaultExecutionOrder(100)]`, on
+  the dome) so it always counters the final camera rotation incl. shake —
+  a GameManager `LateUpdate` could lag one frame behind the chase cam.
+- Final QA bug fixes: skid emit anchor (slow slides starved / fast slides
+  grew unbounded quads — anchor now advances on emit, follows only when
+  gripping); flame `sharedMaterial` (no per-emitter clone leak) + owned
+  fallback clone destroyed in `OnDestroy`; sky material reused across races
+  (destroyed in `OnDestroy`), dome deactivated + skybox cleared in
+  menu/garage; post `VolumeProfile` reused instead of orphaned; camera far
+  plane 1000→4000 m so the Phase-4 ridge ring isn't clipped; rock FBX
+  `isReadable=1` so rock `MeshCollider`s build (878 log-spam lines → 0).
+  Final player log: 208 lines, 0 exceptions, 0 warnings.

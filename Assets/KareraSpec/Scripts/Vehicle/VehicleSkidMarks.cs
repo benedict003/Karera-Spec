@@ -164,25 +164,34 @@ namespace KareraSpec
                     ? controller.WheelSurfaces[i] : SurfaceType.DryAsphalt;
                 float effective = intensity * SurfaceFactor(surf);
 
-                bool emitted = false;
-                if (_hasLast[i] && effective > 0.02f)
+                if (!_hasLast[i])
                 {
+                    _lastPos[i] = hit.point;
+                    _lastNormal[i] = hit.normal;
+                    _hasLast[i] = true;
+                }
+                else if (effective <= 0.02f)
+                {
+                    // Gripping (or no-mark surface): anchor follows the contact
+                    // point so no mark ever stretches across a non-slip gap.
+                    _lastPos[i] = hit.point;
+                    _lastNormal[i] = hit.normal;
+                }
+                else
+                {
+                    // Slipping: anchor stays put until the step distance is
+                    // reached (slow slides accumulate instead of starving),
+                    // then advances to the current contact (fast slides emit
+                    // short sequential quads instead of one growing quad).
                     float d = Vector3.Distance(hit.point, _lastPos[i]);
                     if (d >= StepM)
                     {
                         var tint = (surf == SurfaceType.Dirt || surf == SurfaceType.Gravel)
                             ? new Color32(255, 214, 170, 255) : new Color32(255, 255, 255, 255);
                         EmitQuad(_lastPos[i], _lastNormal[i], hit.point, hit.normal, effective * MaxAlpha, tint);
-                        emitted = true;
+                        _lastPos[i] = hit.point;
+                        _lastNormal[i] = hit.normal;
                     }
-                }
-                // Anchor follows the contact point whenever we did not emit,
-                // so a mark never stretches across a non-slip gap.
-                if (!emitted)
-                {
-                    _lastPos[i] = hit.point;
-                    _lastNormal[i] = hit.normal;
-                    _hasLast[i] = true;
                 }
             }
 

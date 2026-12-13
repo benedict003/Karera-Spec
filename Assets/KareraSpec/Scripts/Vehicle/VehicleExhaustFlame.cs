@@ -18,8 +18,14 @@ namespace KareraSpec
 
         VehicleController _ctrl;
         ParticleSystem[] _systems;
+        Material _fallbackMat; // owned clone (Smoke fallback path), destroyed in OnDestroy
         bool _initFailed;
         float _intensity;
+
+        void OnDestroy()
+        {
+            if (_fallbackMat != null) Destroy(_fallbackMat);
+        }
         float _prevThrottle;
         float _popTimer;
 
@@ -42,15 +48,19 @@ namespace KareraSpec
                 var smoke = Resources.Load<Material>("Materials/Smoke");
                 if (smoke != null)
                 {
-                    flameMat = new Material(smoke) { name = "FlameFallback" };
-                    if (flameMat.HasProperty("_SrcBlend")) flameMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-                    if (flameMat.HasProperty("_DstBlend")) flameMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
+                    _fallbackMat = new Material(smoke) { name = "FlameFallback" };
+                    flameMat = _fallbackMat;
+                    if (flameMat.HasProperty("_SrcBlend")) flameMat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                    if (flameMat.HasProperty("_DstBlend")) flameMat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
+                    if (flameMat.HasProperty("_ZWrite")) flameMat.SetFloat("_ZWrite", 0f);
+                    flameMat.renderQueue = 3000;
                 }
             }
             if (flameMat == null) { Debug.LogWarning("VehicleExhaustFlame: no flame/smoke material found"); enabled = false; return; }
-            _initFailed = true;
+#if UNITY_EDITOR
             if (flameMat.HasProperty("_SrcBlend") && flameMat.HasProperty("_DstBlend"))
                 Debug.Log($"VehicleExhaustFlame: material={flameMat.name} srcBlend={flameMat.GetFloat("_SrcBlend")} dstBlend={flameMat.GetFloat("_DstBlend")} queue={flameMat.renderQueue}");
+#endif
 
             var grad = new Gradient();
             grad.SetKeys(
@@ -68,6 +78,7 @@ namespace KareraSpec
                 });
 
             _systems = new ParticleSystem[tips.Length];
+            int created = 0;
             for (int i = 0; i < tips.Length; i++)
             {
                 if (tips[i] == null) continue;
@@ -93,11 +104,16 @@ namespace KareraSpec
                 shape.angle = 18f;
                 shape.radius = 0.03f;
                 var rend = go.GetComponent<ParticleSystemRenderer>();
-                rend.material = flameMat;
+                rend.sharedMaterial = flameMat; // .material would clone per emitter and leak
                 rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 _systems[i] = ps;
+                created++;
                 ps.Play();
             }
+            // No tip was usable yet (array slots still null): stay retryable
+            // instead of latching a systems array full of nulls forever.
+            if (created == 0) _systems = null;
+            else _initFailed = true;
         }
 
         void Update()

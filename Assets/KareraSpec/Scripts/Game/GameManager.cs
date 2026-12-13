@@ -58,6 +58,7 @@ namespace KareraSpec
         ChaseCamera _chaseCam;
         Camera _cam;
         GameObject _skyDome; // camera-parented sky sphere (URP skybox pass ignores custom HLSL passes in 17.x)
+        Material _skyMat; // reused across races (destroyed in OnDestroy)
 
         State _state = State.Menu;
         State _stateBeforePause = State.Racing;
@@ -99,11 +100,18 @@ namespace KareraSpec
             if (GetComponent<FpsCounter>() == null) gameObject.AddComponent<FpsCounter>();
         }
 
+        void OnDestroy()
+        {
+            if (_skyMat != null) Destroy(_skyMat);
+            if (_postVolume != null && _postVolume.sharedProfile != null) Destroy(_postVolume.sharedProfile);
+        }
+
         void Start()
         {
             _cam = Camera.main;
             if (_cam != null)
             {
+                _cam.farClipPlane = 4000f; // Phase 4 ridge ring sits beyond the scene's 1000m far plane
                 _chaseCam = _cam.GetComponent<ChaseCamera>() ?? _cam.gameObject.AddComponent<ChaseCamera>();
                 SetupPostFx();
             }
@@ -156,10 +164,10 @@ namespace KareraSpec
             dome.localRotation = parent != null ? Quaternion.Inverse(parent.rotation) : Quaternion.identity;
         }
 
-        void LateUpdate()
-        {
-            if (_skyDome != null && _skyDome.activeInHierarchy) AlignSkyDome(_skyDome.transform);
-        }
+        // NOTE: dome alignment runs in SkyDomeAligner (execution order 100,
+        // attached to the dome) so it always counters the final camera
+        // rotation of the frame — a GameManager LateUpdate here could run
+        // before ChaseCamera.LateUpdate and lag one frame behind turns.
 
         void SetupPostFx()
         {
@@ -316,6 +324,8 @@ namespace KareraSpec
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
             RenderSettings.fog = false;
             KareraLighting.ApplyMenuAmbient(AmbientIntensity);
+            if (_skyDome != null) _skyDome.SetActive(false);
+            RenderSettings.skybox = null;
             KareraLighting.ApplySun(_sunLight, null, SunIntensity, SunWarmth);
             SetSky(new Color(0.32f, 0.45f, 0.58f));
             _ui.ShowPause(false);
@@ -335,6 +345,8 @@ namespace KareraSpec
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
             RenderSettings.fog = false;
             KareraLighting.ApplyMenuAmbient(AmbientIntensity);
+            if (_skyDome != null) _skyDome.SetActive(false);
+            RenderSettings.skybox = null;
             KareraLighting.ApplySun(_sunLight, null, SunIntensity, SunWarmth);
             SetSky(new Color(0.32f, 0.45f, 0.58f));
             _ui.ShowPause(false);
@@ -519,10 +531,11 @@ namespace KareraSpec
                 var skyShader = Shader.Find("Karera/SkyClouds");
                 if (skyShader != null)
                 {
-                    var skyMat = new Material(skyShader);
+                    if (_skyMat == null) _skyMat = new Material(skyShader);
+                    var skyMat = _skyMat;
                     skyMat.SetColor("_Zenith", pal.Sky());
                     skyMat.SetColor("_Horizon", pal.Fog());
-                    var sun = FindFirstObjectByType<Light>(FindObjectsInactive.Include);
+                    var sun = FindAnyObjectByType<Light>(FindObjectsInactive.Include);
                     Vector3 sunDir = sun != null && sun.type == LightType.Directional
                         ? -sun.transform.forward
                         : new Vector3(0.4f, 0.6f, 0.3f);
@@ -548,6 +561,7 @@ namespace KareraSpec
                         srend.receiveShadows = false;
                         srend.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
                         srend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                        if (_skyDome.GetComponent<SkyDomeAligner>() == null) _skyDome.AddComponent<SkyDomeAligner>();
                     }
                     _skyDome.GetComponent<MeshRenderer>().sharedMaterial = skyMat;
                     var camNow = _cam != null ? _cam : Camera.main;
@@ -557,8 +571,8 @@ namespace KareraSpec
                         _skyDome.transform.localPosition = Vector3.zero;
                         _skyDome.transform.localRotation = Quaternion.identity;
                         _skyDome.transform.localScale = Vector3.one * 400f;
+                        _skyDome.SetActive(true);
                     }
-                    _skyDome.SetActive(true);
                 }
                 else Debug.LogWarning("Skybox: Karera/SkyClouds shader NOT FOUND");
                 // Reflection cubemaps render once per race, after sky/fog/

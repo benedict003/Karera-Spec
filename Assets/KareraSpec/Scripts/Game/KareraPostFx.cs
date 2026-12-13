@@ -48,9 +48,10 @@ namespace KareraSpec
         /// runtime profile graded per params. Returns the Volume.</summary>
         public static Volume BuildVolume(GameObject host, GradeParams p)
         {
-            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            profile.name = "KareraPostProfile";
             var vol = host.GetComponent<Volume>() ?? host.AddComponent<Volume>();
+            // Reuse an existing runtime profile instead of orphaning it.
+            var profile = vol.sharedProfile ?? ScriptableObject.CreateInstance<VolumeProfile>();
+            profile.name = "KareraPostProfile";
             vol.sharedProfile = profile;
             vol.isGlobal = true;
             vol.weight = 1f;
