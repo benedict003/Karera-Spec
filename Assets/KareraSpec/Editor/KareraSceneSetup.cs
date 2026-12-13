@@ -129,43 +129,6 @@ namespace KareraSpec.Editor
             Debug.Log($"Smoke assets created: {matPath} (shader: {sh.name})");
         }
 
-        /// <summary>Baked additive flame material for VehicleExhaustFlame
-        /// (Phase 6), created like the smoke assets so the shader is included
-        /// in player builds. Safe to call repeatedly.</summary>
-        public static void EnsureFlameAssets()
-        {
-            const string matPath = "Assets/KareraSpec/Resources/Materials/Flame.mat";
-            EnsureSmokeAssets(); // ensures SoftCircle.asset exists
-            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/KareraSpec/Resources/Materials/SoftCircle.asset");
-            var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
-            if (mat == null)
-            {
-                var sh = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Particles/Standard Unlit");
-                if (sh == null) { Debug.LogWarning("Flame assets: particles unlit shader not found"); return; }
-                mat = new Material(sh) { name = "Flame" };
-                AssetDatabase.CreateAsset(mat, matPath);
-            }
-            if (tex != null)
-            {
-                mat.mainTexture = tex;
-                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
-            }
-            // Additive blending. NOTE: these are Float properties in
-            // ParticlesUnlit.shader — SetInt on them silently does nothing
-            // (the first generated asset shipped with opaque defaults).
-            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
-            if (mat.HasProperty("_SrcBlendAlpha")) mat.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            if (mat.HasProperty("_DstBlendAlpha")) mat.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
-            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
-            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 2f); // Additive surface (GUI syncs blends from this)
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            mat.renderQueue = 3000;
-            EditorUtility.SetDirty(mat);
-            AssetDatabase.SaveAssets();
-            Debug.Log($"Flame assets ensured: {matPath} (shader: {mat.shader.name}, blend additive, queue 3000)");
-        }
-
         /// <summary>Baked skid-mark material (Phase 7): Sprites/Default (vertex
         /// colour x colour, transparent, depth-write off, double-sided) with a
         /// near-black tint; per-quad alpha comes from mesh vertex colours.</summary>
@@ -190,7 +153,6 @@ namespace KareraSpec.Editor
         public static void BuildWindowsPlayer()
         {
             EnsureSmokeAssets();
-            EnsureFlameAssets();
             EnsureSkidAssets();
             const string scenePath = "Assets/Scenes/KareraSpec.unity";
             string outDir = System.IO.Path.Combine(Application.dataPath, "..", "Builds", "KareraSpec");

@@ -2000,7 +2000,7 @@ namespace KareraSpec
             // Only blue/cyan-dominant colours are flipped: the imported tree
             // leaf materials are (0.44, 0.90, 0.84) teal, while trunk tan is
             // untouched and genuinely blue props are never passed here.
-            if (!(c.b > c.g * 0.9f && c.b > c.r * 1.5f)) return m;
+            if (!(c.b > c.g * 0.85f && c.b > c.r * 1.15f)) return m; // widened: light-cyan variants (high r) also flip
             float lum = Mathf.Max(0.15f, c.grayscale);
             var green = new Color(Mathf.Clamp01(lum * 0.45f), Mathf.Clamp01(lum * 1.0f), Mathf.Clamp01(lum * 0.35f), c.a);
             var nm = new Material(m) { name = m.name + "_Green" };

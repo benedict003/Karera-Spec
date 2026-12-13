@@ -198,19 +198,17 @@ namespace KareraSpec
                 if (changed) r.sharedMaterials = mats;
             }
 
-            // Phase 6: tailpipes + flame anchors on the rear face (the FBX
-            // models export no exhaust node, so derive from final bounds).
+            // Stock exhaust anchor on the LEFT rear, matching the models' own
+            // baked exhaust tip (visible under the rear bumper): smoke only —
+            // no added pipe mesh and no flame. The FBX exports no exhaust node,
+            // so the anchor is derived from final bounds (left rear corner).
             {
-                var pipeMat = MatUtil.Create(new Color(0.25f, 0.25f, 0.27f), 0.8f, 0.5f);
-                pipeMat.name = "TailpipeMetal";
-                built.Materials.Add(pipeMat);
-                float rearZ = finalBounds.center.z - finalBounds.size.z * 0.5f - 0.02f;
+                float rearZ = finalBounds.center.z - finalBounds.size.z * 0.5f - 0.06f;
                 float tipX = finalBounds.size.x * 0.28f;
-                // Stock single exhaust: one tip on the right rear (not dual).
-                built.ExhaustTips = new[]
-                {
-                    AddTailpipe(root, new Vector3(tipX, 0.30f, rearZ), pipeMat, "ExhaustTip"),
-                };
+                var anchor = new GameObject("ExhaustTip");
+                anchor.transform.SetParent(root.transform, false);
+                anchor.transform.localPosition = new Vector3(-tipX, 0.28f, rearZ);
+                built.ExhaustTips = new[] { anchor.transform };
             }
 
             // Phase 5: FBX glass/tyre slots keep their imported shared
@@ -381,10 +379,11 @@ namespace KareraSpec
             Box(root, "HeadR", new Vector3(0.34f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.62f, L * 0.465f), lampMat);
             Box(root, "TailL", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(-W * 0.28f, 0.64f, -L * 0.465f), tailMat);
             Box(root, "TailR", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.64f, -L * 0.465f), tailMat);
-            // Stock single exhaust: one tip on the right rear (not dual).
+            // Stock single exhaust on the LEFT rear (matches the FBX models'
+            // own tip side); smoke only, no flame.
             built.ExhaustTips = new[]
             {
-                AddTailpipe(root, new Vector3(0.5f, 0.30f, -L * 0.47f), darkMat, "ExhaustTip"),
+                AddTailpipe(root, new Vector3(-0.5f, 0.30f, -L * 0.47f), darkMat, "ExhaustTip"),
             };
             if (def.profile == "muscle" || def.profile == "drift" || def.profile == "road" || def.rarity == "Legendary" || def.rarity == "Icon")
             {

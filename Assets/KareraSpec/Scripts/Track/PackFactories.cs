@@ -280,6 +280,44 @@ namespace KareraSpec
             return _mangoBarkMat;
         }
 
+        // Vertex-colour repair for the palm/acacia exports: their baked vertex
+        // colours come in cyan-teal (palm fronds) and washed-pale (acacia
+        // canopy, pale trunks). Clone each part mesh (never mutate the prefab
+        // asset) and remap: cyan-dominant -> saturated green at the same
+        // luminance; pale low-saturation -> deepened warm olive/brown.
+        static void RecolourVariant(PineVariant v)
+        {
+            if (v == null) return;
+            foreach (var part in v.Parts)
+            {
+                if (part.Mesh == null) continue;
+                var cols = part.Mesh.colors;
+                if (cols == null || cols.Length != part.Mesh.vertexCount) continue;
+                var clone = UnityEngine.Object.Instantiate(part.Mesh);
+                var cc = clone.colors;
+                for (int i = 0; i < cc.Length; i++)
+                {
+                    var c = cc[i];
+                    float lum = c.grayscale;
+                    float mx = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+                    float mn = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
+                    float sat = mx > 0.001f ? (mx - mn) / mx : 0f;
+                    if (c.b > c.g * 0.85f && c.b > c.r * 1.1f && c.g > 0.25f)
+                    {
+                        float l = Mathf.Max(lum, 0.12f);
+                        c = new Color(l * 0.38f, l * 1.05f, l * 0.30f, c.a);
+                    }
+                    else if (lum > 0.55f && sat < 0.45f)
+                    {
+                        c = new Color(c.r * 0.62f, c.g * 0.78f, c.b * 0.55f, c.a);
+                    }
+                    cc[i] = c;
+                }
+                clone.colors = cc;
+                part.Mesh = clone;
+            }
+        }
+
         static Material VcLiteMat()
         {
             if (_vcLiteMat == null) _vcLiteMat = MatUtil.CreateLite(Color.white);
@@ -319,6 +357,7 @@ namespace KareraSpec
             if (_byName.TryGetValue("acacia", out var v)) return v;
             var prefab = Resources.Load<GameObject>("Models/TreesPack/acacia_tree");
             v = PackVariantUtil.FromPrefab(prefab, new[] { VcLiteMat() });
+            RecolourVariant(v);
             if (v == null) Debug.LogWarning("TreePackFactory: acacia missing");
             else Debug.Log($"TreePack acacia: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
             _byName["acacia"] = v;
@@ -331,6 +370,7 @@ namespace KareraSpec
             if (_byName.TryGetValue("palm", out var v)) return v;
             var prefab = Resources.Load<GameObject>("Models/TreesPack/palm_tree");
             v = PackVariantUtil.FromPrefab(prefab, new[] { VcLiteMat() });
+            RecolourVariant(v);
             if (v == null) Debug.LogWarning("TreePackFactory: palm missing");
             else Debug.Log($"TreePack palm: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
             _byName["palm"] = v;

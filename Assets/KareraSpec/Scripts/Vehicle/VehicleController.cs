@@ -124,7 +124,7 @@ namespace KareraSpec
             if (_powertrain == null) _powertrain = GetComponent<VehiclePowertrain>() ?? gameObject.AddComponent<VehiclePowertrain>();
             if (GetComponent<VehicleTelemetry>() == null) gameObject.AddComponent<VehicleTelemetry>();
             if (GetComponent<VehicleSmoke>() == null) gameObject.AddComponent<VehicleSmoke>();
-            if (GetComponent<VehicleExhaustFlame>() == null) gameObject.AddComponent<VehicleExhaustFlame>();
+            if (GetComponent<VehicleExhaustSmoke>() == null) gameObject.AddComponent<VehicleExhaustSmoke>();
             if (GetComponent<VehicleSkidMarks>() == null) gameObject.AddComponent<VehicleSkidMarks>();
             if (_impactFx == null) _impactFx = GetComponent<VehicleImpactFX>() ?? gameObject.AddComponent<VehicleImpactFX>();
         }
