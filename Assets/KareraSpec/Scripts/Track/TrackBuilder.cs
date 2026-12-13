@@ -255,6 +255,7 @@ namespace KareraSpec
         Vector3 _baseOrigin;
         readonly List<Material> _mats = new List<Material>();
         readonly List<Transform> _houseRoots = new List<Transform>();
+        readonly List<ReflectionProbe> _reflectionProbes = new List<ReflectionProbe>();
         readonly HashSet<string> _propSizeLogged = new HashSet<string>();
 
         Material Mat(Color c, bool doubleSided = false)
@@ -298,8 +299,74 @@ namespace KareraSpec
             foreach (var r in Root.GetComponentsInChildren<RockPush>(true))
                 culler.Register(r.transform);
             foreach (var h in _houseRoots) culler.Register(h);
+            // Phase 2 probes: light-probe lattice along the centreline plus
+            // reflection cubemaps (rendered once per race by GameManager
+            // after sky/fog/ambient are set; see RenderReflectionProbes).
+            BuildLightingProbes();
             Debug.Log($"TrackBuilder: {def.id} length={Profile.Length:0} m samples={Profile.Count}");
             return Profile;
+        }
+
+        // Phase 2 probes. Tracks are built at runtime, so real baked
+        // lightmaps are not viable; instead: a light-probe lattice every
+        // 60 m along the centreline (per-object SH for the moving cars,
+        // fed by the trilight ambient until an editor bake exists) and
+        // three reflection cubemaps rendered ONCE per race (128^2 on weak
+        // GPUs, 256^2 otherwise) so URP Lit paint/props pick up sky+ground
+        // reflections instead of looking matte. No per-frame probe cost.
+        void BuildLightingProbes()
+        {
+            _reflectionProbes.Clear();
+            // Light-probe lattice: probePositions has no runtime setter in
+            // Unity 6 (Editor-only), so the lattice is created in Editor
+            // builds as the foundation for a future bake. Player builds rely
+            // on the trilight ambient SH plus the reflection probes below.
+            int lightCount = 0;
+#if UNITY_EDITOR
+            var lpgGo = new GameObject("LightProbes");
+            lpgGo.transform.SetParent(Root.transform, false);
+            var lpg = lpgGo.AddComponent<LightProbeGroup>();
+            var positions = new List<Vector3>();
+            for (float s = 0f; s < Profile.Length; s += 60f)
+                positions.Add(Profile.FrameAt(s).Position + Vector3.up * 3f);
+            if (positions.Count > 0) lpg.probePositions = positions.ToArray();
+            lightCount = positions.Count;
+#endif
+
+            bool weakGpu = SystemInfo.graphicsMemorySize < 2500;
+            float[] fracs = { 0.2f, 0.5f, 0.8f };
+            for (int i = 0; i < fracs.Length; i++)
+            {
+                var go = new GameObject($"ReflectionProbe{i + 1}");
+                go.transform.SetParent(Root.transform, false);
+                go.transform.position = Profile.FrameAt(fracs[i] * Profile.Length).Position + Vector3.up * 4f;
+                var rp = go.AddComponent<ReflectionProbe>();
+                rp.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
+                rp.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.ViaScripting; // OnDemand equivalent
+                rp.resolution = weakGpu ? 128 : 256;
+                rp.clearFlags = UnityEngine.Rendering.ReflectionProbeClearFlags.Skybox;
+                rp.nearClipPlane = 0.5f;
+                rp.farClipPlane = 220f; // at the fog start; enough for local reflections
+                rp.boxProjection = false;
+                rp.blendDistance = 600f;
+                rp.importance = i + 1;
+                _reflectionProbes.Add(rp);
+            }
+            Debug.Log($"TrackBuilder: lighting probes light={lightCount} reflection={_reflectionProbes.Count} res={(weakGpu ? 128 : 256)}");
+        }
+
+        /// <summary>Render the reflection cubemaps once (called by GameManager
+        /// after sky/fog/ambient are applied). No-op in edit-mode builds so
+        /// headless verification never triggers a cubemap render.</summary>
+        public void RenderReflectionProbes()
+        {
+            if (!Application.isPlaying) return;
+            foreach (var rp in _reflectionProbes)
+            {
+                if (rp == null) continue;
+                try { rp.RenderProbe(); }
+                catch (System.Exception e) { Debug.LogWarning($"TrackBuilder: reflection probe render failed: {e.Message}"); }
+            }
         }
 
         Vector3 P(TrackFrame f, float offsetTimesHw, float yOff)
@@ -2745,7 +2812,7 @@ namespace KareraSpec
                 p.y -= 0.06f * (1f - Mathf.Clamp01(dB / 2.5f));
                 return p;
             }
-            Color ColAt(float signedOff, float s, float edge, float reach)
+            Color ColAt(TrackFrame f, float signedOff, float s, float edge, float reach)
             {
                 float edgeDist = Mathf.Abs(signedOff);
                 float variation = 0.82f + 0.18f * (0.5f + 0.5f * Mathf.Sin(s * 0.11f + signedOff * 0.23f));
@@ -2756,6 +2823,16 @@ namespace KareraSpec
                 float farT = Mathf.Clamp01((dCol - reach * 0.5f) / Mathf.Max(reach * 0.5f, 2f));
                 farT = farT * farT * (3f - 2f * farT);
                 variation = Mathf.Lerp(variation, 1f, farT);
+                // Baked AO (computed once at build, free at runtime): contact
+                // darkening just outside the kerb grounds the road into the
+                // terrain, and ground below road height reads as a shaded
+                // hollow. Converges to 1 with farT so the far-ground seam
+                // stays invisible.
+                float aoT = Mathf.Clamp01(dCol / 5f);
+                float contact = Mathf.Lerp(0.80f, 1f, aoT * aoT * (3f - 2f * aoT));
+                float gy = TerrainHeightAt(f, signedOff, s);
+                float hollow = Mathf.Clamp01((f.Position.y - gy) / 7f);
+                variation *= Mathf.Lerp(contact * (1f - 0.22f * hollow), 1f, farT);
                 // Dirt shoulder tint near the kerb fading into the field.
                 float dirtF = edgeDist < 10f ? 0.35f : edgeDist < 14f ? 0.15f : 0f;
                 if (useGroundTex)
@@ -2804,7 +2881,7 @@ namespace KareraSpec
                 {
                     QuadC(
                         TP(f0, offs0[j], s0), TP(f1, offs1[j], s1), TP(f1, offs1[j + 1], s1), TP(f0, offs0[j + 1], s0),
-                        ColAt(offs0[j], s0, edge0, reach0), ColAt(offs1[j], s1, edge1, reach1), ColAt(offs1[j + 1], s1, edge1, reach1), ColAt(offs0[j + 1], s0, edge0, reach0),
+                        ColAt(f0, offs0[j], s0, edge0, reach0), ColAt(f1, offs1[j], s1, edge1, reach1), ColAt(f1, offs1[j + 1], s1, edge1, reach1), ColAt(f0, offs0[j + 1], s0, edge0, reach0),
                         UVAt(offs0[j], s0), UVAt(offs1[j], s1), UVAt(offs1[j + 1], s1), UVAt(offs0[j + 1], s0));
                 }
             }

@@ -37,6 +37,13 @@ namespace KareraSpec
         public float BestLapSecSession;
 
         TrackBuilder _trackBuilder;
+
+        // Phase 2 lighting tunables (applied on race/menu transitions).
+        public float SunIntensity = 1.3f;
+        public float AmbientIntensity = 0.95f;
+        public float SunWarmth = 0.7f; // 0 = white sun, 1 = full golden tint
+        Light _sunLight;
+
         KareraUI _ui;
         EngineAudio _engine;
         ChaseCamera _chaseCam;
@@ -117,7 +124,9 @@ namespace KareraSpec
                 l.shadowStrength = 0.85f;
                 l.shadowBias = 0.05f;
                 l.shadowNormalBias = 0.6f;
-                l.intensity = 1.15f;
+                // Warm-neutral sun until a track palette takes over in StartRace.
+                KareraLighting.ApplySun(l, null, SunIntensity, SunWarmth);
+                if (_sunLight == null) _sunLight = l;
             }
             Debug.Log($"ConfigureSun: weakGpu={weakGpu} ({SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsMemorySize} MB) " +
                       $"shadowRes={QualitySettings.shadowResolution} dist={QualitySettings.shadowDistance:0}m cascades={QualitySettings.shadowCascades}");
@@ -262,6 +271,8 @@ namespace KareraSpec
             if (_trackBuilder != null) _trackBuilder.SetVisible(false);
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
             RenderSettings.fog = false;
+            KareraLighting.ApplyMenuAmbient(AmbientIntensity);
+            KareraLighting.ApplySun(_sunLight, null, SunIntensity, SunWarmth);
             SetSky(new Color(0.32f, 0.45f, 0.58f));
             _ui.ShowPause(false);
             _ui.HideResults();
@@ -279,6 +290,8 @@ namespace KareraSpec
             if (_trackBuilder != null) _trackBuilder.SetVisible(false);
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
             RenderSettings.fog = false;
+            KareraLighting.ApplyMenuAmbient(AmbientIntensity);
+            KareraLighting.ApplySun(_sunLight, null, SunIntensity, SunWarmth);
             SetSky(new Color(0.32f, 0.45f, 0.58f));
             _ui.ShowPause(false);
             _ui.HideResults();
@@ -453,8 +466,10 @@ namespace KareraSpec
                 RenderSettings.fogColor = pal.Fog();
                 RenderSettings.fogStartDistance = 220f;
                 RenderSettings.fogEndDistance = 950f;
-                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-                RenderSettings.ambientLight = Color.Lerp(pal.Sky(), Color.white, 0.35f);
+                // Phase 2: gradient (trilight) ambient + warm sun from the
+                // track palette (was: flat ambient + white sun).
+                KareraLighting.ApplyAmbient(pal, AmbientIntensity);
+                KareraLighting.ApplySun(_sunLight, pal, SunIntensity, SunWarmth);
                 SetSky(pal.Sky());
                 // Procedural cloud sky (from Clouds.blend look), palette-driven.
                 var skyShader = Shader.Find("Karera/SkyClouds");
@@ -498,6 +513,9 @@ namespace KareraSpec
                     _skyDome.SetActive(true);
                 }
                 else Debug.LogWarning("Skybox: Karera/SkyClouds shader NOT FOUND");
+                // Reflection cubemaps render once per race, after sky/fog/
+                // ambient are in place (one-time load cost, no per-frame cost).
+                if (_trackBuilder != null) _trackBuilder.RenderReflectionProbes();
             }
 
             TotalLaps = def.laps;
