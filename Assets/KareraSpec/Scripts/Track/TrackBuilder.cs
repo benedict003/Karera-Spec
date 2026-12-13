@@ -334,7 +334,7 @@ namespace KareraSpec
             {
                 // Tiling ground texture at the same 9 m world scale as the
                 // terrain ribbon so the far field continues the ribbon detail.
-                gmat.mainTexture = gtex;
+                MatUtil.SetMainTex(gmat, gtex);
                 var rc = pal.Ground();
                 float lum = (rc.r + rc.g + rc.b) / 3f;
                 if (lum > 0.001f)
@@ -2127,7 +2127,7 @@ namespace KareraSpec
             var tex = AsphaltTex();
             if (tex != null)
             {
-                roadMat.mainTexture = tex;
+                MatUtil.SetMainTex(roadMat, tex);
                 if (roadMat.HasProperty("_Smoothness")) roadMat.SetFloat("_Smoothness", 0.25f);
                 // Per-track tint from the (darkened) palette hue at near-full
                 // texture brightness — avoids the washed-out pale road.
@@ -2492,7 +2492,7 @@ namespace KareraSpec
             var terrMat = Mat(Color.white, true);
             if (useGroundTex)
             {
-                terrMat.mainTexture = GroundTex();
+                MatUtil.SetMainTex(terrMat, GroundTex());
                 var rc = pal.Ground();
                 float lum = (rc.r + rc.g + rc.b) / 3f;
                 if (lum > 0.001f)

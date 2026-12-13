@@ -68,7 +68,7 @@ namespace KareraSpec
             var tex = Resources.Load<Texture2D>("Textures/house_colormap_1024");
             var mat = MatUtil.Create(Color.white, 0f, 0.35f);
             mat.name = "HousePackAtlas";
-            if (tex != null) mat.mainTexture = tex;
+            if (tex != null) MatUtil.SetMainTex(mat, tex);
             mat.enableInstancing = true;
             var mats = new[] { mat };
             var list = new List<PineVariant>();
@@ -105,7 +105,7 @@ namespace KareraSpec
             var tex = Resources.Load<Texture2D>("Textures/Banana_Plants_BaseColor");
             var mat = MatUtil.Create(Color.white, 0f, 0.5f);
             mat.name = "BananaPlantMat";
-            if (tex != null) mat.mainTexture = tex;
+            if (tex != null) MatUtil.SetMainTex(mat, tex);
             mat.EnableKeyword("_ALPHATEST_ON");
             if (mat.HasProperty("_Cutoff")) mat.SetFloat("_Cutoff", 0.35f);
             mat.renderQueue = 2450;
@@ -134,7 +134,7 @@ namespace KareraSpec
             _mat = MatUtil.CreateLite(Color.white);
             _mat.color = new Color(1.25f, 1.35f, 1.1f); // lift the dark blade texture
             _mat.name = "GrassPackMat";
-            if (tex != null) _mat.mainTexture = tex;
+            if (tex != null) MatUtil.SetMainTex(_mat, tex);
             if (_mat.HasProperty("_Cull")) _mat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
             _mat.enableInstancing = true;
             return _mat;
@@ -235,7 +235,7 @@ namespace KareraSpec
             var tex = Resources.Load<Texture2D>("Textures/texture_gradient");
             _gradMat = MatUtil.Create(Color.white, 0f, 0.5f);
             _gradMat.name = "TreePackGradient";
-            if (tex != null) _gradMat.mainTexture = tex;
+            if (tex != null) MatUtil.SetMainTex(_gradMat, tex);
             _gradMat.enableInstancing = true;
             return _gradMat;
         }
@@ -259,7 +259,7 @@ namespace KareraSpec
             var tex = Resources.Load<Texture2D>("Textures/mango_leaves");
             _mangoLeavesMat = MatUtil.Create(Color.white, 0f, 0.5f);
             _mangoLeavesMat.name = "MangoLeavesMat";
-            if (tex != null) _mangoLeavesMat.mainTexture = tex;
+            if (tex != null) MatUtil.SetMainTex(_mangoLeavesMat, tex);
             _mangoLeavesMat.EnableKeyword("_ALPHATEST_ON");
             if (_mangoLeavesMat.HasProperty("_Cutoff")) _mangoLeavesMat.SetFloat("_Cutoff", 0.4f);
             _mangoLeavesMat.renderQueue = 2450;
@@ -274,7 +274,7 @@ namespace KareraSpec
             var tex = Resources.Load<Texture2D>("Textures/mango_bark");
             _mangoBarkMat = MatUtil.Create(Color.white, 0f, 0.5f);
             _mangoBarkMat.name = "MangoBarkMat";
-            if (tex != null) _mangoBarkMat.mainTexture = tex;
+            if (tex != null) MatUtil.SetMainTex(_mangoBarkMat, tex);
             _mangoBarkMat.enableInstancing = true;
             return _mangoBarkMat;
         }

@@ -107,7 +107,7 @@ namespace KareraSpec
             renderer.velocityScale = 0.035f;
             var tex = MakeStreakTexture();
             var mat = new Material(Shader.Find("Sprites/Default"));
-            mat.mainTexture = tex;
+            MatUtil.SetMainTex(mat, tex);
             renderer.material = mat;
             ps.Play();
         }

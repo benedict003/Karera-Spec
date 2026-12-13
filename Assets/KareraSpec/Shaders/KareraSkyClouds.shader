@@ -2,6 +2,7 @@ Shader "Karera/SkyClouds"
 {
     // Procedural sky (inspired by Clouds.blend world): palette gradient +
     // sun glow + drifting fbm billow clouds. Colours driven per-track.
+    // (Ported to URP HLSL in Phase 1; same name/properties as before.)
     Properties
     {
         _Zenith ("Zenith", Color) = (0.25, 0.5, 0.8, 1)
@@ -14,15 +15,16 @@ Shader "Karera/SkyClouds"
     }
     SubShader
     {
-        Tags { "Queue"="Background" "RenderType"="Background" "PreviewType"="Skybox" }
+        Tags { "Queue"="Background" "RenderType"="Background" "PreviewType"="Skybox" "RenderPipeline"="UniversalPipeline" }
         Cull Off ZWrite Off
         Pass
         {
-            CGPROGRAM
+            Tags { "LightMode"="SkyBox" }
+            HLSLPROGRAM
+            #pragma target 2.0
             #pragma vertex vert
             #pragma fragment frag
-            #pragma target 2.0
-            #include "UnityCG.cginc"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             float4 _Zenith;
             float4 _Horizon;
@@ -32,14 +34,14 @@ Shader "Karera/SkyClouds"
             float _Coverage;
             float _CloudScale;
 
-            struct appdata { float4 vertex : POSITION; };
-            struct v2f { float4 pos : SV_POSITION; float3 dir : TEXCOORD0; };
+            struct Attributes { float4 positionOS : POSITION; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 dir : TEXCOORD0; };
 
-            v2f vert(appdata v)
+            Varyings vert(Attributes v)
             {
-                v2f o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                o.dir = v.vertex.xyz;
+                Varyings o;
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.dir = v.positionOS.xyz;
                 return o;
             }
 
@@ -74,7 +76,7 @@ Shader "Karera/SkyClouds"
                 return v;
             }
 
-            fixed4 frag(v2f i) : SV_Target
+            float4 frag(Varyings i) : SV_Target
             {
                 float3 dir = normalize(i.dir);
                 float3 sd = normalize(_SunDir.xyz);
@@ -92,10 +94,9 @@ Shader "Karera/SkyClouds"
                     col = lerp(col, cloudCol, cover * horizonFade * 0.94);
                 }
                 col = lerp(_Horizon.rgb * 0.94, col, smoothstep(-0.08, 0.015, dir.y));
-                return fixed4(col, 1.0);
+                return float4(col, 1.0);
             }
-            ENDCG
+            ENDHLSL
         }
     }
-    FallBack Off
 }

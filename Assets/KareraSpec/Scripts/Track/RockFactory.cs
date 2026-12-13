@@ -73,7 +73,7 @@ namespace KareraSpec
             if (m == null || !seen.Add(m)) return;
             m.enableInstancing = true;
             if (rockTex != null && (m.name.IndexOf("Rock") >= 0 || m.name.IndexOf("Material") >= 0))
-                m.mainTexture = rockTex;
+                MatUtil.SetMainTex(m, rockTex);
         }
     }
 }

@@ -61,7 +61,7 @@ namespace KareraSpec
             var softMat = Resources.Load<Material>("Materials/Smoke");
             if (softMat == null)
             {
-                var sh = Shader.Find("Unlit/Transparent") ?? Shader.Find("Sprites/Default");
+                var sh = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Unlit/Transparent") ?? Shader.Find("Sprites/Default");
                 softMat = new Material(sh);
             }
 

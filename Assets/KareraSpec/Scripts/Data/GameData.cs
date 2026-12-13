@@ -167,13 +167,22 @@ namespace KareraSpec
         }
     }
 
-    /// <summary>Shared material helper (Built-in RP "Standard", falls back gracefully).</summary>
+    /// <summary>Shared material helper (URP Lit first, Built-in "Standard" fallback).</summary>
     public static class MatUtil
     {
+        /// <summary>Sets the main texture on both Built-in (_MainTex) and URP (_BaseMap) shaders.</summary>
+        public static void SetMainTex(Material m, Texture t)
+        {
+            if (m == null || t == null) return;
+            m.mainTexture = t;
+            if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", t);
+        }
+
         public static Material Create(Color color, float metallic = 0f, float smoothness = 0.35f)
         {
-            var shader = Shader.Find("Standard") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Sprites/Default");
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
             var m = new Material(shader) { name = "KareraMat", color = color };
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color); // URP Lit main colour
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);

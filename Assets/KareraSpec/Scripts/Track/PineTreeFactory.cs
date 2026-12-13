@@ -95,7 +95,7 @@ namespace KareraSpec
             if (n.IndexOf("tree_color") >= 0)
             {
                 // Low-poly collection: single palette texture, opaque flat-shaded geometry.
-                if (tex.TryGetValue("color_1024x1024", out var tc) && tc != null) m.mainTexture = tc;
+                if (tex.TryGetValue("color_1024x1024", out var tc) && tc != null) MatUtil.SetMainTex(m, tc);
                 return;
             }
             if (n.IndexOf("Needle3") >= 0) { t = tex.TryGetValue("needle3", out var v3) ? v3 : null; alphaClip = true; }
@@ -103,7 +103,7 @@ namespace KareraSpec
             else if (n.IndexOf("Needle") >= 0 || n.IndexOf("Foliage") >= 0) { t = tex.TryGetValue("needle", out var v1) ? v1 : null; alphaClip = true; }
             else if (n.IndexOf("Cap") >= 0) { t = tex.TryGetValue("cap", out var vc) ? vc : null; alphaClip = true; }
             else if (n.IndexOf("Bark") >= 0) { t = tex.TryGetValue("bark", out var vb) ? vb : null; }
-            if (t != null) m.mainTexture = t;
+            if (t != null) MatUtil.SetMainTex(m, t);
             if (alphaClip)
             {
                 m.EnableKeyword("_ALPHATEST_ON");

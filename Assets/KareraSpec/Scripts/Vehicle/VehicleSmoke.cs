@@ -41,7 +41,7 @@ namespace KareraSpec
 
         void BuildEmitters()
         {
-            var shader = Shader.Find("Unlit/Transparent") ?? Shader.Find("Particles/Standard Unlit") ?? Shader.Find("Sprites/Default");
+            var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Unlit/Transparent") ?? Shader.Find("Particles/Standard Unlit") ?? Shader.Find("Sprites/Default");
             for (int i = 0; i < 4; i++)
             {
                 var go = new GameObject($"TyreSmoke{i}");
@@ -81,7 +81,20 @@ namespace KareraSpec
                 // Prefer the baked material asset (its shader is then included in player
                 // builds; a runtime Shader.Find material gets stripped and renders nothing).
                 var baked = Resources.Load<Material>("Materials/Smoke");
-                var mat = baked != null ? baked : new Material(shader) { mainTexture = SoftTexture() };
+                Material mat;
+                if (baked != null) mat = baked;
+                else
+                {
+                    mat = new Material(shader);
+                    MatUtil.SetMainTex(mat, SoftTexture());
+                    if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+                    if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
+                    if (mat.HasProperty("_SrcBlend")) mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                    if (mat.HasProperty("_DstBlend")) mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                    if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+                    mat.renderQueue = 3000;
+                    mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                }
                 rend.sharedMaterial = mat;
                 rend.renderMode = ParticleSystemRenderMode.Billboard;
                 rend.sortingOrder = 20;

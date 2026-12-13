@@ -1,9 +1,10 @@
 Shader "Karera/Lite"
 {
     // Lightweight diffuse shader for large-area surfaces (road, ground,
-    // terrain, kerbs): one directional lambert term + ambient + shadow
-    // attenuation + scene fog. No specular, no normal maps — far cheaper
-    // per pixel than Standard, which is reserved for cars/props.
+    // terrain, kerbs): one directional lambert term + SH ambient + main-light
+    // shadow attenuation + distance fog. No specular, no normal maps — far
+    // cheaper per pixel than URP Lit, which is reserved for cars/props.
+    // (Ported to URP in Phase 1; same name/properties as the Built-in version.)
     Properties
     {
         _Color ("Color", Color) = (1,1,1,1)
@@ -11,73 +12,135 @@ Shader "Karera/Lite"
     }
     SubShader
     {
-        Tags { "RenderType"="Opaque" "Queue"="Geometry" }
+        Tags { "RenderType"="Opaque" "Queue"="Geometry" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
-            Tags { "LightMode"="ForwardBase" }
-            CGPROGRAM
+            Name "ForwardLite"
+            Tags { "LightMode"="UniversalForward" }
+            HLSLPROGRAM
+            #pragma target 2.0
             #pragma vertex vert
             #pragma fragment frag
-            #pragma target 2.0
-            #pragma multi_compile_fog
             #pragma multi_compile_instancing
-            #pragma multi_compile SHADOWS_SCREEN SHADOWS_SHADOWMASK
-            #include "UnityCG.cginc"
-            #include "UnityLightingCommon.cginc"
-            #include "AutoLight.cginc"
+            #pragma multi_compile_fog
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ SHADOWS_SOFT
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DistanceFog.hlsl"
 
-            sampler2D _MainTex;
-            float4 _MainTex_ST;
-            fixed4 _Color;
+            CBUFFER_START(UnityPerMaterial)
+                float4 _Color;
+                float4 _MainTex_ST;
+            CBUFFER_END
 
-            struct appdata
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_MainTex);
+
+            struct Attributes
             {
-                float4 vertex : POSITION;
+                float4 positionOS : POSITION;
                 float2 uv : TEXCOORD0;
-                float3 normal : NORMAL;
-                fixed4 color : COLOR;
+                float3 normalOS : NORMAL;
+                float4 color : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
-            struct v2f
+            struct Varyings
             {
-                float4 pos : SV_POSITION;
+                float4 positionCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
-                float3 worldNormal : TEXCOORD1;
-                fixed4 vcolor : COLOR;
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-                UNITY_FOG_COORDS(2)
-                SHADOW_COORDS(3)
+                float3 normalWS : TEXCOORD1;
+                float4 color : COLOR;
+                float4 shadowCoord : TEXCOORD2;
+                UNITY_VERTEX_OUTPUT_STEREO
             };
 
-            v2f vert(appdata v)
+            Varyings vert(Attributes v)
             {
-                v2f o;
+                Varyings o = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_TRANSFER_INSTANCE_ID(v, o);
-                o.pos = UnityObjectToClipPos(v.vertex);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+
+                VertexPositionInputs positionInputs = GetVertexPositionInputs(v.positionOS.xyz);
+                VertexNormalInputs normalInputs = GetVertexNormalInputs(v.normalOS);
+
+                o.positionCS = positionInputs.positionCS;
+                o.normalWS = normalInputs.normalWS;
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
-                o.worldNormal = UnityObjectToWorldNormal(v.normal);
-                o.vcolor = v.color;
-                TRANSFER_SHADOW(o);
-                UNITY_TRANSFER_FOG(o, o.pos);
+                o.color = v.color;
+                o.shadowCoord = ShadowCoordInterpolatorAvailable() ? GetShadowCoord(positionInputs, false) : float4(0, 0, 0, 0);
                 return o;
             }
 
-            fixed4 frag(v2f i) : SV_Target
+            float4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                fixed3 tex = tex2D(_MainTex, i.uv).rgb * i.vcolor.rgb;
-                float3 N = normalize(i.worldNormal);
-                float3 L = normalize(_WorldSpaceLightPos0.xyz);
-                float diff = max(dot(N, L), 0.0);
-                float atten = LIGHT_ATTENUATION(i);
-                fixed3 col = tex * _Color.rgb * (UNITY_LIGHTMODEL_AMBIENT.rgb + _LightColor0.rgb * diff * atten);
-                UNITY_APPLY_FOG(i.fogCoord, col);
-                return fixed4(col, _Color.a);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+
+                float3 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv).rgb * i.color.rgb;
+                float3 N = normalize(i.normalWS);
+
+                Light mainLight = GetMainLight(i.shadowCoord, true, false);
+                float diff = saturate(dot(N, mainLight.direction));
+                float3 ambient = SampleSH(N);
+                float3 col = tex * _Color.rgb * (ambient + mainLight.color * diff * mainLight.shadowAttenuation);
+                col = BlendDistanceFog(col, i.positionCS);
+                return float4(col, _Color.a);
             }
-            ENDCG
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode"="ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Cull Back
+            HLSLPROGRAM
+            #pragma target 2.0
+            #pragma vertex ShadowVert
+            #pragma fragment ShadowFrag
+            #pragma multi_compile_instancing
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            Varyings ShadowVert(Attributes v)
+            {
+                Varyings o = (Varyings)0;
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_TRANSFER_INSTANCE_ID(v, o);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                VertexNormalInputs normalInputs = GetVertexNormalInputs(v.normalOS);
+                Light mainLight = GetMainLight();
+                float3 positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                positionWS = ApplyShadowBias(positionWS, normalInputs.normalWS, mainLight.direction);
+                o.positionCS = TransformWorldToHClip(positionWS);
+                return o;
+            }
+
+            float4 ShadowFrag(Varyings i) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(i);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                return 0;
+            }
+            ENDHLSL
         }
     }
-    FallBack "Mobile/Diffuse"
 }

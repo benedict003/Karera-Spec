@@ -35,17 +35,21 @@ namespace KareraSpec
         void BuildPool()
         {
             var root = new GameObject("SkidMarks");
-            var shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
             var baseMat = new Material(shader)
             {
                 color = new Color(0.05f, 0.05f, 0.05f, 0.6f),
                 renderQueue = 3000,
             };
-            baseMat.SetFloat("_Mode", 3f); // Fade
+            if (baseMat.HasProperty("_BaseColor")) baseMat.SetColor("_BaseColor", new Color(0.05f, 0.05f, 0.05f, 0.6f));
+            baseMat.SetFloat("_Mode", 3f); // Built-in Standard fade (no-op on URP Lit)
             baseMat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
             baseMat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
             baseMat.SetInt("_ZWrite", 0);
             baseMat.EnableKeyword("_ALPHABLEND_ON");
+            if (baseMat.HasProperty("_Surface")) baseMat.SetFloat("_Surface", 1f); // URP transparent
+            if (baseMat.HasProperty("_Blend")) baseMat.SetFloat("_Blend", 0f);
+            baseMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             for (int i = 0; i < 200; i++)
             {
                 var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
