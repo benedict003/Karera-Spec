@@ -57,6 +57,7 @@ namespace KareraSpec
         public readonly float[] WheelSidewaysSlip = new float[4];
         public readonly float[] SuspensionTravel = new float[4];
         public readonly SurfaceType[] WheelSurfaces = { SurfaceType.DryAsphalt, SurfaceType.DryAsphalt, SurfaceType.DryAsphalt, SurfaceType.DryAsphalt };
+        public readonly float[] WheelLoadN = new float[4]; // filtered vertical load per wheel (N), sim telemetry
 
         Rigidbody rb;
         VehicleInput _input;
@@ -76,6 +77,13 @@ namespace KareraSpec
         readonly float[] _baseForward = { 1f, 1f, 1f, 1f };
         readonly float[] _baseSide = { 1f, 1f, 1f, 1f };
         readonly float[] _compression = new float[4];
+        readonly float[] _springK = new float[4];
+        readonly float[] _staticFz = new float[4];
+        readonly float[] _fzF = new float[4];      // filtered wheel load (N)
+        readonly float[] _alphaF = new float[4];   // relaxation-filtered slip angle (rad)
+        readonly float[] _kappaF = new float[4];   // relaxation-filtered slip ratio
+        readonly float[] _alphaRaw = new float[4];
+        readonly float[] _dOmegaF = new float[2];  // filtered axle wheel-speed diff (rad/s), LSD
         readonly float[] _visualTravel = new float[4];
         readonly float[] _lastTravel = new float[4];
         readonly float[] _visualSteer = new float[4];
@@ -196,6 +204,17 @@ namespace KareraSpec
             _prevHandbrake = false;
             _lockSmooth = -1f;
             for (int i = 0; i < _spinDeg.Length; i++) _spinDeg[i] = 0f;
+            ClearTireFilters();
+        }
+
+        void ClearTireFilters()
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                _alphaF[i] = 0f; _kappaF[i] = 0f; _fzF[i] = 0f; _alphaRaw[i] = 0f;
+                WheelLoadN[i] = 0f;
+            }
+            _dOmegaF[0] = 0f; _dOmegaF[1] = 0f;
         }
 
         float steerVisSmooth; // kept for ResetRaceState compatibility; steering smoothing lives in VehicleInput
@@ -286,6 +305,7 @@ namespace KareraSpec
             _recoveryFactor = 0f;
             _counterSmooth = 0f;
             _counterPushTimer = 0f;
+            ClearTireFilters();
             if (_powertrain != null) _powertrain.Reset();
             if (wheels != null)
             {
@@ -317,6 +337,8 @@ namespace KareraSpec
                 float bias = isFront ? config.frontWeightBias : 1f - config.frontWeightBias;
                 float cornerMass = massKg * bias / 2f;
                 float springK = cornerMass * 9.81f / Mathf.Max(config.springCompressionM, 0.01f);
+                _springK[i] = springK;
+                _staticFz[i] = cornerMass * 9.81f;
                 float damper = 2f * Mathf.Sqrt(springK * cornerMass) * config.damperRatio;
                 wc.radius = wheelRadiusM;
                 wc.suspensionDistance = config.suspensionDistance;
@@ -742,6 +764,11 @@ namespace KareraSpec
             float frontShare = drive == Drivetrain.Front ? 1f : drive == Drivetrain.All ? 0.55f : 0f;
             float rearShare = drive == Drivetrain.Rear ? 1f : drive == Drivetrain.All ? 0.45f : 0f;
 
+            // LSD bias per driven axle (clutch-type, torque-conserving): computed
+            // once per step, applied per wheel below after the equal split.
+            float lsdBiasF = ComputeLsdBias(0, frontShare * totalWheelTorque, throttle);
+            float lsdBiasR = ComputeLsdBias(2, rearShare * totalWheelTorque, throttle);
+
             AbsActiveLast = false;
             TcsActiveLast = false;
             for (int i = 0; i < 4; i++)
@@ -770,8 +797,40 @@ namespace KareraSpec
                     WheelSurfaces[i] = SurfaceType.DryAsphalt;
                 }
 
+                // Sim tire layer inputs: filtered per-wheel load + relaxation-filtered slips.
+                {
+                    // True suspension load from the wheel hit (compression*springK
+                    // overestimates ~2.6x because _compression includes the raised
+                    // collider-origin offset — hit.force is the real Fz).
+                    float fzRaw = grounded ? Mathf.Max(0f, hit.force) : 0f;
+                    float aFz = 1f - Mathf.Exp(-Time.fixedDeltaTime / 0.04f);
+                    _fzF[i] += (fzRaw - _fzF[i]) * aFz;
+                    WheelLoadN[i] = _fzF[i];
+                    float alphaRaw = 0f;
+                    if (grounded)
+                    {
+                        Vector3 pv = rb.GetPointVelocity(wc.transform.position);
+                        Vector3 lv = transform.InverseTransformDirection(pv);
+                        alphaRaw = Mathf.Atan2(lv.x, Mathf.Max(Mathf.Abs(lv.z), 0.5f));
+                    }
+                    _alphaRaw[i] = alphaRaw;
+                    float spdI = Mathf.Max(speed, 1f);
+                    float sigA = 0.12f + 0.33f * Mathf.Exp(-Mathf.Abs(alphaRaw) / 0.10f);
+                    float tauA = grounded ? sigA / spdI : 0.05f;
+                    float tauK = grounded ? 0.30f / spdI : 0.05f;
+                    _alphaF[i] += (alphaRaw - _alphaF[i]) * (1f - Mathf.Exp(-Time.fixedDeltaTime / Mathf.Max(tauA, 1e-4f)));
+                    _kappaF[i] += (WheelForwardSlip[i] - _kappaF[i]) * (1f - Mathf.Exp(-Time.fixedDeltaTime / Mathf.Max(tauK, 1e-4f)));
+                }
+
                 float share = isFront ? frontShare / 2f : rearShare / 2f;
                 float driveT = totalWheelTorque * share;
+                // LSD: shift torque from the faster wheel to the slower (axle total conserved).
+                {
+                    float lsdBias = isFront ? lsdBiasF : lsdBiasR;
+                    if (lsdBias != 0f && share > 0f)
+                        driveT += (i % 2 == 0 ? -lsdBias : lsdBias) * 0.5f;
+                    if (totalWheelTorque > 0f && driveT < 0f) driveT = 0f;
+                }
                 // Traction control: cut torque early, before the driven tyres saturate.
                 if (TcsOn && driveT > 0 && grounded && hit.forwardSlip > 0.18f)
                 {
@@ -862,6 +921,30 @@ namespace KareraSpec
             }
         }
 
+        // Normalized Pacejka Magic Formula (D=1): shape only — used for relaxation
+        // ratios and combined-slip utilization, not for absolute force (PhysX does force).
+        static float PacejkaMF(float x, float B, float C, float E)
+        {
+            float bx = B * x;
+            return Mathf.Sin(C * Mathf.Atan(bx - E * (bx - Mathf.Atan(bx))));
+        }
+
+        // Clutch-type LSD: returns signed torque to shift from the faster wheel
+        // (left, axleBase) to the slower (right is +, left is - in the caller).
+        // Bias = (0.28*|T_axle| + preload) * tanh(dOmega/3), capped at half the
+        // axle torque -> max bias ratio ~3:1 (AE86 factory 1.5-way LSD-like).
+        float ComputeLsdBias(int axleBase, float axleTorque, float throttle)
+        {
+            if (axleTorque <= 0f || wheels[axleBase] == null || wheels[axleBase + 1] == null) return 0f;
+            float dOmegaRaw = (wheels[axleBase].rpm - wheels[axleBase + 1].rpm) * (Mathf.PI * 2f / 60f);
+            int ai = axleBase / 2;
+            float a = 1f - Mathf.Exp(-Time.fixedDeltaTime / 0.05f);
+            _dOmegaF[ai] += (dOmegaRaw - _dOmegaF[ai]) * a;
+            float preload = throttle > 0.1f ? 50f : 20f;
+            float transfer = (0.28f * Mathf.Abs(axleTorque) + preload) * (float)System.Math.Tanh(_dOmegaF[ai] / 3f);
+            return Mathf.Clamp(transfer, -0.5f * Mathf.Abs(axleTorque), 0.5f * Mathf.Abs(axleTorque));
+        }
+
         void UpdateFrictionCurves(float speed)
         {
             float df = Mathf.Clamp(1f + _downforce * (speed * speed) / 2500f, 1f, 1.8f);
@@ -870,12 +953,42 @@ namespace KareraSpec
                 var wc = wheels[i];
                 if (wc == null) continue;
                 var sd = VehicleSurface.Get(WheelSurfaces[i]);
-                float fwdExt = _baseForward[i] * sd.GripMult;
+                // Sim tire layer: load sensitivity (grip coefficient falls as load
+                // rises) around the catalogue-tuned nominal peaks, so steady-state
+                // feel is unchanged and weight transfer emerges through the curves.
+                float fzN = _fzF[i] / Mathf.Max(_staticFz[i], 1f);
+                float loadLat = Mathf.Clamp(Mathf.Pow(Mathf.Clamp(fzN, 0.3f, 3f), -0.15f), 0.75f, 1.25f);
+                float loadLong = Mathf.Clamp(Mathf.Pow(Mathf.Clamp(fzN, 0.3f, 3f), -0.12f), 0.75f, 1.25f);
+                float fwdExt = _baseForward[i] * sd.GripMult * loadLong;
+                // Relaxation length: transient force lags slip via filtered/raw MF ratio.
+                {
+                    float kRaw = WheelForwardSlip[i];
+                    if (Mathf.Abs(kRaw) > 0.02f)
+                    {
+                        float mfRaw = PacejkaMF(kRaw, 11.9f, 1.65f, 0.5f);
+                        float mfFilt = PacejkaMF(_kappaF[i], 11.9f, 1.65f, 0.5f);
+                        if (Mathf.Abs(mfRaw) > 0.05f) fwdExt *= Mathf.Clamp(mfFilt / mfRaw, 0.25f, 1.6f);
+                    }
+                }
                 var fc = wc.forwardFriction;
                 fc.extremumValue = fwdExt;
                 fc.asymptoteValue = 0.72f * fwdExt;
                 wc.forwardFriction = fc;
-                float sideExt = _baseSide[i] * sd.GripMult * df;
+                float sideExt = _baseSide[i] * sd.GripMult * df * loadLat;
+                {
+                    float aRaw = _alphaRaw[i];
+                    if (Mathf.Abs(aRaw) > 0.02f)
+                    {
+                        float mfRaw = PacejkaMF(aRaw, 8.0f, 1.65f, -1.2f);
+                        float mfFilt = PacejkaMF(_alphaF[i], 8.0f, 1.65f, -1.2f);
+                        if (Mathf.Abs(mfRaw) > 0.05f) sideExt *= Mathf.Clamp(mfFilt / mfRaw, 0.25f, 1.6f);
+                    }
+                    // Combined-slip residual: longitudinal utilization eats lateral
+                    // budget (friction ellipse remainder), all wheels, floored.
+                    float fxUtil = Mathf.Clamp01(Mathf.Abs(PacejkaMF(_kappaF[i], 11.9f, 1.65f, 0.5f)));
+                    float latBudget = Mathf.Sqrt(Mathf.Clamp(1f - fxUtil * fxUtil, 0.1225f, 1f));
+                    sideExt *= Mathf.Lerp(1f, latBudget, i < 2 ? 0.35f : 0.25f);
+                }
                 // Long-drift recovery: countersteering after a sustained slide
                 // plants the front axle (front downforce grip boost) so the
                 // catch rotates the car back instead of scrubbing wide.
