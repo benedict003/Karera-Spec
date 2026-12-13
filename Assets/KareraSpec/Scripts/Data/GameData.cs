@@ -41,6 +41,7 @@ namespace KareraSpec
     public class TrackDef
     {
         public string id, name, theme, roadClass; // narrow2 | medium2 | wide2 | fourlane
+        public bool sprint; // point-to-point A->B (open profile, no loop wrap)
         public int laps, propSeed, musicKey, difficulty;
         public float halfWidth, aiLine;
         public TrackPointDef[] points;

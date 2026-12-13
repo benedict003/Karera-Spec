@@ -856,10 +856,11 @@ namespace KareraSpec
                 var ribbonCov = new float[size * size];
                 int n = Mathf.Min(profile.Count, profile.Points.Length);
                 float outerLim2 = (casingHalf + 0.5f) * (casingHalf + 0.5f);
-                for (int i = 0; i < n; i++)
+                int segN = profile.IsSprint ? n - 1 : n; // sprint: no closing segment back to start
+                for (int i = 0; i < segN; i++)
                 {
                     Vector3 a = profile.Points[i];
-                    Vector3 b = profile.Points[(i + 1) % n];
+                    Vector3 b = profile.Points[profile.IsSprint ? i + 1 : (i + 1) % n];
                     float ax = (a.x - midX) * scale + half;
                     float ay = (a.z - midZ) * scale + half;
                     float bx = (b.x - midX) * scale + half;

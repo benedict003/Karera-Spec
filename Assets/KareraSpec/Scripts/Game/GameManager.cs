@@ -580,7 +580,7 @@ namespace KareraSpec
                 if (_trackBuilder != null) _trackBuilder.RenderReflectionProbes();
             }
 
-            TotalLaps = def.laps;
+            TotalLaps = CurrentProfile.IsSprint ? 1 : def.laps; // sprint: single A->B run
             _finishDist = TotalLaps * CurrentProfile.Length;
             TotalRacers = isRace ? 6 : 1;
 
@@ -590,7 +590,8 @@ namespace KareraSpec
 
             _playerBuilt = CarVisualFactory.Build(playerDef, tuning.paint, true, tuning);
             const float playerBehind = 30f;
-            PositionOnTrack(_playerBuilt.Root.transform, CurrentProfile, -playerBehind, hw0 * 0.35f);
+            float spawnS = CurrentProfile.IsSprint ? 0f : -playerBehind; // sprint starts AT A (Corlandia)
+            PositionOnTrack(_playerBuilt.Root.transform, CurrentProfile, spawnS, hw0 * 0.35f);
             if (_playerBuilt.Controller != null)
             {
                 _playerBuilt.Controller.ControlsEnabled = false;
@@ -610,15 +611,17 @@ namespace KareraSpec
                     var bot = botGo.AddComponent<BotDriver>();
                     float behind = 8f + i * 6f;
                     float lane = (i % 2 == 0 ? -0.35f : 0.35f) * hw0;
-                    PositionOnTrack(botGo.transform, CurrentProfile, -behind, lane);
-                    bot.Init(CurrentProfile, built, botDef, BotNames[i % BotNames.Length], -behind, 0.86f + i * 0.022f, i * 1.7f);
+                    // Sprint: player starts last at A, bots staggered ahead.
+                    float botStart = CurrentProfile.IsSprint ? (50f + i * 9f) : -behind;
+                    PositionOnTrack(botGo.transform, CurrentProfile, botStart, lane);
+                    bot.Init(CurrentProfile, built, botDef, BotNames[i % BotNames.Length], botStart, 0.86f + i * 0.022f, i * 1.7f);
                     Bots.Add(bot);
                     _botFinished.Add(false);
                 }
             }
 
-            _playerDistance = -playerBehind;
-            _lastClosestS = CurrentProfile.Wrap(-playerBehind);
+            _playerDistance = spawnS;
+            _lastClosestS = CurrentProfile.Wrap(spawnS);
             _nextLapBoundary = 0f;
             _lapStartTime = 0f;
             _finishedCount = 0;
@@ -740,6 +743,14 @@ namespace KareraSpec
             float delta = WrapDelta(s - _lastClosestS, CurrentProfile.Length);
             _lastClosestS = s;
             _playerDistance += delta;
+
+            // Sprint finish: clamped distance caps at exactly Length, so the
+            // lap-boundary >= check can miss by float dust. Trigger explicitly.
+            if (CurrentProfile.IsSprint && IsRaceMode && !_playerFinished && _playerDistance >= _finishDist - 0.5f)
+            {
+                FinishRace();
+                return;
+            }
 
             // Underground recovery: if the car somehow ended up well below the
             // expected road/terrain surface at its position, return it to the road.

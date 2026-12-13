@@ -1117,72 +1117,6 @@
                                           "z":  -480,
                                           "elevation":  32,
                                           "widthScale":  1
-                                      },
-                                      {
-                                          "x":  -912,
-                                          "z":  -600,
-                                          "elevation":  29,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  -872,
-                                          "z":  -744,
-                                          "elevation":  25,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  -720,
-                                          "z":  -880,
-                                          "elevation":  21,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  -480,
-                                          "z":  -968,
-                                          "elevation":  17,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  -192,
-                                          "z":  -1008,
-                                          "elevation":  15,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  96,
-                                          "z":  -968,
-                                          "elevation":  14,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  384,
-                                          "z":  -904,
-                                          "elevation":  19,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  640,
-                                          "z":  -776,
-                                          "elevation":  27,
-                                          "widthScale":  1.15
-                                      },
-                                      {
-                                          "x":  784,
-                                          "z":  -552,
-                                          "elevation":  39,
-                                          "widthScale":  1.15
-                                      },
-                                      {
-                                          "x":  864,
-                                          "z":  -232,
-                                          "elevation":  49,
-                                          "widthScale":  1.15
-                                      },
-                                      {
-                                          "x":  896,
-                                          "z":  -8,
-                                          "elevation":  56,
-                                          "widthScale":  1
                                       }
                                   ],
                        "pits":  [
@@ -1228,7 +1162,8 @@
                        "propSeed":  777,
                        "musicKey":  0,
                        "difficulty":  3,
-                       "aiLine":  0.55
+                       "aiLine":  0.55,
+                       "sprint":  true
                    }
                ]
 }

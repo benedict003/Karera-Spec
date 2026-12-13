@@ -26,6 +26,7 @@ namespace KareraSpec
     public class TrackProfile
     {
         public TrackDef Def;
+        public bool IsSprint; // open point-to-point: Wrap clamps instead of looping
         public float Length;
         public int Count;
         public float Ds;
@@ -38,17 +39,31 @@ namespace KareraSpec
         public float Wrap(float s)
         {
             if (!float.IsFinite(s) || Length <= 0f) return 0f;
+            if (IsSprint) return Mathf.Clamp(s, 0f, Length);
             float m = s % Length;
             return m < 0f ? m + Length : m;
         }
 
+        int Idx(int i) => IsSprint ? Mathf.Clamp(i, 0, Count - 1) : ((i % Count) + Count) % Count;
+
         (Vector3 pos, float heading, float curv, float hw) Sample(float s)
         {
             float u = Wrap(s) / Ds;
-            int i0 = Mathf.FloorToInt(u);
-            float f = u - i0;
-            i0 = ((i0 % Count) + Count) % Count;
-            int i1 = (i0 + 1) % Count;
+            int i0;
+            float f;
+            if (IsSprint)
+            {
+                u = Mathf.Clamp(u, 0f, Count - 1f);
+                i0 = Mathf.Min(Mathf.FloorToInt(u), Count - 2);
+                f = u - i0;
+            }
+            else
+            {
+                i0 = Mathf.FloorToInt(u);
+                f = u - i0;
+                i0 = ((i0 % Count) + Count) % Count;
+            }
+            int i1 = Idx(i0 + 1);
             float h0 = Heading[i0], h1 = Heading[i1];
             float dh = WrapAngle(h1 - h0);
             return (
@@ -85,12 +100,12 @@ namespace KareraSpec
         /// <summary>Closest centreline distance/lateral offset to a world position, searching around a hint.</summary>
         public void ClosestS(Vector3 worldPos, float hintS, out float s, out float lateral)
         {
-            int centre = Mathf.RoundToInt(Wrap(hintS) / Ds);
+            int centre = Mathf.Clamp(Mathf.RoundToInt(Wrap(hintS) / Ds), 0, Count - 1);
             float bestD = float.MaxValue;
             int bestIdx = centre;
             for (int k = -90; k <= 90; k++)
             {
-                int idx = ((centre + k) % Count + Count) % Count;
+                int idx = Idx(centre + k);
                 float d = (Points[idx] - worldPos).sqrMagnitude;
                 if (d < bestD) { bestD = d; bestIdx = idx; }
             }
@@ -134,7 +149,7 @@ namespace KareraSpec
 
         public static TrackProfile Build(TrackDef def)
         {
-            var prof = new TrackProfile { Def = def };
+            var prof = new TrackProfile { Def = def, IsSprint = def.sprint };
             var pts = def.points;
             int n = pts.Length;
             var cp = new Vector3[n];
@@ -143,23 +158,57 @@ namespace KareraSpec
             const int SPS = 64;
             var dense = new List<Vector3>(n * SPS);
             var denseW = new List<float>(n * SPS);
-            for (int i = 0; i < n; i++)
+            if (prof.IsSprint)
             {
-                Vector3 p0 = cp[(i - 1 + n) % n], p1 = cp[i], p2 = cp[(i + 1) % n], p3 = cp[(i + 2) % n];
-                float w1 = pts[i].widthScale, w2 = pts[(i + 1) % n].widthScale;
-                for (int k = 0; k < SPS; k++)
+                // Open spline A->B: segments between consecutive control points,
+                // endpoint-duplicated tangents at both ends, final point appended.
+                for (int i = 0; i < n - 1; i++)
                 {
-                    float t = (float)k / SPS;
-                    dense.Add(CatmullRom(p0, p1, p2, p3, t));
-                    denseW.Add(w1 + (w2 - w1) * t);
+                    Vector3 p0 = cp[Mathf.Max(i - 1, 0)], p1 = cp[i], p2 = cp[i + 1], p3 = cp[Mathf.Min(i + 2, n - 1)];
+                    float w1 = pts[i].widthScale, w2 = pts[i + 1].widthScale;
+                    for (int k = 0; k < SPS; k++)
+                    {
+                        float t = (float)k / SPS;
+                        dense.Add(CatmullRom(p0, p1, p2, p3, t));
+                        denseW.Add(w1 + (w2 - w1) * t);
+                    }
+                }
+                dense.Add(cp[n - 1]);
+                denseW.Add(pts[n - 1].widthScale);
+            }
+            else
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 p0 = cp[(i - 1 + n) % n], p1 = cp[i], p2 = cp[(i + 1) % n], p3 = cp[(i + 2) % n];
+                    float w1 = pts[i].widthScale, w2 = pts[(i + 1) % n].widthScale;
+                    for (int k = 0; k < SPS; k++)
+                    {
+                        float t = (float)k / SPS;
+                        dense.Add(CatmullRom(p0, p1, p2, p3, t));
+                        denseW.Add(w1 + (w2 - w1) * t);
+                    }
                 }
             }
             int m = dense.Count;
             var cum = new double[m + 1];
-            for (int i = 0; i < m; i++) cum[i + 1] = cum[i] + dense[i].DistanceTo(dense[(i + 1) % m]);
-            float length = (float)cum[m];
-            int count = Mathf.Max(64, Mathf.RoundToInt(length));
-            float ds = length / count;
+            float length;
+            if (prof.IsSprint)
+            {
+                for (int i = 0; i < m - 1; i++) cum[i + 1] = cum[i] + dense[i].DistanceTo(dense[i + 1]);
+                cum[m] = cum[m - 1];
+                length = (float)cum[m - 1];
+            }
+            else
+            {
+                for (int i = 0; i < m; i++) cum[i + 1] = cum[i] + dense[i].DistanceTo(dense[(i + 1) % m]);
+                length = (float)cum[m];
+            }
+            // Sprint: one extra sample so the last sample sits exactly AT
+            // Length (loop tracks never reach their final metre either, but
+            // they wrap — a sprint finish needs ClosestS to reach Length).
+            int count = prof.IsSprint ? Mathf.Max(64, Mathf.RoundToInt(length) + 1) : Mathf.Max(64, Mathf.RoundToInt(length));
+            float ds = prof.IsSprint ? length / (count - 1) : length / count;
             var xs = new Vector3[count];
             var ws = new float[count];
             int cursor = 0;
@@ -169,8 +218,9 @@ namespace KareraSpec
                 while (cursor < m - 1 && cum[cursor + 1] < target) cursor++;
                 double segLen = cum[cursor + 1] - cum[cursor];
                 float t = segLen > 1e-6 ? (float)((target - cum[cursor]) / segLen) : 0f;
-                xs[i] = Vector3.Lerp(dense[cursor], dense[(cursor + 1) % m], t);
-                ws[i] = Mathf.Lerp(denseW[cursor], denseW[(cursor + 1) % m], t);
+                int nxtD = prof.IsSprint ? Mathf.Min(cursor + 1, m - 1) : (cursor + 1) % m;
+                xs[i] = Vector3.Lerp(dense[cursor], dense[nxtD], t);
+                ws[i] = Mathf.Lerp(denseW[cursor], denseW[nxtD], t);
             }
             // Centripetal Catmull-Rom can leave near-cusp kinks (1-2 samples) at
             // sharp control angles. A binomial [1 4 6 4 1] filter is exact on
@@ -178,13 +228,14 @@ namespace KareraSpec
             // isolated direction spikes over a few metres, so the road mesh,
             // physics and AI all get a rounder, drivable corner instead of a
             // pinch. Four passes; wrap-around keeps the loop seam continuous.
+            int IdxB(int i) => prof.IsSprint ? Mathf.Clamp(i, 0, count - 1) : ((i % count) + count) % count;
             for (int pass = 0; pass < 4; pass++)
             {
                 var sm = new Vector3[count];
                 for (int i = 0; i < count; i++)
                 {
-                    sm[i] = (xs[(i - 2 + count) % count] + 4f * xs[(i - 1 + count) % count]
-                           + 6f * xs[i] + 4f * xs[(i + 1) % count] + xs[(i + 2) % count]) / 16f;
+                    sm[i] = (xs[IdxB(i - 2)] + 4f * xs[IdxB(i - 1)]
+                           + 6f * xs[i] + 4f * xs[IdxB(i + 1)] + xs[IdxB(i + 2)]) / 16f;
                 }
                 System.Array.Copy(sm, xs, count);
             }
@@ -192,18 +243,22 @@ namespace KareraSpec
             var hw = new float[count];
             for (int i = 0; i < count; i++)
             {
-                int nxt = (i + 1) % count;
-                heading[i] = Mathf.Atan2(xs[nxt].x - xs[i].x, xs[nxt].z - xs[i].z);
+                if (prof.IsSprint && i == count - 1) heading[i] = heading[i - 1];
+                else
+                {
+                    int nxt = prof.IsSprint ? i + 1 : (i + 1) % count;
+                    heading[i] = Mathf.Atan2(xs[nxt].x - xs[i].x, xs[nxt].z - xs[i].z);
+                }
                 hw[i] = def.halfWidth * ws[i];
             }
             var curvRaw = new float[count];
-            for (int i = 0; i < count; i++) curvRaw[i] = WrapAngle(heading[(i + 1) % count] - heading[i]) / ds;
+            for (int i = 0; i < count; i++) curvRaw[i] = WrapAngle(heading[IdxB(i + 1)] - heading[i]) / ds;
             var curv = new float[count];
             const int R = 6;
             for (int i = 0; i < count; i++)
             {
                 float sum = 0f;
-                for (int k = -R; k <= R; k++) sum += curvRaw[((i + k) % count + count) % count];
+                for (int k = -R; k <= R; k++) sum += curvRaw[IdxB(i + k)];
                 curv[i] = sum / (2 * R + 1);
             }
             prof.Length = length; prof.Count = count; prof.Ds = ds;
@@ -3147,7 +3202,8 @@ namespace KareraSpec
                 }
                 return pos;
             }
-            for (int i = 1; i < count; i++)
+            int lastCp = Profile.IsSprint ? count : count - 1; // sprint: finish line at B
+            for (int i = 1; i <= lastCp; i++)
             {
                 float s = Profile.Length * i / count;
                 var f = Profile.FrameAt(s);

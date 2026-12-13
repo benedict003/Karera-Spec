@@ -113,6 +113,7 @@ namespace KareraSpec.Editor
             float minRadiusS = float.NaN;
             for (int i = 0; i < n; i++)
             {
+                if (def.sprint && i == n - 1) continue; // open track: no wrap pair
                 float d = WrapAngle(headings[(i + 1) % n] - headings[i]);
                 if (!float.IsFinite(d)) continue;
                 double ad = Math.Abs(d);
@@ -143,6 +144,7 @@ namespace KareraSpec.Editor
             float maxGrade = 0f;
             for (int i = 0; i < n; i++)
             {
+                if (def.sprint && i == n - 1) continue; // open track: no wrap pair (was a fake 3000% grade)
                 float dy = pts[(i + 1) % n].y - pts[i].y;
                 float g = Mathf.Abs(dy) / p.Ds;
                 if (!float.IsFinite(g)) continue;
@@ -156,8 +158,8 @@ namespace KareraSpec.Editor
             float maxSecondDiff = 0f;
             for (int i = 0; i < n; i++)
             {
-                float yPrev = pts[((i - w) % n + n) % n].y;
-                float yNext = pts[(i + w) % n].y;
+                float yPrev = def.sprint ? pts[Mathf.Clamp(i - w, 0, n - 1)].y : pts[((i - w) % n + n) % n].y;
+                float yNext = def.sprint ? pts[Mathf.Clamp(i + w, 0, n - 1)].y : pts[(i + w) % n].y;
                 float second = Mathf.Abs(yNext - 2f * pts[i].y + yPrev);
                 if (float.IsFinite(second) && second > maxSecondDiff) maxSecondDiff = second;
             }
@@ -187,7 +189,7 @@ namespace KareraSpec.Editor
                     for (int k = sepSamples + 1; k <= n - sepSamples - 1; k++)
                     {
                         int j = i + k;
-                        if (j >= n) j -= n;
+                        if (j >= n) { if (def.sprint) break; j -= n; }
                         float dx = pts[j].x - pi.x;
                         float dz = pts[j].z - pi.z;
                         float hwj = float.IsFinite(halfWidths[j]) ? halfWidths[j] : 0f;
@@ -214,6 +216,7 @@ namespace KareraSpec.Editor
                     if (!float.IsFinite(wi)) continue;
                     if (wi < widthMin) widthMin = wi;
                     if (wi > widthMax) widthMax = wi;
+                    if (def.sprint && i == n - 1) continue;
                     int j = (i + 1) % n;
                     float wj = halfWidths[j] / def.halfWidth;
                     if (!float.IsFinite(wj)) continue;
@@ -230,7 +233,7 @@ namespace KareraSpec.Editor
             bool radiusOk = minRadius >= MinRadiusThreshold; // +inf (all straight) passes, NaN fails
             bool gradeOk = float.IsFinite(maxGrade) && maxGrade <= MaxGradeThreshold;
             bool selfOk = float.IsNaN(selfClearance) ? !hasDistantPairs : selfClearance > 0f;
-            bool closureOk = closureGap < ClosureGapThreshold;
+            bool closureOk = def.sprint || closureGap < ClosureGapThreshold; // sprint tracks are open A->B by design
             bool allOk = radiusOk && gradeOk && selfOk && closureOk;
 
             Log(id, $"length {F(p.Length)} m controlPoints {controlPoints}");

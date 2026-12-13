@@ -71,6 +71,8 @@ namespace KareraSpec
                 : Mathf.Max(target, Speed - brake * dt);
 
             Distance += Speed * dt;
+            // Sprint: park at the finish (B) instead of wrapping to the start.
+            if (Track.IsSprint && Distance >= Track.Length) { Distance = Track.Length; Speed = 0f; }
 
             // Racing line: lean into the corner (curvature sign = inside), plus a slow weave for life.
             float hw = here.HalfWidth;
