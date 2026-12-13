@@ -260,7 +260,11 @@ namespace KareraSpec
             BuildStartLine(def, pal);
             BuildCheckpoints(def, pal);
             BuildProps(def, pal);
-            if (def.id == "quirino") { BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildPhilippineTrees(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal); }
+            // Roadside content (village houses, town buildings, gas stations,
+            // banana plants, Philippine trees, roadside vegetation, landmarks,
+            // street props, parked vehicles, scenery side streets) runs on ALL
+            // maps so every track has the same roadside topology.
+            BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildPhilippineTrees(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def); BuildSceneryRoads(def, pal);
             // Far-prop culling (trees/rocks beyond fog range): renderers +
             // colliders toggled by camera distance (see PropCuller).
             var culler = Root.AddComponent<PropCuller>();
@@ -326,7 +330,7 @@ namespace KareraSpec
             ground.tag = SurfaceTagForTheme(def.theme);
             ground.name = "Ground";
             ground.transform.SetParent(Root.transform, false);
-            ground.transform.position = new Vector3(cx, Profile.MinY - 0.45f, cz);
+            ground.transform.position = new Vector3(cx, Mathf.Lerp(GroundBaseY, Profile.FrameAt(Profile.Length * 0.5f).Position.y, 0.5f), cz);
             ground.transform.localScale = new Vector3(sx / 10f, 1f, sz / 10f);
             var gmat = Mat(pal.Ground());
             var gtex = GroundTex();
@@ -1032,7 +1036,9 @@ namespace KareraSpec
                 float sw = Profile.Wrap(s);
                 var f = Profile.FrameAt(sw);
                 float side = R01() < 0.5f ? -1f : 1f;
-                float lat = side * (f.HalfWidth + 2.8f + R01() * 1.8f);
+                // Roadside offsets follow the road frame: base on the kerb
+                // outer edge (1.18 * HalfWidth) like the grass-pack paths.
+                float lat = side * (f.HalfWidth * 1.18f + 2.8f + R01() * 1.8f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, sw) - 0.03f;
                 Tuft(pos, 0.8f + R01() * 0.7f, R01() * 360f);
@@ -1043,7 +1049,7 @@ namespace KareraSpec
                 float sw = Profile.Wrap(s);
                 var f = Profile.FrameAt(sw);
                 float side = R01() < 0.5f ? -1f : 1f;
-                float lat = side * (f.HalfWidth + 4.4f + R01() * 3.5f);
+                float lat = side * (f.HalfWidth * 1.18f + 4.4f + R01() * 3.5f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, sw) - 0.05f;
                 Bush(pos, 0.8f + R01() * 0.9f, R01() * 360f);
@@ -2340,7 +2346,8 @@ namespace KareraSpec
         }
 
         /// <summary>Shaped roadside ground height: matches road elevation at the kerb,
-        /// rolls gently mid-shoulder, and settles to the far ground plane by ~34 m out.
+        /// rolls gently mid-shoulder, and settles by ~34 m out following the
+        /// road's elevation profile (topology-following ground, not flat).
         /// Used by both the terrain mesh and prop placement so nothing floats or sinks.</summary>
         // Ribbon reach scale by curvature: on tight bends the far terrain
         // columns would fan across the neighbouring leg/road if they kept
@@ -2362,7 +2369,12 @@ namespace KareraSpec
             // single smooth falloff with no step at the kerb line.
             float edgeSigned = Mathf.Clamp(signedOffset, -edge, edge);
             float edgeY = f.Position.y - edgeSigned * f.BankSlope;
-            float y = Mathf.Lerp(edgeY, GroundBaseY, smooth);
+            // The settled far-ground height follows the road's elevation
+            // profile at this track position (topology-following ground
+            // instead of a flat plane), blended halfway between the flat
+            // base and the road height.
+            float baseY = Mathf.Lerp(GroundBaseY, f.Position.y, 0.5f);
+            float y = Mathf.Lerp(edgeY, baseY, smooth);
             float mid = Mathf.Sin(t * Mathf.PI); // 0 at kerb and far edge, peak mid-shoulder
             // Gentle noise, faded in away from the edge (no bumps right at
             // the shoulder where the car crosses onto the dirt, and small
@@ -2753,7 +2765,7 @@ namespace KareraSpec
                 if (pineCount >= pineCap) return;
                 float sw = Profile.Wrap(s);
                 var f = Profile.FrameAt(sw);
-                float offAbs = f.HalfWidth * 1.15f + extra;
+                float offAbs = f.HalfWidth * 1.18f + extra;
                 if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
                 var pos = GroundPos(f, side, offAbs, sw, out float gy);
                 // Bend chords can pull the true road clearance well below the
@@ -2870,7 +2882,7 @@ namespace KareraSpec
                     {
                         sw = Profile.Wrap(s + attempt * 2.7f);
                         var f = Profile.FrameAt(sw);
-                        offAbs = f.HalfWidth * 1.15f + extra;
+                        offAbs = f.HalfWidth * 1.18f + extra;
                         if (InPitLane(sw, side, offAbs - f.HalfWidth)) return;
                         pos = GroundPos(f, side, offAbs, sw, out float gy);
                         // Same bend-chord clearance as the pines: big rocks
