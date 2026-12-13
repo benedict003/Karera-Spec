@@ -118,6 +118,47 @@ namespace KareraSpec
         }
     }
 
+    /// <summary>Grass Pack (user-supplied FBX + blade texture): 8 blade-tuft
+    /// variants, Blender-normalized to base-centre pivots. Geometry is real
+    /// blade cards, so no alpha cutout — material samples the blade texture,
+    /// double-sided.</summary>
+    public static class GrassPackFactory
+    {
+        static PineVariant[] _variants;
+        static Material _mat;
+
+        public static Material Mat()
+        {
+            if (_mat != null) return _mat;
+            var tex = Resources.Load<Texture2D>("Textures/grass_blade");
+            _mat = MatUtil.CreateLite(Color.white);
+            _mat.color = new Color(1.25f, 1.35f, 1.1f); // lift the dark blade texture
+            _mat.name = "GrassPackMat";
+            if (tex != null) _mat.mainTexture = tex;
+            if (_mat.HasProperty("_Cull")) _mat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            _mat.enableInstancing = true;
+            return _mat;
+        }
+
+        public static PineVariant[] GetVariants()
+        {
+            if (_variants != null) return _variants;
+            var mats = new[] { Mat() };
+            var list = new List<PineVariant>();
+            for (int n = 1; n <= 8; n++)
+            {
+                var prefab = Resources.Load<GameObject>($"Models/GrassPack/grass_{n}");
+                var v = PackVariantUtil.FromPrefab(prefab, mats);
+                if (v == null) { Debug.LogWarning($"GrassPackFactory: grass_{n} missing/invalid"); continue; }
+                list.Add(v);
+                Debug.Log($"GrassPack grass_{n}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m (W x H x D)");
+            }
+            _variants = list.ToArray();
+            Debug.Log($"GrassPackFactory: loaded {_variants.Length} grass variants");
+            return _variants;
+        }
+    }
+
     /// <summary>fbx_files town buildings: single-mesh blocks, no textures — flat muted tints.</summary>
     public static class BuildingFactory
     {

@@ -328,9 +328,38 @@ namespace KareraSpec
             ground.transform.SetParent(Root.transform, false);
             ground.transform.position = new Vector3(cx, Profile.MinY - 0.45f, cz);
             ground.transform.localScale = new Vector3(sx / 10f, 1f, sz / 10f);
-            ground.GetComponent<MeshRenderer>().sharedMaterial = Mat(pal.Ground());
+            var gmat = Mat(pal.Ground());
+            var gtex = GroundTex();
+            if (gtex != null)
+            {
+                // Tiling ground texture at the same 9 m world scale as the
+                // terrain ribbon so the far field continues the ribbon detail.
+                gmat.mainTexture = gtex;
+                var rc = pal.Ground();
+                float lum = (rc.r + rc.g + rc.b) / 3f;
+                if (lum > 0.001f)
+                    gmat.color = new Color(Mathf.Clamp(rc.r / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.g / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.b / lum * 0.92f, 0f, 1.15f));
+                gmat.mainTextureScale = new Vector2(sx / 9f, sz / 9f);
+            }
+            ground.GetComponent<MeshRenderer>().sharedMaterial = gmat;
             // Far field plane only — the shaped terrain ribbon (BuildTerrain) covers
             // the roadside ground and blends down into this plane.
+        }
+
+        static Texture2D _groundTex;
+        static bool _groundTried;
+
+        static Texture2D GroundTex()
+        {
+            if (_groundTried) return _groundTex;
+            _groundTried = true;
+            _groundTex = Resources.Load<Texture2D>("Textures/ground_grass_diff_1k");
+            if (_groundTex != null)
+            {
+                _groundTex.wrapMode = TextureWrapMode.Repeat;
+                _groundTex.anisoLevel = 4;
+            }
+            return _groundTex;
         }
 
         static Texture2D _asphaltTex;
@@ -1075,6 +1104,93 @@ namespace KareraSpec
                             }
                         }
                     }
+                }
+            }
+            // Grass Pack tufts (8 blade variants) as chunked merged meshes:
+            // 60 m chunks keep tris local for frustum culling + PropCuller
+            // distance culling. Tufts start beyond the kerb outer edge
+            // (1.18*HalfWidth) — never on asphalt or kerb.
+            {
+                var grassVariants = GrassPackFactory.GetVariants();
+                if (grassVariants != null && grassVariants.Length > 0)
+                {
+                    var gmat = grassVariants[0].Parts[0].Materials[0];
+                    const float chunkLen = 60f;
+                    int nChunks = Mathf.Max(1, Mathf.CeilToInt(L / chunkLen));
+                    var chunkData = new Dictionary<int, List<(PineVariant v, Vector3 pos, float yaw, float sc)>>();
+                    void AddGrass(float s, float side, float latAbs, float sc)
+                    {
+                        float sw = Profile.Wrap(s);
+                        var f = Profile.FrameAt(sw);
+                        Vector3 pos = f.Position + f.Right * (side * latAbs);
+                        pos.y = TerrainHeightAt(f, side * latAbs, sw) - 0.03f;
+                        int ci = Mathf.Clamp(Mathf.FloorToInt(sw / chunkLen), 0, nChunks - 1);
+                        if (!chunkData.TryGetValue(ci, out var l)) { l = new List<(PineVariant, Vector3, float, float)>(); chunkData[ci] = l; }
+                        l.Add((grassVariants[rng.Next(grassVariants.Length)], pos, R01() * 360f, sc));
+                    }
+                    // Dense verge band just beyond the kerb.
+                    for (float s = 1f; s < L; s += 1.1f + R01() * 0.7f)
+                    {
+                        if (R01() < 0.30f) continue;
+                        var f0 = Profile.FrameAt(Profile.Wrap(s));
+                        float side = R01() < 0.5f ? -1f : 1f;
+                        float latAbs = f0.HalfWidth * 1.18f + 0.25f + Mathf.Pow(R01(), 1.6f) * 4.2f;
+                        AddGrass(s, side, latAbs, 1.05f + R01() * 0.55f);
+                    }
+                    // Field scatter.
+                    for (float s = 6f; s < L; s += 7f + R01() * 6f)
+                    {
+                        if (R01() < 0.4f) continue;
+                        var f0 = Profile.FrameAt(Profile.Wrap(s));
+                        float side = R01() < 0.5f ? -1f : 1f;
+                        float latAbs = f0.HalfWidth * 1.18f + 6f + Mathf.Pow(R01(), 1.3f) * 26f;
+                        AddGrass(s, side, latAbs, 1.25f + R01() * 0.55f);
+                    }
+                    int grassPlaced = 0, grassTris = 0;
+                    var ggroup = new GameObject("GrassPackTufts");
+                    ggroup.transform.SetParent(Root.transform, false);
+                    foreach (var kv in chunkData)
+                    {
+                        int ci = kv.Key;
+                        var centre = Profile.FrameAt(Profile.Wrap(ci * chunkLen + chunkLen * 0.5f)).Position;
+                        var gv = new List<Vector3>(); var guv = new List<Vector2>(); var gt = new List<int>();
+                        foreach (var (v, pos, yaw, sc) in kv.Value)
+                        {
+                            var part = v.Parts[0];
+                            var src = part.Mesh;
+                            if (src == null || src.vertexCount == 0) continue;
+                            var mtx = Matrix4x4.TRS(pos - centre, Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc);
+                            int b = gv.Count;
+                            var sv = src.vertices;
+                            var suv = src.uv;
+                            for (int vi = 0; vi < sv.Length; vi++)
+                            {
+                                gv.Add(mtx.MultiplyPoint3x4(sv[vi]));
+                                guv.Add(suv != null && suv.Length == sv.Length ? suv[vi] : Vector2.zero);
+                            }
+                            var idx = src.GetIndices(0);
+                            if (idx == null || idx.Length == 0) idx = src.triangles;
+                            if (idx == null) continue;
+                            for (int ii = 0; ii < idx.Length; ii++) gt.Add(b + idx[ii]);
+                            grassTris += idx.Length / 3;
+                            grassPlaced++;
+                        }
+                        if (gv.Count == 0 || gt.Count == 0) continue;
+                        var gm = new Mesh { name = $"GrassChunk{ci}" };
+                        gm.vertices = gv.ToArray();
+                        gm.uv = guv.ToArray();
+                        gm.triangles = gt.ToArray();
+                        gm.RecalculateNormals();
+                        var ggo = new GameObject($"GrassChunk{ci}");
+                        ggo.transform.SetParent(ggroup.transform, false);
+                        ggo.transform.position = centre;
+                        ggo.AddComponent<MeshFilter>().sharedMesh = gm;
+                        var gr = ggo.AddComponent<MeshRenderer>();
+                        gr.sharedMaterial = gmat;
+                        gr.shadowCastingMode = ShadowCastingMode.Off;
+                        _houseRoots.Add(ggo.transform); // PropCuller distance-managed
+                    }
+                    Debug.Log($"TrackBuilder: grass pack tufts on {def.id}: {grassPlaced} instances ({grassTris} tris in {chunkData.Count} chunks)");
                 }
             }
             if (verts.Count == 0) return;
@@ -2180,12 +2296,30 @@ namespace KareraSpec
                 // Right kerb: A=inner(+1.0) B=outer(+1.18). Left kerb: A=outer(-1.18) B=inner(-1.0).
                 Quad(v, t, P(f0, 1.0f, 0.045f), P(f1, 1.0f, 0.045f), P(f1, 1.18f, 0.045f), P(f0, 1.18f, 0.045f));
                 Quad(v, t, P(f0, -1.18f, 0.045f), P(f1, -1.18f, 0.045f), P(f1, -1.0f, 0.045f), P(f0, -1.0f, 0.045f));
-                // Edge lines.
-                Quad(vLine, tLine, P(f0, -1.0f, 0.05f), P(f1, -1.0f, 0.05f), P(f1, -0.92f, 0.05f), P(f0, -0.92f, 0.05f));
-                Quad(vLine, tLine, P(f0, 0.92f, 0.05f), P(f1, 0.92f, 0.05f), P(f1, 1.0f, 0.05f), P(f0, 1.0f, 0.05f));
-                // Centre dashes (4 m on, 4 m off at 2 m steps).
-                if (i % 4 < 2)
-                    Quad(vDash, tDash, P(f0, -0.05f, 0.05f), P(f1, -0.05f, 0.05f), P(f1, 0.05f, 0.05f), P(f0, 0.05f, 0.05f));
+                // Edge lines: absolute 0.12 m bands inset 0.15-0.27 m from the
+                // asphalt edge (real roads: ~0.12 m edge line inside the shoulder).
+                {
+                    float hw0 = f0.HalfWidth, hw1 = f1.HalfWidth;
+                    float e0a = (hw0 - 0.27f) / hw0, e0b = (hw0 - 0.15f) / hw0;
+                    float e1a = (hw1 - 0.27f) / hw1, e1b = (hw1 - 0.15f) / hw1;
+                    Quad(vLine, tLine, P(f0, -e0a, 0.05f), P(f1, -e1a, 0.05f), P(f1, -e1b, 0.05f), P(f0, -e0b, 0.05f));
+                    Quad(vLine, tLine, P(f0, e0b, 0.05f), P(f1, e1b, 0.05f), P(f1, e1a, 0.05f), P(f0, e0a, 0.05f));
+                    // Centre dashes (4 m on, 4 m off at 2 m steps), absolute 0.18 m wide.
+                    if (i % 4 < 2)
+                    {
+                        float c0 = 0.09f / hw0, c1 = 0.09f / hw1;
+                        Quad(vDash, tDash, P(f0, -c0, 0.05f), P(f1, -c1, 0.05f), P(f1, c1, 0.05f), P(f0, c0, 0.05f));
+                        // 4-lane carriageways: same-direction lane dividers at +-3.6 m.
+                        string rc = Profile.Def != null ? Profile.Def.roadClass : null;
+                        string tid = Profile.Def != null ? Profile.Def.id : "";
+                        if (rc == "fourlane" || tid == "coast")
+                        {
+                            float d0 = 3.6f / hw0, d1 = 3.6f / hw1, w0 = 0.12f / hw0, w1 = 0.12f / hw1;
+                            Quad(vDash, tDash, P(f0, -(d0 + w0), 0.05f), P(f1, -(d1 + w1), 0.05f), P(f1, -(d1 - w1), 0.05f), P(f0, -(d0 - w0), 0.05f));
+                            Quad(vDash, tDash, P(f0, (d0 - w0), 0.05f), P(f1, (d1 - w1), 0.05f), P(f1, (d1 + w1), 0.05f), P(f0, (d0 + w0), 0.05f));
+                        }
+                    }
+                }
             }
             var white = Mat(new Color(0.93f, 0.92f, 0.87f), true);
             // Kerbs carry colliders: otherwise wheels crossing the road edge fall
@@ -2247,27 +2381,40 @@ namespace KareraSpec
 
         void BuildTerrain(TrackDef def, PaletteDef pal)
         {
-            // Extra columns at -1.2/-2.4 m (inside the kerb edge, tucked under the road
-            // mesh) overlap the road/kerb colliders so there is never a gap at the edge.
-            float[] extras = { 34f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f, -1.2f, -2.4f };
+            // Terrain starts AT the kerb outer edge (offset 0 = 1.18*HalfWidth):
+            // columns tucked inside the kerb under the asphalt poked through the
+            // road on banked bends (4 m chords vs the road's 2 m ribbon + changing
+            // BankSlope) — the green patches in the road. The kerb mesh already
+            // covers 1.0..1.18*HalfWidth with colliders, so no gap remains.
+            float[] extras = { 34f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f };
             var verts = new List<Vector3>();
             var cols = new List<Color>();
+            var uvs = new List<Vector2>();
+            bool useGroundTex = GroundTex() != null;
             var tris = new List<int>();
             Color baseGround = pal.Ground();
             Color dirt = baseGround * 0.62f;
 
-            void QuadC(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color c0, Color c1, Color c2, Color c3)
+            void QuadC(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color c0, Color c1, Color c2, Color c3, Vector2 u0, Vector2 u1, Vector2 u2, Vector2 u3)
             {
                 int b = verts.Count;
                 verts.Add(p0); verts.Add(p1); verts.Add(p2); verts.Add(p3);
                 cols.Add(c0); cols.Add(c1); cols.Add(c2); cols.Add(c3);
+                uvs.Add(u0); uvs.Add(u1); uvs.Add(u2); uvs.Add(u3);
                 tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
                 tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
             }
+            Vector2 UVAt(float signedOff, float s) => new Vector2(signedOff / 9f, s / 9f); // 9 m ground-texture tile
             Vector3 TP(TrackFrame f, float signedOff, float s)
             {
                 var p = f.Position + f.Right * signedOff;
                 p.y = TerrainHeightAt(f, signedOff, s);
+                // Tuck the mesh slightly below the kerb at the seam so bend
+                // chords can never poke over the road surface (placement keeps
+                // using TerrainHeightAt, so props are unaffected).
+                float edge = f.HalfWidth * 1.18f;
+                float dB = Mathf.Max(0f, Mathf.Abs(signedOff) - edge);
+                p.y -= 0.06f * (1f - Mathf.Clamp01(dB / 2.5f));
                 return p;
             }
             Color ColAt(float signedOff, float s)
@@ -2279,16 +2426,25 @@ namespace KareraSpec
                 float farT = Mathf.Clamp01((edgeDist - 20f) / 18f);
                 farT = farT * farT * (3f - 2f * farT);
                 variation = Mathf.Lerp(variation, 1f, farT);
-                var c = baseGround * variation;
                 // Dirt shoulder tint near the kerb fading into the field.
                 float dirtF = edgeDist < 10f ? 0.35f : edgeDist < 14f ? 0.15f : 0f;
+                if (useGroundTex)
+                {
+                    // Texture carries the colour: vertex colours become neutral
+                    // variation (dirt-brown near the kerb), tint comes from material.
+                    var gc = new Color(variation, variation, variation);
+                    return Color.Lerp(gc, new Color(0.74f, 0.62f, 0.48f), dirtF);
+                }
+                var c = baseGround * variation;
                 return Color.Lerp(c, dirt, dirtF);
             }
 
-            int n = Mathf.CeilToInt(Profile.Length / 4f);
+            // 2 m steps match the road ribbon resolution so terrain chords track
+            // the road's curvature/banking instead of cutting across it.
+            int n = Mathf.CeilToInt(Profile.Length / 2f);
             for (int i = 0; i < n; i++)
             {
-                float s0 = i * 4f, s1 = (i + 1) * 4f;
+                float s0 = i * 2f, s1 = (i + 1) * 2f;
                 var f0 = Profile.FrameAt(s0);
                 var f1 = Profile.FrameAt(s1);
                 float edge0 = f0.HalfWidth * 1.18f, edge1 = f1.HalfWidth * 1.18f;
@@ -2316,22 +2472,33 @@ namespace KareraSpec
                 {
                     QuadC(
                         TP(f0, offs0[j], s0), TP(f1, offs1[j], s1), TP(f1, offs1[j + 1], s1), TP(f0, offs0[j + 1], s0),
-                        ColAt(offs0[j], s0), ColAt(offs1[j], s1), ColAt(offs1[j + 1], s1), ColAt(offs0[j + 1], s0));
+                        ColAt(offs0[j], s0), ColAt(offs1[j], s1), ColAt(offs1[j + 1], s1), ColAt(offs0[j + 1], s0),
+                        UVAt(offs0[j], s0), UVAt(offs1[j], s1), UVAt(offs1[j + 1], s1), UVAt(offs0[j + 1], s0));
                 }
             }
             var mesh = new Mesh { name = "Terrain" };
             mesh.SetVertices(verts);
             mesh.SetColors(cols);
+            if (uvs.Count == verts.Count) mesh.SetUVs(0, uvs);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             var go = new GameObject("Terrain");
             go.transform.SetParent(Root.transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.tag = SurfaceTagForTheme(def.theme);
-            // Vertex colours are absolute (baseGround * variation, converging to
-            // the far-plane colour at the ribbon edge) — material stays white so
-            // they are not multiplied by the palette colour a second time.
-            go.AddComponent<MeshRenderer>().sharedMaterial = Mat(Color.white, true);
+            // Textured ground (9 m tile) tinted by the palette hue like the road;
+            // vertex colours carry neutral variation + dirt shoulder. Without
+            // the texture, vertex colours are absolute palette colours instead.
+            var terrMat = Mat(Color.white, true);
+            if (useGroundTex)
+            {
+                terrMat.mainTexture = GroundTex();
+                var rc = pal.Ground();
+                float lum = (rc.r + rc.g + rc.b) / 3f;
+                if (lum > 0.001f)
+                    terrMat.color = new Color(Mathf.Clamp(rc.r / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.g / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.b / lum * 0.92f, 0f, 1.15f));
+            }
+            go.AddComponent<MeshRenderer>().sharedMaterial = terrMat;
             go.AddComponent<MeshCollider>().sharedMesh = mesh; // drivable off-road surface
         }
 

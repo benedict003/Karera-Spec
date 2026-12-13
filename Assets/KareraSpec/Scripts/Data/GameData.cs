@@ -40,7 +40,7 @@ namespace KareraSpec
     [Serializable]
     public class TrackDef
     {
-        public string id, name, theme;
+        public string id, name, theme, roadClass; // narrow2 | medium2 | wide2 | fourlane
         public int laps, propSeed, musicKey, difficulty;
         public float halfWidth, aiLine;
         public TrackPointDef[] points;
