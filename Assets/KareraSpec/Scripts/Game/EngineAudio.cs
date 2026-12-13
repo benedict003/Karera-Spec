@@ -69,7 +69,7 @@ namespace KareraSpec
                     wind01 += tBoost * tBoost * (3f - 2f * tBoost) * 0.45f;
                 }
                 wind01 = Mathf.Clamp01(wind01);
-                float windVol = 0.65f * Mathf.Pow(wind01, 1.5f);
+                float windVol = 0.39f * Mathf.Pow(wind01, 1.5f); // -40% wind volume
                 _wind.volume = Mathf.Lerp(_wind.volume, windVol, Time.unscaledDeltaTime * 3f);
                 _wind.pitch = 0.75f + 0.8f * wind01;
                 if (_windFilter != null) _windFilter.cutoffFrequency = 500f + 2200f * wind01;

@@ -1091,23 +1091,28 @@ namespace KareraSpec
         void LateUpdate()
         {
             // Impact jiggle on the visual container only (physics untouched).
+            // The container also carries a permanent -0.07 m body drop: the body
+            // sits lower over the wheels (wheels closer to the body / filled
+            // arches) while wheel pivots below are world-positioned every frame,
+            // so tyres stay planted and colliders are unaffected.
             if (visualRoot != null)
             {
+                const float bodyDropY = -0.07f;
                 _impactJiggle *= Mathf.Exp(-5f * Time.deltaTime);
                 if (_impactJiggle > 0.002f)
                 {
                     float t = Time.time;
                     visualRoot.localPosition = new Vector3(
                         Mathf.Sin(t * 61f) * 0.03f,
-                        Mathf.Sin(t * 53f) * 0.02f,
-                        Mathf.Cos(t * 47f) * 0.03f) * _impactJiggle;
+                        bodyDropY + Mathf.Sin(t * 53f) * 0.02f,
+                        Mathf.Cos(t * 47f) * 0.03f) * _impactJiggle + new Vector3(0f, bodyDropY * (1f - _impactJiggle), 0f);
                     visualRoot.localRotation = Quaternion.Euler(
                         Mathf.Sin(t * 59f) * 1.3f * _impactJiggle, 0f,
                         Mathf.Cos(t * 63f) * 1.3f * _impactJiggle);
                 }
-                else if (visualRoot.localPosition != Vector3.zero)
+                else if (visualRoot.localPosition != new Vector3(0f, bodyDropY, 0f))
                 {
-                    visualRoot.localPosition = Vector3.zero;
+                    visualRoot.localPosition = new Vector3(0f, bodyDropY, 0f);
                     visualRoot.localRotation = Quaternion.identity;
                 }
             }

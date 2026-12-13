@@ -55,7 +55,7 @@ namespace KareraSpec
         float _nextLapBoundary;
         float _lapStartTime;
         float _countdownTimer;
-        float _returnToRoadTimer = -1f; // >=0: counting down (3.00s) to return-to-road via R
+        float _returnToRoadTimer = -1f; // >=0: counting down (1.50s) to return-to-road via R
         bool _rPrevHeld;    // previous frame's return-key level (edge detection, self-syncing)
         float _rHoldTime;   // accumulated hold time (covers flickery/ghosted key contact)
         bool _rHoldLock;    // latched until key release after a successful trigger
@@ -712,11 +712,11 @@ namespace KareraSpec
         void StartReturnToRoad()
         {
             if (_playerBuilt == null || _playerBuilt.Controller == null || _playerBuilt.Root == null) return;
-            _returnToRoadTimer = 3f;
+            _returnToRoadTimer = 1.5f;
             var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
             if (rb != null) rb.isKinematic = true; // freeze in place during the countdown
             _playerBuilt.Controller.ControlsEnabled = false;
-            _ui.SetCountdown("3.00");
+            _ui.SetCountdown("1.50");
             _ui.Notify("Returning to road...");
         }
 
@@ -782,7 +782,7 @@ namespace KareraSpec
                 return;
             }
 
-            // R: timed return to road (3.00s decimal countdown). One press starts
+            // R: timed return to road (1.50s decimal countdown). One press starts
             // it; further presses while counting are ignored (no cancel toggle).
             // Pressing during the race Countdown queues the return for GO.
             // (Race restart now lives in the pause menu.)

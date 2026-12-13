@@ -147,8 +147,8 @@ namespace KareraSpec
             // Sense of speed: with speed the camera drops lower and pulls
             // back (peripheral ground rushes faster, car feels quicker).
             Vector3 effOffset = new Vector3(offset.x,
-                Mathf.Lerp(offset.y, 1.45f, _speed01),
-                Mathf.Lerp(offset.z, -8.6f, _speed01));
+                Mathf.Lerp(offset.y, 1.45f, _speed01 * 0.25f),
+                Mathf.Lerp(offset.z, -8.6f, _speed01 * 0.25f)); // speed zoom/pull-back cut 75%
             return basePos + yawOnly * effOffset;
         }
 
@@ -217,7 +217,7 @@ namespace KareraSpec
             _speed01 = Mathf.MoveTowards(_speed01, speedTarget, speedRate * dt);
             if (_cam != null)
             {
-                float fovTarget = _baseFov + 11f * _speed01;
+                float fovTarget = _baseFov + 2.75f * _speed01; // was +11deg: speed FOV kick cut 75%
                 _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, fovTarget, 1f - Mathf.Exp(-4f * dt));
             }
             if (_speedLines != null) _speedEmission.rateOverTime = 90f * _speed01;
@@ -232,8 +232,8 @@ namespace KareraSpec
             {
                 float sh = _trauma * _trauma;
                 float t = Time.time;
-                transform.position += (transform.right * Mathf.Sin(t * 61.7f) + transform.up * Mathf.Sin(t * 53.3f + 1.7f)) * (0.16f * sh);
-                transform.Rotate(Mathf.Sin(t * 71.3f) * 1.1f * sh, 0f, Mathf.Sin(t * 67.9f + 2.1f) * 1.4f * sh);
+                transform.position += (transform.right * Mathf.Sin(t * 61.7f) + transform.up * Mathf.Sin(t * 53.3f + 1.7f)) * (0.016f * sh);
+                transform.Rotate(Mathf.Sin(t * 71.3f) * 0.11f * sh, 0f, Mathf.Sin(t * 67.9f + 2.1f) * 0.14f * sh); // impact shake -90%
                 _trauma = Mathf.Max(0f, _trauma - dt * 1.5f);
             }
             // Wind buffet at speed: tiny high-frequency vibration that
@@ -242,9 +242,9 @@ namespace KareraSpec
             if (_speed01 > 0.02f)
             {
                 float t = Time.time;
-                float amp = 0.015f * _speed01 * _speed01;
+                float amp = 0.0015f * _speed01 * _speed01; // buffet -90%
                 transform.position += (transform.right * Mathf.Sin(t * 47f + 1.3f) + transform.up * Mathf.Sin(t * 39f)) * amp;
-                transform.Rotate(Mathf.Sin(t * 53f) * 0.04f * _speed01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.06f * _speed01);
+                transform.Rotate(Mathf.Sin(t * 53f) * 0.004f * _speed01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.006f * _speed01);
             }
         }
     }
