@@ -1765,14 +1765,14 @@ namespace KareraSpec
             }
             // How far a straight vehicle's ends swing toward the inside of a
             // bend relative to its centre (chord sagitta over the bend radius
-            // estimated from heading change over +-10 m).
+            // estimated from heading change over +-16 m).
             float Sagitta(float s, float halfLen)
             {
-                float h1 = Profile.FrameAt(Profile.Wrap(s - 10f)).HeadingRad * Mathf.Rad2Deg;
-                float h2 = Profile.FrameAt(Profile.Wrap(s + 10f)).HeadingRad * Mathf.Rad2Deg;
+                float h1 = Profile.FrameAt(Profile.Wrap(s - 16f)).HeadingRad * Mathf.Rad2Deg;
+                float h2 = Profile.FrameAt(Profile.Wrap(s + 16f)).HeadingRad * Mathf.Rad2Deg;
                 float d = Mathf.Abs(Mathf.DeltaAngle(h1, h2)) * Mathf.Deg2Rad;
                 if (d < 0.01f) return 0f;
-                float R = 20f / d;
+                float R = 32f / d;
                 float a = Mathf.Min(halfLen, R * 0.9f);
                 return R - Mathf.Sqrt(Mathf.Max(R * R - a * a, 0f));
             }
@@ -1820,9 +1820,9 @@ namespace KareraSpec
                         // plus bend sagitta for the vehicle's length. Below the
                         // hard floor (body surface >0.35 m beyond the edge) the
                         // spot is pinched by both arms — skip rather than block.
-                        float need = halfW + 0.9f + Sagitta(s, halfL);
+                        float need = halfW + 1.6f + Sagitta(s, halfL);
                         pos = ClearOfRoad(pos, need, out var nf, out float ns);
-                        if (!ClearFloor(pos, halfW + 0.35f)) { skipped++; continue; }
+                        if (!ClearFloor(pos, halfW + 0.8f)) { skipped++; continue; }
                         pos.y = TerrainHeightAt(nf, Vector3.Dot(nf.Right, pos - nf.Position), ns) - 0.05f;
                         float yaw = f.HeadingRad * Mathf.Rad2Deg + (R01() < 0.85f ? 0f : 180f) + (R01() - 0.5f) * 6f;
                         if (PlaceProp(prefab, group.transform, pos, yaw, th, true, false) != null) cars++;
@@ -1881,9 +1881,9 @@ namespace KareraSpec
                     // one side, so a root at edge+1.3 put the sidecar body on
                     // the asphalt whenever the yaw faced it toward the road.
                     float bikeHalfW = trike ? 1.65f : 0.35f;
-                    float bikeNeed = bikeHalfW + 0.7f + Sagitta(s, 1.1f);
+                    float bikeNeed = bikeHalfW + 1.2f + Sagitta(s, 1.1f);
                     pos = ClearOfRoad(pos, bikeNeed, out var bf, out float bs);
-                    if (!ClearFloor(pos, bikeHalfW + 0.3f)) { skipped++; continue; }
+                    if (!ClearFloor(pos, bikeHalfW + 0.6f)) { skipped++; continue; }
                     pos.y = TerrainHeightAt(bf, Vector3.Dot(bf.Right, pos - bf.Position), bs) - 0.03f;
                     var root = new GameObject(trike ? "Tricycle" : "Motorcycle");
                     root.transform.SetParent(group.transform, false);
@@ -1931,7 +1931,7 @@ namespace KareraSpec
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(js)) - 0.03f;
                 // Jeepney body is 2.4 m wide / 7.2 m long: enforce the same
                 // Euclidean clearance (half-width + margin + bend sagitta).
-                pos = ClearOfRoad(pos, 1.25f + 0.9f + Sagitta(js, 3.6f), out var jf, out float jns);
+                pos = ClearOfRoad(pos, 1.25f + 1.5f + Sagitta(js, 3.6f), out var jf, out float jns);
                 pos.y = TerrainHeightAt(jf, Vector3.Dot(jf.Right, pos - jf.Position), jns) - 0.03f;
                 var root = new GameObject("Jeepney");
                 root.transform.SetParent(group.transform, false);

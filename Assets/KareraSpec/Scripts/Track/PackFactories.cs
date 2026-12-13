@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace KareraSpec
@@ -243,13 +244,27 @@ namespace KareraSpec
             return _vcLiteMat;
         }
 
-        // Real mango pack variants (01/02/03): slot0 = leaves (alpha-cutout), slot1 = bark.
+        // Real mango pack variants (01/02/03). Materials are assigned BY NAME
+        // (leaves/trunk) because FBX exporters reorder slots — assigning by
+        // index put the bark texture on the canopy (grey rocky trees).
         public static PineVariant GetMango(int n)
         {
             string key = $"mango{n}";
             if (_byName.TryGetValue(key, out var v)) return v;
             var prefab = Resources.Load<GameObject>($"Models/TreesPack/tree_mango_0{n}");
-            v = PackVariantUtil.FromPrefab(prefab, new[] { MangoLeavesMat(), MangoBarkMat() });
+            Material[] mats = null;
+            if (prefab != null)
+            {
+                var rend = prefab.GetComponentInChildren<Renderer>(true);
+                if (rend != null && rend.sharedMaterials != null && rend.sharedMaterials.Length > 0)
+                {
+                    mats = rend.sharedMaterials.Select(m =>
+                        m != null && m.name.IndexOf("leaves", StringComparison.OrdinalIgnoreCase) >= 0
+                            ? MangoLeavesMat() : MangoBarkMat()).ToArray();
+                }
+            }
+            if (mats == null) mats = new[] { MangoLeavesMat(), MangoBarkMat() };
+            v = PackVariantUtil.FromPrefab(prefab, mats);
             if (v == null) Debug.LogWarning($"TreePackFactory: mango{n} missing");
             else Debug.Log($"TreePack tree_mango_0{n}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");
             _byName[key] = v;
