@@ -266,6 +266,38 @@ namespace KareraSpec
             }
         }
 
+        /// <summary>Clear all transient driving state (unstuck pulse/timers, queued
+        /// slowdowns, drift/recovery factors, reverse flag, powertrain gear/RPM).
+        /// Called on respawn so nothing from before the teleport (e.g. an active
+        /// reverse unstuck pulse) resumes and drives the car back off the road.</summary>
+        public void ResetDynamicState()
+        {
+            EnsureComponents();
+            _unstickTimer = 0f;
+            _unstickCooldown = 0f;
+            _stuckTimer = 0f;
+            _slowAmount = 0f;
+            _slowRate = 0f;
+            _reversing = false;
+            _throttle = 0f;
+            _handbrakeAmount = 0f;
+            _handbrakeTimer = 0f;
+            _driftTime = 0f;
+            _recoveryFactor = 0f;
+            _counterSmooth = 0f;
+            _counterPushTimer = 0f;
+            if (_powertrain != null) _powertrain.Reset();
+            if (wheels != null)
+            {
+                foreach (var wc in wheels)
+                {
+                    if (wc == null) continue;
+                    wc.motorTorque = 0f;
+                    wc.brakeTorque = 0f;
+                }
+            }
+        }
+
         /// <summary>Smoothly shed speed: decelerate by totalMps over duration seconds (queued/merged).</summary>
         public void ApplySlowdown(float totalMps, float duration)
         {

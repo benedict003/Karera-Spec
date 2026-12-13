@@ -593,10 +593,18 @@ namespace KareraSpec
                 CurrentProfile.ClosestS(carPos, bestS, out s, out lateral);
             }
             var fr = CurrentProfile.FrameAt(s);
-            _playerBuilt.Root.transform.position = fr.Position + Vector3.up * 0.6f;
+            // Slight lane offset (deterministic by s) so we don't materialize
+            // exactly on top of a passing bot at the centreline.
+            float lane = Mathf.Sin(s * 12.9898f) * fr.HalfWidth * 0.45f;
+            _playerBuilt.Root.transform.position = fr.Position + fr.Right * lane + Vector3.up * 0.6f;
             _playerBuilt.Root.transform.rotation = Quaternion.LookRotation(fr.Forward, Vector3.up);
             var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
             if (rb != null) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+            // Clear transient state (active reverse unstuck-pulse, stuck timers,
+            // queued slowdowns, gear/RPM) — otherwise it resumes the instant
+            // controls restore and drives the car straight back off the road.
+            if (_playerBuilt.Controller != null) _playerBuilt.Controller.ResetDynamicState();
+            Physics.SyncTransforms();
             _lastClosestS = s;
             _ui.Notify(message);
         }
