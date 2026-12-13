@@ -172,6 +172,22 @@ namespace KareraSpec
                 xs[i] = Vector3.Lerp(dense[cursor], dense[(cursor + 1) % m], t);
                 ws[i] = Mathf.Lerp(denseW[cursor], denseW[(cursor + 1) % m], t);
             }
+            // Centripetal Catmull-Rom can leave near-cusp kinks (1-2 samples) at
+            // sharp control angles. A binomial [1 4 6 4 1] filter is exact on
+            // constant-radius arcs (heading is linear there) but spreads those
+            // isolated direction spikes over a few metres, so the road mesh,
+            // physics and AI all get a rounder, drivable corner instead of a
+            // pinch. Four passes; wrap-around keeps the loop seam continuous.
+            for (int pass = 0; pass < 4; pass++)
+            {
+                var sm = new Vector3[count];
+                for (int i = 0; i < count; i++)
+                {
+                    sm[i] = (xs[(i - 2 + count) % count] + 4f * xs[(i - 1 + count) % count]
+                           + 6f * xs[i] + 4f * xs[(i + 1) % count] + xs[(i + 2) % count]) / 16f;
+                }
+                System.Array.Copy(sm, xs, count);
+            }
             var heading = new float[count];
             var hw = new float[count];
             for (int i = 0; i < count; i++)
