@@ -154,11 +154,32 @@ namespace KareraSpec.Editor
             Debug.Log($"Flame assets created: {matPath} (shader: {sh.name})");
         }
 
+        /// <summary>Baked skid-mark material (Phase 7): Sprites/Default (vertex
+        /// colour x colour, transparent, depth-write off, double-sided) with a
+        /// near-black tint; per-quad alpha comes from mesh vertex colours.</summary>
+        public static void EnsureSkidAssets()
+        {
+            const string matPath = "Assets/KareraSpec/Resources/Materials/Skid.mat";
+            if (AssetDatabase.LoadAssetAtPath<Material>(matPath) != null) return;
+            var sh = Shader.Find("Sprites/Default");
+            if (sh == null) { Debug.LogWarning("Skid assets: Sprites/Default shader not found"); return; }
+            var mat = new Material(sh)
+            {
+                name = "Skid",
+                color = new Color(0.06f, 0.06f, 0.06f, 1f),
+                renderQueue = 3000,
+            };
+            AssetDatabase.CreateAsset(mat, matPath);
+            AssetDatabase.SaveAssets();
+            Debug.Log($"Skid assets created: {matPath} (shader: {sh.name})");
+        }
+
         [MenuItem("Karera Spec/Build Windows Player")]
         public static void BuildWindowsPlayer()
         {
             EnsureSmokeAssets();
             EnsureFlameAssets();
+            EnsureSkidAssets();
             const string scenePath = "Assets/Scenes/KareraSpec.unity";
             string outDir = System.IO.Path.Combine(Application.dataPath, "..", "Builds", "KareraSpec");
             System.IO.Directory.CreateDirectory(outDir);
