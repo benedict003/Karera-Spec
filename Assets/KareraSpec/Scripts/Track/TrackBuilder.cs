@@ -438,7 +438,7 @@ namespace KareraSpec
                 sf = Mathf.Min(sf, 12f / Mathf.Max(v.Size.x, 0.1f), 15f / Mathf.Max(v.Size.z, 0.1f));
                 sf = Mathf.Clamp(sf, 0.15f, 3f);
                 float boundR = 0.5f * Mathf.Sqrt(v.Size.x * v.Size.x + v.Size.z * v.Size.z) * sf;
-                pos = PushClearOfRoad(pos, boundR + 1.0f, out _, out _);
+                pos = PushClearOfRoad(pos, boundR + 2.0f, out _, out _);
                 {
                     var away = pos - avoidPt; away.y = 0f;
                     float needD = avoidBase + boundR + 1.2f;
@@ -772,7 +772,7 @@ namespace KareraSpec
                 float latAbs = Mathf.Max(f.HalfWidth + 10f + R01() * 5f, f.HalfWidth + boundR + 1.5f);
                 float lat = side * latAbs;
                 Vector3 pos = f.Position + f.Right * lat;
-                pos = ClearBuilding(pos, boundR + 1.0f, out var bf2, out float bs2);
+                pos = ClearBuilding(pos, boundR + 2.0f, out var bf2, out float bs2);
                 pos.y = TerrainHeightAt(bf2, Vector3.Dot(bf2.Right, pos - bf2.Position), bs2) - 0.3f;
                 if (Physics.Raycast(pos + Vector3.up * 30f, Vector3.down, out var thit, 80f, ~(1 << 8), QueryTriggerInteraction.Ignore)
                     && thit.collider.GetComponentInParent<RockPush>() == null)
@@ -1214,7 +1214,7 @@ namespace KareraSpec
                 else if (roll < 0.70f) { v = lush; hMin = 8f; hMax = 12f; }    // Duhat
                 else if (roll < 0.86f) { v = small; hMin = 6f; hMax = 9f; }    // Star Apple
                 else { v = regular; hMin = 7f; hMax = 10f; }                   // Kamanchile
-                RoadsideTree(s, side, f0.HalfWidth + 5f + R01() * 7f, v, hMin, hMax, 2.4f);
+                RoadsideTree(s, side, f0.HalfWidth + 5f + R01() * 7f, v, hMin, hMax, 3.4f);
                 placedFruit++;
             }
             // Shade trees (Rain Tree / Mahogany) along the road.
@@ -1227,7 +1227,7 @@ namespace KareraSpec
                 var shadeV = rain ? (acacia ?? lush) : regular;
                 float shadeH0 = rain ? (acacia != null ? 7.5f : 13f) : 12f;
                 float shadeH1 = rain ? (acacia != null ? 10f : 17f) : 16f;
-                RoadsideTree(s, side, f0.HalfWidth + 6f + R01() * 7f, shadeV, shadeH0, shadeH1, 2.4f);
+                RoadsideTree(s, side, f0.HalfWidth + 6f + R01() * 7f, shadeV, shadeH0, shadeH1, 3.4f);
                 placedShade++;
             }
             // Flowering bushes at the verge (visual only).
@@ -1237,7 +1237,7 @@ namespace KareraSpec
                 var f0 = Profile.FrameAt(Profile.Wrap(s));
                 float side = R01() < 0.5f ? -1f : 1f;
                 RoadsideTree(s, side, f0.HalfWidth + 2.8f + R01() * 2.2f,
-                    R01() < 0.5f ? flowerRed : flowerWhite, 0.8f, 1.3f, 1.2f, false);
+                    R01() < 0.5f ? flowerRed : flowerWhite, 0.8f, 1.3f, 2.0f, false);
                 placedBush++;
             }
             // Coconut palms along the road (villages + rural stretches).
@@ -1249,7 +1249,7 @@ namespace KareraSpec
                     if (R01() < 0.35f) continue;
                     var f0 = Profile.FrameAt(Profile.Wrap(s));
                     float side = R01() < 0.5f ? -1f : 1f;
-                    RoadsideTree(s, side, f0.HalfWidth + 4.5f + R01() * 5.5f, palm, 9f, 14f, 2.2f);
+                    RoadsideTree(s, side, f0.HalfWidth + 4.5f + R01() * 5.5f, palm, 9f, 14f, 3.2f);
                     placedPalm++;
                 }
             }
@@ -1270,7 +1270,7 @@ namespace KareraSpec
                 else if (roll < 0.84f) { v = lush; hMin = 13f; hMax = 17f; }                    // Dao
                 else if (roll < 0.92f) { v = regular; hMin = 11f; hMax = 15f; }                 // Kalumpit
                 else { v = small; hMin = 7f; hMax = 10f; }                                     // Benegad
-                RoadsideTree(s, side, f0.HalfWidth + 18f + R01() * 45f, v, hMin, hMax, 2.4f);
+                RoadsideTree(s, side, f0.HalfWidth + 18f + R01() * 45f, v, hMin, hMax, 3.4f);
                 placedForest++;
             }
             // Forest groves (Capitol Forest-style patches).
@@ -1286,7 +1286,7 @@ namespace KareraSpec
                     float latAbs = f0.HalfWidth + 16f + R01() * 40f;
                     var v = R01() < 0.35f ? lush : (R01() < 0.5f ? regular : spruce1);
                     float h = v == spruce1 ? 13f + R01() * 5f : 11f + R01() * 6f;
-                    RoadsideTree(ss, side, latAbs, v, h, h, 2.4f);
+                    RoadsideTree(ss, side, latAbs, v, h, h, 3.4f);
                     placedForest++;
                 }
             }
@@ -1478,7 +1478,7 @@ namespace KareraSpec
                         float lat = outside * (f.HalfWidth + 2.3f);
                         Vector3 pos = f.Position + f.Right * lat;
                         Vector3 pos0 = pos;
-                        pos = ClearOfRoad(pos, 1.0f + BendSagitta(fs, 3.75f), out var nf2, out float ns2);
+                        pos = ClearOfRoad(pos, 2.2f + BendSagitta(fs, 3.75f), out var nf2, out float ns2);
                         if ((pos - pos0).sqrMagnitude > 0.0001f) fencesPushed++;
                         pos.y = TerrainHeightAt(nf2, Vector3.Dot(nf2.Right, pos - nf2.Position), ns2) + 0.45f;
                         var seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -1564,7 +1564,7 @@ namespace KareraSpec
             {
                 float side = (lamps % 2 == 0) ? -1f : 1f;
                 var f = Profile.FrameAt(Profile.Wrap(s));
-                float lat = side * (f.HalfWidth + 2.4f);
+                float lat = side * (f.HalfWidth + 3.9f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.1f;
                 var prefab = (lamps % 2 == 0 ? lampA : lampB) ?? lampA ?? lampB;
@@ -1573,7 +1573,7 @@ namespace KareraSpec
             // Stop sign near start + street sign at the hub.
             {
                 var f = Profile.FrameAt(18f);
-                float lat = f.HalfWidth + 2.2f;
+                float lat = f.HalfWidth + 3.5f;
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, 18f) - 0.1f;
                 if (PlaceProp(signStop, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + 180f, 2.6f, false, false) != null) signs++;
@@ -1587,7 +1587,7 @@ namespace KareraSpec
                 if (Mathf.Abs(dh) < 25f) continue;
                 float outside = dh > 0f ? -1f : 1f;
                 var f = Profile.FrameAt(Profile.Wrap(s));
-                float lat = outside * (f.HalfWidth + 3.2f);
+                float lat = outside * (f.HalfWidth + 4.5f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.1f;
                 if (PlaceProp(signWarn, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + 180f, 2.8f, false, false) != null) signs++;
@@ -1690,7 +1690,7 @@ namespace KareraSpec
                     var f = Profile.FrameAt(Profile.Wrap(s));
                     float lat = side * (f.HalfWidth + 4f + R01() * 5f);
                     Vector3 pos = f.Position + f.Right * lat;
-                    pos = ClearNear(pos, 2.2f, out var nf3, out float ns3);
+                    pos = ClearNear(pos, 3.2f, out var nf3, out float ns3);
                     pos.y = TerrainHeightAt(nf3, Vector3.Dot(nf3.Right, pos - nf3.Position), ns3) - 0.25f;
                     var placedTree = PlaceProp(trees[rng.Next(trees.Count)], group.transform, pos, R01() * 360f, 5.5f + R01() * 3f, false, false);
                     if (placedTree != null)
@@ -1776,6 +1776,51 @@ namespace KareraSpec
                 float a = Mathf.Min(halfLen, R * 0.9f);
                 return R - Mathf.Sqrt(Mathf.Max(R * R - a * a, 0f));
             }
+            // Scenery-road segments: parked vehicles must also stay clear of
+            // side-street junctions (clear of the race road can still sit in a
+            // junction apron where a scenery road crosses).
+            var parkScenerySegs = new List<(Vector3 a, Vector3 b, float halfW)>();
+            var parkSceneryAsset = Resources.Load<TextAsset>("Data/scenery_roads");
+            if (parkSceneryAsset != null)
+            {
+                var pdata = JsonUtility.FromJson<SceneryRoadData>(parkSceneryAsset.text);
+                if (pdata != null && pdata.roads != null)
+                {
+                    foreach (var road in pdata.roads)
+                    {
+                        if (road.coords == null || road.coords.Length < 4) continue;
+                        float halfWsP = Mathf.Max(road.width, 2f) * 0.5f;
+                        for (int i = 0; i + 2 < road.coords.Length; i += 2)
+                        {
+                            Vector3 pa = new Vector3(road.coords[i], 0f, road.coords[i + 1]);
+                            Vector3 pb = new Vector3(road.coords[i + 2], 0f, road.coords[i + 3]);
+                            parkScenerySegs.Add((pa, pb, halfWsP));
+                        }
+                    }
+                }
+            }
+            Vector3 PushClearOfScenery(Vector3 pos, float needBeyond)
+            {
+                for (int iter = 0; iter < 3; iter++)
+                {
+                    float bestD = float.MaxValue; Vector3 bestPt = pos; float bestHalf = 0f;
+                    foreach (var seg in parkScenerySegs)
+                    {
+                        Vector3 ab = seg.b - seg.a; ab.y = 0f;
+                        float len2 = ab.sqrMagnitude;
+                        float t = len2 > 1e-6f ? Mathf.Clamp01(Vector3.Dot(pos - seg.a, ab) / len2) : 0f;
+                        Vector3 cp = seg.a + ab * t;
+                        float d = Vector3.Distance(new Vector3(pos.x, 0f, pos.z), cp);
+                        if (d < bestD) { bestD = d; bestPt = cp; bestHalf = seg.halfW; }
+                    }
+                    float needS = bestHalf + needBeyond;
+                    if (bestD >= needS || bestD > 200f) break;
+                    Vector3 away = pos - bestPt; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = Vector3.forward;
+                    pos += away.normalized * (needS - bestD);
+                }
+                return pos;
+            }
             int skipped = 0;
 
             // --- Cars/vans/trucks along village segments ---
@@ -1820,9 +1865,10 @@ namespace KareraSpec
                         // plus bend sagitta for the vehicle's length. Below the
                         // hard floor (body surface >0.35 m beyond the edge) the
                         // spot is pinched by both arms — skip rather than block.
-                        float need = halfW + 1.6f + Sagitta(s, halfL);
+                        float need = halfW + 2.2f + Sagitta(s, halfL);
                         pos = ClearOfRoad(pos, need, out var nf, out float ns);
-                        if (!ClearFloor(pos, halfW + 0.8f)) { skipped++; continue; }
+                        pos = PushClearOfScenery(pos, halfW + 1.2f);
+                        if (!ClearFloor(pos, halfW + 1.2f)) { skipped++; continue; }
                         pos.y = TerrainHeightAt(nf, Vector3.Dot(nf.Right, pos - nf.Position), ns) - 0.05f;
                         float yaw = f.HeadingRad * Mathf.Rad2Deg + (R01() < 0.85f ? 0f : 180f) + (R01() - 0.5f) * 6f;
                         if (PlaceProp(prefab, group.transform, pos, yaw, th, true, false) != null) cars++;
@@ -1881,9 +1927,10 @@ namespace KareraSpec
                     // one side, so a root at edge+1.3 put the sidecar body on
                     // the asphalt whenever the yaw faced it toward the road.
                     float bikeHalfW = trike ? 1.65f : 0.35f;
-                    float bikeNeed = bikeHalfW + 1.2f + Sagitta(s, 1.1f);
+                    float bikeNeed = bikeHalfW + 1.7f + Sagitta(s, 1.1f);
                     pos = ClearOfRoad(pos, bikeNeed, out var bf, out float bs);
-                    if (!ClearFloor(pos, bikeHalfW + 0.6f)) { skipped++; continue; }
+                    pos = PushClearOfScenery(pos, bikeHalfW + 1.0f);
+                    if (!ClearFloor(pos, bikeHalfW + 1.0f)) { skipped++; continue; }
                     pos.y = TerrainHeightAt(bf, Vector3.Dot(bf.Right, pos - bf.Position), bs) - 0.03f;
                     var root = new GameObject(trike ? "Tricycle" : "Motorcycle");
                     root.transform.SetParent(group.transform, false);
@@ -1931,7 +1978,8 @@ namespace KareraSpec
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(js)) - 0.03f;
                 // Jeepney body is 2.4 m wide / 7.2 m long: enforce the same
                 // Euclidean clearance (half-width + margin + bend sagitta).
-                pos = ClearOfRoad(pos, 1.25f + 1.5f + Sagitta(js, 3.6f), out var jf, out float jns);
+                pos = ClearOfRoad(pos, 1.25f + 2.0f + Sagitta(js, 3.6f), out var jf, out float jns);
+                pos = PushClearOfScenery(pos, 1.25f + 1.2f);
                 pos.y = TerrainHeightAt(jf, Vector3.Dot(jf.Right, pos - jf.Position), jns) - 0.03f;
                 var root = new GameObject("Jeepney");
                 root.transform.SetParent(group.transform, false);
@@ -2349,7 +2397,7 @@ namespace KareraSpec
                 foreach (float side in new[] { -1f, 1f })
                 {
                     var polePos = f.Position + f.Right * (side * (f.HalfWidth + 2.2f));
-                    polePos = ClearPole(polePos, 1.2f, out var pf, out float ps);
+                    polePos = ClearPole(polePos, 2.2f, out var pf, out float ps);
                     polePos.y = TerrainHeightAt(pf, Vector3.Dot(pf.Right, polePos - pf.Position), ps);
                     var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                     pole.name = $"Checkpoint{i}Pole";
@@ -2545,7 +2593,7 @@ namespace KareraSpec
                 // intended offset — enforce it in Euclidean terms. 2.8 m past
                 // the edge keeps the trunk trigger (<=0.45 m wide) plus a
                 // kerb-hugging car's side (~0.9 m) well clear of the asphalt.
-                pos = PushOut(pos, sw, 2.8f, out var nf, out float ns);
+                pos = PushOut(pos, sw, 4.2f, out var nf, out float ns);
                 pos.y = AdjustedY(pos, nf, ns);
                 pinePositions.Add(pos);
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
@@ -2660,7 +2708,7 @@ namespace KareraSpec
                         // Same bend-chord clearance as the pines: big rocks
                         // (radius up to ~1.8 m) get a wider margin so their
                         // surface still clears the edge at apexes.
-                        pos = PushOut(pos, sw, big ? 3.4f : 2.6f, out var nf, out float ns);
+                        pos = PushOut(pos, sw, big ? 4.6f : 3.6f, out var nf, out float ns);
                         pos.y = AdjustedY(pos, nf, ns);
                         placed = true;
                         foreach (var pp in pinePositions)
