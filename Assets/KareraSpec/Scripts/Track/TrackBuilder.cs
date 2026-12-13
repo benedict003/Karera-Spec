@@ -257,6 +257,12 @@ namespace KareraSpec
         readonly List<Transform> _houseRoots = new List<Transform>();
         readonly List<ReflectionProbe> _reflectionProbes = new List<ReflectionProbe>();
         float _horizonAmp = 1f; // Phase 4 far-hill/ridge amplitude by theme
+        // Ground-field shaping by theme (set in BuildTrack): how far the road's
+        // own elevation influence extends before the base landscape takes over,
+        // and how soon/too much the horizon hills ramp up with distance from
+        // the road. Mountain themes (peaks/malico) bench the road into steep
+        // slopes that rise right beside it, like the real Malico photos.
+        float _roadInflFull = 80f, _roadInflFade = 260f, _hillRampNear = 240f, _hillRampFar = 700f, _hillGain = 105f;
         readonly HashSet<string> _propSizeLogged = new HashSet<string>();
 
         Material Mat(Color c, bool doubleSided = false)
@@ -273,6 +279,19 @@ namespace KareraSpec
         {
             Profile = TrackProfile.Build(def);
             _horizonAmp = def.theme == "canyon" ? 1.2f : def.theme == "peaks" ? 1.45f : def.theme == "coast" ? 0.8f : 0.85f;
+            if (def.theme == "peaks")
+            {
+                // Mountain-pass shaping (from Malico Street View photos): road
+                // benched into the slope — full road height only in the corridor,
+                // hills rising hard from ~50m out so slopes tower beside the road.
+                _roadInflFull = 15f; _roadInflFade = 110f;
+                _hillRampNear = 30f; _hillRampFar = 380f; _hillGain = 150f;
+            }
+            else
+            {
+                _roadInflFull = 80f; _roadInflFade = 260f;
+                _hillRampNear = 240f; _hillRampFar = 700f; _hillGain = 105f;
+            }
             BuildBaseGroundGrid();
             if (Root != null) Destroy(Root);
             foreach (var m in _mats) if (m != null) Destroy(m);
@@ -495,23 +514,25 @@ namespace KareraSpec
                     }
                     float roadY = wsum > 1e-5f ? ysum / wsum : baseY;
                     float nearest = Mathf.Sqrt(bestD2);
-                    // Full road height within 80 m of the road, fading to the
-                    // rolling base by 260 m (smooth, no crease).
-                    float infl = 1f - SmoothStepEdge(80f, 260f, nearest);
+                    // Full road height within _roadInflFull of the road, fading
+                    // to the rolling base by _roadInflFade (smooth, no crease).
+                    // Mountain themes use a tight corridor so slopes rise steep
+                    // beside the road (bench-cut pass), lowland themes a wide one.
+                    float infl = 1f - SmoothStepEdge(_roadInflFull, _roadInflFade, nearest);
                     // Rolling base landscape (long wavelengths: 300-750 m),
                     // plus Phase 4 horizon hills: large swells that ramp up
                     // with distance from the road (zero inside the road
-                    // influence zone, full beyond ~850 m) so the far ground
+                    // influence zone, full beyond _hillRampFar) so the far ground
                     // rises into a hill horizon instead of a flat plane.
                     // Positive-only (peaks, never pits), theme-scaled.
                     float roll = Mathf.Sin(wx * 0.011f + 1.3f) * Mathf.Sin(wz * 0.0083f - 0.7f) * 1.6f
                                + Mathf.Sin(wx * 0.021f - 0.4f) * 0.8f
                                + Mathf.Sin(wz * 0.017f + 2.0f) * 0.7f;
-                    float hillAmp = SmoothStepEdge(240f, 700f, nearest) * _horizonAmp;
+                    float hillAmp = SmoothStepEdge(_hillRampNear, _hillRampFar, nearest) * _horizonAmp;
                     float hillWave = Mathf.Sin(wx * 0.0042f + 1.7f) * Mathf.Sin(wz * 0.0036f - 0.6f) * 0.6f
                                    + Mathf.Sin((wx + wz) * 0.0021f - 0.3f) * 0.4f;
                     float hillPos = Mathf.Max(0f, hillWave);
-                    roll += hillPos * hillPos * 105f * hillAmp;
+                    roll += hillPos * hillPos * _hillGain * hillAmp;
                     float h = Mathf.Lerp(baseY + roll, roadY, infl);
                     // Safety: under/next to the asphalt the ground must stay
                     // below the lowest nearby road surface (never poke through
@@ -2830,7 +2851,7 @@ namespace KareraSpec
                 float th = i / (float)seg * Mathf.PI * 2f;
                 float v = 0.45f + 0.30f * Mathf.Sin(th * 3f + seed) + 0.25f * Mathf.Sin(th * 7f + seed * 1.7f) + 0.15f * Mathf.Sin(th * 13f + seed * 2.3f);
                 v = Mathf.Clamp(v, 0.10f, 1f);
-                float topY = GroundBaseY + v * (120f * _horizonAmp);
+                float topY = GroundBaseY + v * (165f * _horizonAmp);
                 if (topY > maxTop) maxTop = topY;
                 var p = new Vector3(cx + Mathf.Cos(th) * radius, 0f, cz + Mathf.Sin(th) * radius);
                 verts.Add(new Vector3(p.x, baseY, p.z));

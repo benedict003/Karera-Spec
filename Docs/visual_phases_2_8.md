@@ -79,4 +79,9 @@ was deleted — missing JSON now logs an error instead of inventing a circuit):
   hairpins like the real zigzag; `TrackGeometryReport` parity with Quirino).
   Theme `peaks` for full mountain horizon amplitude. Verified in-game:
   track builds, 1172 pines / 491 houses placed, clean drive log, minimap
-  texture passes (`MinimapVerify` now covers quirino + malico).
+  texture passes (`MinimapVerify` now covers quirino + malico). Mountain
+  shaping was later steepened from Street View analysis of the real pass
+  (bench-cut slopes rising right beside the road, deep valley drop-offs,
+  clouds at summit level): peaks theme now uses a tight 15 m road corridor,
+  hills ramping from 30 m out at gain 150, ridge tops ~253 m — verified by
+  `MapCheckVerify` (seam/kerb/asphalt-safety all pass on both tracks).
