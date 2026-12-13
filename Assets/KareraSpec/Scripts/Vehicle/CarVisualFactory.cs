@@ -181,7 +181,7 @@ namespace KareraSpec
 
             // Paint: replace Paint_* material slots on body renderers (two-tone models keep their dark paint;
             // dominant light paint follows the custom colour).
-            var paintMat = MatUtil.Create(paint, 0.15f, 0.55f);
+            var paintMat = MatUtil.CreatePaint(paint);
             paintMat.name = "CustomPaint";
             built.Materials.Add(paintMat);
             foreach (var r in bodyRenderers)
@@ -194,6 +194,42 @@ namespace KareraSpec
                     if (m != null && m.name.Contains("Paint")) { mats[j] = paintMat; changed = true; }
                 }
                 if (changed) r.sharedMaterials = mats;
+            }
+
+            // Phase 5: FBX glass/tyre slots keep their imported shared
+            // materials (often dull flat). Clone-and-tune those slots only:
+            // glass becomes dark mirror (metallic, high smoothness), tyres
+            // stay rough. Clones are registered in built.Materials so
+            // Dispose() frees them; the prefab assets are never mutated.
+            {
+                var clones = new Dictionary<Material, Material>();
+                Material TunedClone(Material orig, bool glass)
+                {
+                    if (clones.TryGetValue(orig, out var c)) return c;
+                    c = new Material(orig) { name = orig.name + (glass ? "_GlassTuned" : "_TyreTuned") };
+                    if (c.HasProperty("_Metallic")) c.SetFloat("_Metallic", glass ? 0.9f : 0f);
+                    if (c.HasProperty("_Smoothness")) c.SetFloat("_Smoothness", glass ? 0.95f : 0.3f);
+                    if (c.HasProperty("_Glossiness")) c.SetFloat("_Glossiness", glass ? 0.95f : 0.3f);
+                    clones[orig] = c;
+                    built.Materials.Add(c);
+                    return c;
+                }
+                foreach (var r in allRenderers)
+                {
+                    var mats = r.sharedMaterials;
+                    bool changed = false;
+                    for (int j = 0; j < mats.Length; j++)
+                    {
+                        var m = mats[j];
+                        if (m == null) continue;
+                        string ln = m.name.ToLowerInvariant();
+                        bool isGlass = ln.Contains("glass") || ln.Contains("window");
+                        bool isTyre = ln.Contains("tyre") || ln.Contains("tire");
+                        if (isGlass && !ln.Contains("paint")) { mats[j] = TunedClone(m, true); changed = true; }
+                        else if (isTyre) { mats[j] = TunedClone(m, false); changed = true; }
+                    }
+                    if (changed) r.sharedMaterials = mats;
+                }
             }
 
             // Wheel corners from the normalized model positions. Detailed wheels have
@@ -292,14 +328,14 @@ namespace KareraSpec
             built.BodyColliderSize = new Vector3(W, 0.5f, L * 0.94f);
             built.BodyColliderCenter = new Vector3(0f, 0.58f, 0f);
 
-            var paintMat = MatUtil.Create(paint, 0.15f, 0.55f);
-            var accentMat = MatUtil.Create(def.AccentColor(), 0.2f, 0.5f);
-            var glassMat = MatUtil.Create(new Color(0.07f, 0.09f, 0.12f), 0.1f, 0.25f);
+            var paintMat = MatUtil.CreatePaint(paint);
+            var accentMat = MatUtil.Create(def.AccentColor(), 0.35f, 0.65f);
+            var glassMat = MatUtil.Create(new Color(0.07f, 0.09f, 0.12f), 0.9f, 0.95f); // dark mirror glass
             var darkMat = MatUtil.Create(new Color(0.12f, 0.12f, 0.13f), 0f, 0.4f);
             var tyreMat = MatUtil.Create(new Color(0.06f, 0.06f, 0.06f), 0f, 0.25f);
-            var hubMat = MatUtil.Create(new Color(0.62f, 0.64f, 0.66f), 0.7f, 0.5f);
-            var lampMat = MatUtil.Create(new Color(0.95f, 0.92f, 0.72f), 0f, 0.4f);
-            var tailMat = MatUtil.Create(new Color(0.62f, 0.08f, 0.08f), 0f, 0.4f);
+            var hubMat = MatUtil.Create(new Color(0.62f, 0.64f, 0.66f), 0.9f, 0.65f);
+            var lampMat = MatUtil.Create(new Color(0.95f, 0.92f, 0.72f), 0f, 0.55f);
+            var tailMat = MatUtil.Create(new Color(0.62f, 0.08f, 0.08f), 0f, 0.55f);
             built.Materials.AddRange(new[] { paintMat, accentMat, glassMat, darkMat, tyreMat, hubMat, lampMat, tailMat });
 
             Box(root, "Body", new Vector3(W, 0.52f, L * 0.92f), new Vector3(0f, 0.58f, 0f), paintMat);

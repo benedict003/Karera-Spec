@@ -178,14 +178,41 @@ namespace KareraSpec
             if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", t);
         }
 
+        static Shader _litShader;
+
+        static Shader LitShader()
+        {
+            if (_litShader == null)
+                _litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+            return _litShader;
+        }
+
         public static Material Create(Color color, float metallic = 0f, float smoothness = 0.35f)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
-            var m = new Material(shader) { name = "KareraMat", color = color };
+            var m = new Material(LitShader()) { name = "KareraMat", color = color };
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color); // URP Lit main colour
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            return m;
+        }
+
+        /// <summary>Car paint (Phase 5): specular workflow with a strong F0 so
+        /// probe/skybox reflections actually register (metallic workflow at
+        /// 0.15 made paint look matte), plus high smoothness for sharp
+        /// highlights. The _SPECULAR_SETUP keyword must be enabled alongside
+        /// _WorkflowMode=0 or the specular path never compiles in.</summary>
+        public static Material CreatePaint(Color color)
+        {
+            var m = Create(color, 0f, 0.82f);
+            m.name = "KareraPaint";
+            if (m.HasProperty("_WorkflowMode"))
+            {
+                m.SetFloat("_WorkflowMode", 0f);
+                m.EnableKeyword("_SPECULAR_SETUP");
+            }
+            if (m.HasProperty("_SpecColor")) m.SetColor("_SpecColor", new Color(0.5f, 0.5f, 0.5f));
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.82f);
             return m;
         }
 
