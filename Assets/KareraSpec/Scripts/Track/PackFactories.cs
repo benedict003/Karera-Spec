@@ -313,6 +313,10 @@ namespace KareraSpec
                 if (cols == null || cols.Length != part.Mesh.vertexCount) continue;
                 var clone = UnityEngine.Object.Instantiate(part.Mesh);
                 var cc = clone.colors;
+                var verts = clone.vertices;
+                float minY = float.MaxValue, maxY = float.MinValue;
+                foreach (var p in verts) { minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y); }
+                float hRange = Mathf.Max(maxY - minY, 0.001f);
                 for (int i = 0; i < cc.Length; i++)
                 {
                     var c = cc[i];
@@ -320,7 +324,17 @@ namespace KareraSpec
                     float mx = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
                     float mn = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
                     float sat = mx > 0.001f ? (mx - mn) / mx : 0f;
-                    if (c.b > c.g * 0.85f && c.b > c.r * 1.1f && c.g > 0.25f)
+                    float hFrac = (verts[i].y - minY) / hRange;
+                    // Trunk/wood verts -> dark brown (leaves keep their colour):
+                    // low verts, or brownish verts (r>=g>=b, not bright) anywhere
+                    // (branch sticks inside the canopy included).
+                    bool isTrunk = hFrac < 0.35f || (c.r >= c.g && c.g >= c.b && lum < 0.55f && sat > 0.12f);
+                    if (isTrunk)
+                    {
+                        float k = 0.55f + 0.7f * Mathf.Clamp01(lum);
+                        c = new Color(0.20f * k, 0.13f * k, 0.08f * k, c.a);
+                    }
+                    else if (c.b > c.g * 0.85f && c.b > c.r * 1.1f && c.g > 0.25f)
                     {
                         // Deep foliage green in the same albedo range as the
                         // needle/mango textures render correctly (ACES exposure
