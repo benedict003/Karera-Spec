@@ -795,6 +795,7 @@ namespace KareraSpec
                     var prefab = prefabs[rng.Next(prefabs.Count)];
                     var house = Instantiate(prefab, group.transform, false);
                     house.name = "House";
+                    FixFoliageMaterials(house); // garden trees embedded in house prefabs
                     var rends = house.GetComponentsInChildren<Renderer>(true);
                     if (rends.Length == 0) { Destroy(house); s += 40f; continue; }
                     var bounds = rends[0].bounds;
@@ -1825,6 +1826,66 @@ namespace KareraSpec
             }
         }
 
+        // Imported Kenney prop materials come in with cyan/teal foliage
+        // (e.g. leafsGreen = (0.44, 0.90, 0.84)) which reads as "blue trees".
+        // Foliage-named materials that are blue/cyan-dominant are swapped for
+        // a shared green replacement (never mutating the imported asset).
+        static readonly Dictionary<int, Material> _foliageFixes = new Dictionary<int, Material>();
+
+        static Material FoliageGreen(Material m)
+        {
+            if (m == null || !m.HasProperty("_Color")) return m;
+            int id = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(m);
+            if (_foliageFixes.TryGetValue(id, out var cached)) return cached;
+            Color c = m.GetColor("_Color");
+            // Only blue/cyan-dominant colours are flipped: the imported tree
+            // leaf materials are (0.44, 0.90, 0.84) teal, while trunk tan is
+            // untouched and genuinely blue props are never passed here.
+            if (!(c.b > c.g * 0.9f && c.b > c.r * 1.5f)) return m;
+            float lum = Mathf.Max(0.15f, c.grayscale);
+            var green = new Color(Mathf.Clamp01(lum * 0.45f), Mathf.Clamp01(lum * 1.0f), Mathf.Clamp01(lum * 0.35f), c.a);
+            var nm = new Material(m) { name = m.name + "_Green" };
+            // Write every colour property the shader may expose (Material.color
+            // only maps to one of them - URP Lit uses _BaseColor, not _Color).
+            if (nm.HasProperty("_Color")) nm.SetColor("_Color", green);
+            if (nm.HasProperty("_BaseColor")) nm.SetColor("_BaseColor", green);
+            nm.color = green;
+            _foliageFixes[id] = nm;
+            return nm;
+        }
+
+        static void FixFoliageMaterials(GameObject go)
+        {
+            foreach (var r in go.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                // Only renderers that belong to a tree/palm/bush/plant node
+                // (prefabs embed trees among other props): never touch houses,
+                // flags, awnings or vehicles that happen to be blue.
+                bool treeish = false;
+                for (var tr = r.transform; tr != null; tr = tr.parent)
+                {
+                    string nm = tr.name.ToLowerInvariant();
+                    if (nm.Contains("tree") || nm.Contains("palm") || nm.Contains("bush") || nm.Contains("plant") || nm.Contains("rock") || nm.Contains("flower"))
+                    { treeish = true; break; }
+                    if (tr == go.transform) break;
+                }
+                if (!treeish) continue;
+                var mats = r.sharedMaterials;
+                bool changed = false;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    var fixedM = FoliageGreen(mats[i]);
+                    if (!ReferenceEquals(fixedM, mats[i]))
+                    {
+                        mats[i] = fixedM; changed = true;
+                        var c0 = mats[i].color;
+                        Debug.Log($"TrackBuilder: foliage fixed on '{r.transform.name}' (root '{go.name}') -> ({c0.r:F2},{c0.g:F2},{c0.b:F2})");
+                    }
+                }
+                if (changed) r.sharedMaterials = mats;
+            }
+        }
+
         // Measured-prop placement: instantiate at origin, measure native
         // bounds (logged once per prefab for real-size verification), fit
         // collider/shadow by mode, scale to a real-world target height.
@@ -1832,6 +1893,10 @@ namespace KareraSpec
         {
             if (prefab == null) return null;
             var go = Instantiate(prefab, parent, false);
+            // Imported tree/palm leaf materials come in teal ("blue trees");
+            // flip them to green. Other props (flags, awnings, cars) keep
+            // their real colours.
+            FixFoliageMaterials(go);
             var rends = go.GetComponentsInChildren<Renderer>(true);
             if (rends.Length == 0) { Destroy(go); return null; }
             var bounds = rends[0].bounds;
