@@ -145,6 +145,22 @@ namespace KareraSpec
         /// <summary>Phase 3: build the runtime post-processing Volume (ACES
         /// grade + vignette; bloom only on strong GPUs) and enable it on the
         /// main camera.</summary>
+        /// <summary>Keep the camera-parented sky dome fixed in WORLD orientation
+        /// (only its position follows the camera). Without this the dome
+        /// inherits the camera rotation and the clouds appear glued to the
+        /// view, rotating with every turn ("clouds following" bug).</summary>
+        public static void AlignSkyDome(Transform dome)
+        {
+            if (dome == null) return;
+            var parent = dome.parent;
+            dome.localRotation = parent != null ? Quaternion.Inverse(parent.rotation) : Quaternion.identity;
+        }
+
+        void LateUpdate()
+        {
+            if (_skyDome != null && _skyDome.activeInHierarchy) AlignSkyDome(_skyDome.transform);
+        }
+
         void SetupPostFx()
         {
             bool weak = IsWeakGpu();
