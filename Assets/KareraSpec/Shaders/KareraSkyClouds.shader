@@ -10,8 +10,8 @@ Shader "Karera/SkyClouds"
         _SunDir ("Sun Direction", Vector) = (0.4, 0.6, 0.3, 0)
         _SunColor ("Sun Color", Color) = (1, 0.92, 0.78, 1)
         _CloudColor ("Cloud Color", Color) = (1, 1, 1, 1)
-        _Coverage ("Cloud Coverage", Range(0, 1)) = 0.45
-        _CloudScale ("Cloud Scale", Float) = 1.2
+        _Coverage ("Cloud Coverage", Range(0, 1)) = 0.60
+        _CloudScale ("Cloud Scale", Float) = 0.95
     }
     SubShader
     {
@@ -19,7 +19,8 @@ Shader "Karera/SkyClouds"
         Cull Off ZWrite Off
         Pass
         {
-            Tags { "LightMode"="SkyBox" }
+            Name "ForwardSky"
+            Tags { "LightMode"="UniversalForward" }
             HLSLPROGRAM
             #pragma target 2.0
             #pragma vertex vert
@@ -41,6 +42,7 @@ Shader "Karera/SkyClouds"
             {
                 Varyings o;
                 o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.positionCS.z = o.positionCS.w; // far-plane depth (standard skybox vertex fix)
                 o.dir = v.positionOS.xyz;
                 return o;
             }
@@ -84,14 +86,21 @@ Shader "Karera/SkyClouds"
                 float3 col = lerp(_Horizon.rgb, _Zenith.rgb, pow(h, 0.62));
                 float sdAmt = max(dot(dir, sd), 0.0);
                 col += _SunColor.rgb * (pow(sdAmt, 220.0) * 1.35 + pow(sdAmt, 7.0) * 0.16);
-                if (dir.y > 0.015)
+                if (dir.y > -0.01)
                 {
-                    float2 uv = dir.xz / (dir.y + 0.14) * _CloudScale + float2(_Time.y * 0.004, _Time.y * 0.0016);
+                    // Planar cloud-plane projection; the +0.38 offset stops the
+                    // extreme stretching/noisy band at the horizon (standard
+                    // technique), and the height mask now reaches full alpha by
+                    // ~6 deg elevation so clouds fill the visible chase-cam sky
+                    // instead of only appearing near the zenith.
+                    float2 uv = dir.xz / (dir.y + 0.38) * _CloudScale + float2(_Time.y * 0.004, _Time.y * 0.0016);
                     float n = fbm(uv);
-                    float cover = smoothstep(1.0 - _Coverage, 1.18 - _Coverage, n);
-                    float horizonFade = smoothstep(0.015, 0.28, dir.y);
-                    float3 cloudCol = _CloudColor.rgb * (0.78 + 0.38 * pow(sdAmt, 3.0));
-                    col = lerp(col, cloudCol, cover * horizonFade * 0.94);
+                    // Density remap: fbm values cluster around ~0.55, so boost
+                    // before thresholding or coverage reads far lower than set.
+                    float cover = smoothstep(1.0 - _Coverage, 1.12 - _Coverage, n * 1.12);
+                    float horizonFade = smoothstep(0.0, 0.10, dir.y);
+                    float3 cloudCol = _CloudColor.rgb * (0.82 + 0.30 * n + 0.30 * pow(sdAmt, 3.0));
+                    col = lerp(col, cloudCol, cover * horizonFade * 0.96);
                 }
                 col = lerp(_Horizon.rgb * 0.94, col, smoothstep(-0.08, 0.015, dir.y));
                 return float4(col, 1.0);

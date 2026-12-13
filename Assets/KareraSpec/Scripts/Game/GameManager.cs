@@ -41,6 +41,7 @@ namespace KareraSpec
         EngineAudio _engine;
         ChaseCamera _chaseCam;
         Camera _cam;
+        GameObject _skyDome; // camera-parented sky sphere (URP skybox pass ignores custom HLSL passes in 17.x)
 
         State _state = State.Menu;
         State _stateBeforePause = State.Racing;
@@ -467,8 +468,36 @@ namespace KareraSpec
                         ? -sun.transform.forward
                         : new Vector3(0.4f, 0.6f, 0.3f);
                     skyMat.SetVector("_SunDir", sunDir.normalized);
+                    skyMat.SetFloat("_Coverage", 0.60f);
+                    skyMat.SetFloat("_CloudScale", 0.95f);
                     RenderSettings.skybox = skyMat;
+                    // Sky dome mesh parented to the camera (URP 17.x does not reliably
+                    // draw custom skybox passes from RenderSettings.skybox; a forward
+                    // dome with z=w depth always works and costs one draw call).
+                    if (_skyDome == null)
+                    {
+                        _skyDome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                        _skyDome.name = "SkyDome";
+                        var scol = _skyDome.GetComponent<Collider>();
+                        if (scol != null) Destroy(scol);
+                        var srend = _skyDome.GetComponent<MeshRenderer>();
+                        srend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        srend.receiveShadows = false;
+                        srend.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                        srend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                    }
+                    _skyDome.GetComponent<MeshRenderer>().sharedMaterial = skyMat;
+                    var camNow = _cam != null ? _cam : Camera.main;
+                    if (camNow != null)
+                    {
+                        _skyDome.transform.SetParent(camNow.transform, false);
+                        _skyDome.transform.localPosition = Vector3.zero;
+                        _skyDome.transform.localRotation = Quaternion.identity;
+                        _skyDome.transform.localScale = Vector3.one * 400f;
+                    }
+                    _skyDome.SetActive(true);
                 }
+                else Debug.LogWarning("Skybox: Karera/SkyClouds shader NOT FOUND");
             }
 
             TotalLaps = def.laps;
