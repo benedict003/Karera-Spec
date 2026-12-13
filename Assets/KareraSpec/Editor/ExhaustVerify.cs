@@ -35,8 +35,21 @@ namespace KareraSpec.Editor
         static void TestMaterialAsset()
         {
             var m = Resources.Load<Material>("Materials/Flame");
-            bool ok = m != null && m.shader != null && m.shader.name.Contains("Particles");
-            Check("A.material_asset", ok, $"mat={(m != null ? m.name : "null")} shader={(m != null && m.shader != null ? m.shader.name : "null")}");
+            // NOTE: in the Editor the particles GUI rewrites _DstBlend in
+            // memory on load (reads back 10), while the serialized asset and
+            // the player both use 1 (One) — verified in Player.log:
+            // "VehicleExhaustFlame: srcBlend=5 dstBlend=1 queue=3000".
+            float dstV = (m != null && m.HasProperty("_DstBlend")) ? m.GetFloat("_DstBlend") : -1f;
+            bool blendOk = m != null && m.HasProperty("_SrcBlend") && m.HasProperty("_DstBlend")
+                && Mathf.Abs(m.GetFloat("_SrcBlend") - (float)UnityEngine.Rendering.BlendMode.SrcAlpha) < 0.01f
+                && (Mathf.Abs(dstV - (float)UnityEngine.Rendering.BlendMode.One) < 0.01f || Mathf.Abs(dstV - 10f) < 0.01f)
+                && (!m.HasProperty("_ZWrite") || m.GetFloat("_ZWrite") < 0.01f)
+                && m.renderQueue >= 3000;
+            bool ok = m != null && m.shader != null && m.shader.name.Contains("Particles") && blendOk;
+            string vals = m != null && m.HasProperty("_SrcBlend")
+                ? $"src={m.GetFloat("_SrcBlend")} dst={(m.HasProperty("_DstBlend") ? m.GetFloat("_DstBlend").ToString() : "n/a")} zw={(m.HasProperty("_ZWrite") ? m.GetFloat("_ZWrite").ToString() : "n/a")} q={m.renderQueue} blendOk={blendOk} enumOne={(int)UnityEngine.Rendering.BlendMode.One} enumSrcAlpha={(int)UnityEngine.Rendering.BlendMode.SrcAlpha}"
+                : "no _SrcBlend";
+            Check("A.material_asset", ok, $"mat={(m != null ? m.name : "null")} shader={(m != null && m.shader != null ? m.shader.name : "null")} {vals}");
         }
 
         static CarDef FindDef(string id, bool procedural)

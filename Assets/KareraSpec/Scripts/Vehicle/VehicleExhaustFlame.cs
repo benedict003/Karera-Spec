@@ -49,6 +49,8 @@ namespace KareraSpec
             }
             if (flameMat == null) { Debug.LogWarning("VehicleExhaustFlame: no flame/smoke material found"); enabled = false; return; }
             _initFailed = true;
+            if (flameMat.HasProperty("_SrcBlend") && flameMat.HasProperty("_DstBlend"))
+                Debug.Log($"VehicleExhaustFlame: material={flameMat.name} srcBlend={flameMat.GetFloat("_SrcBlend")} dstBlend={flameMat.GetFloat("_DstBlend")} queue={flameMat.renderQueue}");
 
             var grad = new Gradient();
             grad.SetKeys(
