@@ -62,3 +62,21 @@ new code, tunables as public fields. Vehicle physics untouched throughout.
   plane 1000→4000 m so the Phase-4 ridge ring isn't clipped; rock FBX
   `isReadable=1` so rock `MeshCollider`s build (878 log-spam lines → 0).
   Final player log: 208 lines, 0 exceptions, 0 warnings.
+
+## Track roster change (2026-12-13, later)
+
+Canyon Scramble, Coast and Peaks were removed. The game now ships exactly two
+tracks in `Resources/Data/tracks.json` (and the code-generated fallback track
+was deleted — missing JSON now logs an error instead of inventing a circuit):
+
+- **Cabarroguis Loop (quirino)** — unchanged real OSM loop, 7025 m.
+- **Malico (Corlandia-Kalit)** — new 5859 m mountain loop digitized from the
+  Malico road (Villa Verde Trail, San Nicolas, Pangasinan): hero leg traces
+  Corlandia Farm → Malico Rock View → Cup of Stories summit switchbacks →
+  Sang-Atan → Tamang di Kalit View Deck, closed by a southern valley return
+  leg (invented, lower elevation). Elevations compressed from the real
+  ~1,675 m pass to a 14–104 m game profile (local grades ≤ ~7.7%, tight
+  hairpins like the real zigzag; `TrackGeometryReport` parity with Quirino).
+  Theme `peaks` for full mountain horizon amplitude. Verified in-game:
+  track builds, 1172 pines / 491 houses placed, clean drive log, minimap
+  texture passes (`MinimapVerify` now covers quirino + malico).

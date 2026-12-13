@@ -1,1458 +1,1234 @@
-﻿{
-  "tracks": [
-    {
-      "id": "canyon",
-      "name": "Canyon Scramble",
-      "theme": "canyon",
-      "laps": 3,
-      "halfWidth": 5.0, "roadClass": "medium2",
-      "points": [
-        {
-          "x": 362.19,
-          "z": 0,
-          "elevation": 6.33,
-          "widthScale": 1.12
-        },
-        {
-          "x": 357.52,
-          "z": 148.09,
-          "elevation": 6.97,
-          "widthScale": 1.05
-        },
-        {
-          "x": 272.63,
-          "z": 272.63,
-          "elevation": 7,
-          "widthScale": 1.2
-        },
-        {
-          "x": 139.71,
-          "z": 274.29,
-          "elevation": 6.54,
-          "widthScale": 0.87
-        },
-        {
-          "x": -0.51,
-          "z": 276.03,
-          "elevation": 6.07,
-          "widthScale": 0.89
-        },
-        {
-          "x": -82.02,
-          "z": 277.05,
-          "elevation": 6.03,
-          "widthScale": 1.4
-        },
-        {
-          "x": -105,
-          "z": 253.5,
-          "elevation": 6.08,
-          "widthScale": 1.4
-        },
-        {
-          "x": -152.35,
-          "z": 261.33,
-          "elevation": 6.18,
-          "widthScale": 0.94
-        },
-        {
-          "x": -265.08,
-          "z": 265.08,
-          "elevation": 6.42,
-          "widthScale": 1.19
-        },
-        {
-          "x": -361.75,
-          "z": 149.84,
-          "elevation": 5.67,
-          "widthScale": 1.15
-        },
-        {
-          "x": -331.77,
-          "z": 0,
-          "elevation": 2.73,
-          "widthScale": 1.19
-        },
-        {
-          "x": -274.09,
-          "z": -36.97,
-          "elevation": 0.91,
-          "widthScale": 1.14
-        },
-        {
-          "x": -232.63,
-          "z": -96.36,
-          "elevation": -1,
-          "widthScale": 0.88
-        },
-        {
-          "x": -179.05,
-          "z": -179.05,
-          "elevation": -3.07,
-          "widthScale": 1
-        },
-        {
-          "x": -103.52,
-          "z": -249.92,
-          "elevation": -4,
-          "widthScale": 1.26
-        },
-        {
-          "x": -96.52,
-          "z": -272.43,
-          "elevation": -4,
-          "widthScale": 1.3
-        },
-        {
-          "x": -52.04,
-          "z": -321.46,
-          "elevation": -3.59,
-          "widthScale": 0.9
-        },
-        {
-          "x": 0,
-          "z": -375.83,
-          "elevation": -2.47,
-          "widthScale": 1.3
-        },
-        {
-          "x": 143.36,
-          "z": -346.11,
-          "elevation": 0.71,
-          "widthScale": 1.13
-        },
-        {
-          "x": 213.72,
-          "z": -213.72,
-          "elevation": 3.66,
-          "widthScale": 0.88
-        },
-        {
-          "x": 263.83,
-          "z": -109.28,
-          "elevation": 5.17,
-          "widthScale": 0.99
-        }
-      ],
-      "pits": [
-        {
-          "start": 1528,
-          "end": 1722.3,
-          "side": -1,
-          "speedLimit": 22,
-          "entryRamp": 40
-        }
-      ],
-      "palette": {
-        "sky": [
-          0.35,
-          0.5,
-          0.62
-        ],
-        "fog": [
-          0.93,
-          0.76,
-          0.58
-        ],
-        "ground": [
-          0.68,
-          0.42,
-          0.28
-        ],
-        "road": [
-          0.17,
-          0.15,
-          0.14
-        ],
-        "kerbA": [
-          0.9,
-          0.36,
-          0.22
-        ],
-        "kerbB": [
-          0.95,
-          0.9,
-          0.78
-        ],
-        "accent": [
-          0.42,
-          0.62,
-          0.52
-        ]
-      },
-      "propSeed": 1337,
-      "musicKey": 0,
-      "difficulty": 1,
-      "aiLine": 0.55
-    },
-    {
-      "id": "coast",
-      "name": "Coastline Grand Prix",
-      "theme": "coast",
-      "laps": 3,
-      "halfWidth": 7.2, "roadClass": "fourlane",
-      "points": [
-        {
-          "x": 455.41,
-          "z": 0,
-          "elevation": 2.02,
-          "widthScale": 1.13
-        },
-        {
-          "x": 386.69,
-          "z": 160.17,
-          "elevation": 1.71,
-          "widthScale": 1.05
-        },
-        {
-          "x": 249.18,
-          "z": 249.18,
-          "elevation": 2.11,
-          "widthScale": 0.93
-        },
-        {
-          "x": 159.98,
-          "z": 293.38,
-          "elevation": 2.59,
-          "widthScale": 0.93
-        },
-        {
-          "x": 128.95,
-          "z": 311.3,
-          "elevation": 2.75,
-          "widthScale": 1.4
-        },
-        {
-          "x": 114.37,
-          "z": 346,
-          "elevation": 2.9,
-          "widthScale": 1.4
-        },
-        {
-          "x": 3.66,
-          "z": 341.65,
-          "elevation": 3,
-          "widthScale": 0.89
-        },
-        {
-          "x": -169.87,
-          "z": 334.82,
-          "elevation": 1.84,
-          "widthScale": 0.87
-        },
-        {
-          "x": -263.76,
-          "z": 331.13,
-          "elevation": 0.62,
-          "widthScale": 1.4
-        },
-        {
-          "x": -268.2,
-          "z": 268.2,
-          "elevation": -0.3,
-          "widthScale": 1.29
-        },
-        {
-          "x": -250.89,
-          "z": 228.24,
-          "elevation": -0.91,
-          "widthScale": 1.24
-        },
-        {
-          "x": -277.59,
-          "z": 114.98,
-          "elevation": -2.24,
-          "widthScale": 0.99
-        },
-        {
-          "x": -277.06,
-          "z": 0,
-          "elevation": -2.93,
-          "widthScale": 0.87
-        },
-        {
-          "x": -277,
-          "z": -81.29,
-          "elevation": -3,
-          "widthScale": 1.04
-        },
-        {
-          "x": -286.06,
-          "z": -118.49,
-          "elevation": -2.93,
-          "widthScale": 1.18
-        },
-        {
-          "x": -314.67,
-          "z": -166.01,
-          "elevation": -2.74,
-          "widthScale": 1.21
-        },
-        {
-          "x": -298.34,
-          "z": -298.34,
-          "elevation": -2,
-          "widthScale": 1.15
-        },
-        {
-          "x": -156.33,
-          "z": -377.41,
-          "elevation": -0.93,
-          "widthScale": 1.09
-        },
-        {
-          "x": 0,
-          "z": -338.36,
-          "elevation": 0.16,
-          "widthScale": 0.89
-        },
-        {
-          "x": 122.64,
-          "z": -296.09,
-          "elevation": 1.06,
-          "widthScale": 0.88
-        },
-        {
-          "x": 249.98,
-          "z": -249.98,
-          "elevation": 1.87,
-          "widthScale": 0.99
-        },
-        {
-          "x": 362.38,
-          "z": -150.1,
-          "elevation": 2.28,
-          "widthScale": 0.96
-        }
-      ],
-      "pits": [
-        {
-          "start": 1503.6,
-          "end": 1725.8,
-          "side": -1,
-          "speedLimit": 22,
-          "entryRamp": 40
-        }
-      ],
-      "palette": {
-        "sky": [
-          0.24,
-          0.44,
-          0.68
-        ],
-        "fog": [
-          0.74,
-          0.82,
-          0.86
-        ],
-        "ground": [
-          0.78,
-          0.69,
-          0.46
-        ],
-        "road": [
-          0.14,
-          0.14,
-          0.16
-        ],
-        "kerbA": [
-          0.85,
-          0.3,
-          0.24
-        ],
-        "kerbB": [
-          0.95,
-          0.94,
-          0.88
-        ],
-        "accent": [
-          0.14,
-          0.52,
-          0.56
-        ]
-      },
-      "propSeed": 4211,
-      "musicKey": 2,
-      "difficulty": 2,
-      "aiLine": 0.5
-    },
-    {
-      "id": "peaks",
-      "name": "Forest Rush",
-      "theme": "peaks",
-      "laps": 3,
-      "halfWidth": 4.4, "roadClass": "narrow2",
-      "points": [
-        {
-          "x": 287.21,
-          "z": 0,
-          "elevation": 5.69,
-          "widthScale": 1
-        },
-        {
-          "x": 290.52,
-          "z": 94.4,
-          "elevation": 5.12,
-          "widthScale": 1.05
-        },
-        {
-          "x": 253.61,
-          "z": 184.26,
-          "elevation": 4.56,
-          "widthScale": 1.18
-        },
-        {
-          "x": 156.76,
-          "z": 215.76,
-          "elevation": 4.1,
-          "widthScale": 0.98
-        },
-        {
-          "x": 68.71,
-          "z": 211.47,
-          "elevation": 3.69,
-          "widthScale": 1.18
-        },
-        {
-          "x": 0,
-          "z": 173.19,
-          "elevation": 3.27,
-          "widthScale": 1.3
-        },
-        {
-          "x": -59.81,
-          "z": 184.07,
-          "elevation": 2.94,
-          "widthScale": 1.15
-        },
-        {
-          "x": -190.6,
-          "z": 262.34,
-          "elevation": 2.44,
-          "widthScale": 1.2
-        },
-        {
-          "x": -303.92,
-          "z": 220.81,
-          "elevation": 2.33,
-          "widthScale": 1.38
-        },
-        {
-          "x": -278.49,
-          "z": 90.49,
-          "elevation": 1.6,
-          "widthScale": 1.05
-        },
-        {
-          "x": -227.95,
-          "z": 0,
-          "elevation": 0.1,
-          "widthScale": 1.11
-        },
-        {
-          "x": -222.53,
-          "z": -72.3,
-          "elevation": -1.25,
-          "widthScale": 1.12
-        },
-        {
-          "x": -244.24,
-          "z": -177.45,
-          "elevation": -2.97,
-          "widthScale": 1.38
-        },
-        {
-          "x": -166.54,
-          "z": -229.22,
-          "elevation": -3.3,
-          "widthScale": 1.01
-        },
-        {
-          "x": -79.36,
-          "z": -244.25,
-          "elevation": -2.23,
-          "widthScale": 1.03
-        },
-        {
-          "x": 0,
-          "z": -231.51,
-          "elevation": -0.33,
-          "widthScale": 1
-        },
-        {
-          "x": 72.08,
-          "z": -221.84,
-          "elevation": 1.73,
-          "widthScale": 1.1
-        },
-        {
-          "x": 136.21,
-          "z": -187.47,
-          "elevation": 3.64,
-          "widthScale": 1.05
-        },
-        {
-          "x": 219.47,
-          "z": -159.46,
-          "elevation": 5.25,
-          "widthScale": 1.11
-        },
-        {
-          "x": 284.11,
-          "z": -92.31,
-          "elevation": 5.9,
-          "widthScale": 1.18
-        }
-      ],
-      "pits": [
-        {
-          "start": 1229,
-          "end": 1429.3,
-          "side": -1,
-          "speedLimit": 20,
-          "entryRamp": 36
-        }
-      ],
-      "palette": {
-        "sky": [
-          0.29,
-          0.42,
-          0.58
-        ],
-        "fog": [
-          0.72,
-          0.78,
-          0.82
-        ],
-        "ground": [
-          0.34,
-          0.5,
-          0.3
-        ],
-        "road": [
-          0.12,
-          0.13,
-          0.15
-        ],
-        "kerbA": [
-          0.88,
-          0.72,
-          0.2
-        ],
-        "kerbB": [
-          0.93,
-          0.92,
-          0.86
-        ],
-        "accent": [
-          0.66,
-          0.32,
-          0.22
-        ]
-      },
-      "propSeed": 9021,
-      "musicKey": 4,
-      "difficulty": 3,
-      "aiLine": 0.65
-    },
-    {
-      "id": "quirino",
-      "name": "Cabarroguis Loop",
-      "theme": "coast",
-      "laps": 1,
-      "halfWidth": 5.6, "roadClass": "wide2",
-      "points": [
-        {
-          "x": 565.59,
-          "z": -1283.5,
-          "elevation": 1.88,
-          "widthScale": 1.27
-        },
-        {
-          "x": 118.96,
-          "z": -1285,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 121.28,
-          "z": -1079.72,
-          "elevation": 2.35,
-          "widthScale": 1.27
-        },
-        {
-          "x": 119.7,
-          "z": -1044.32,
-          "elevation": 2.5,
-          "widthScale": 1.27
-        },
-        {
-          "x": 118.13,
-          "z": -1041.31,
-          "elevation": 2.5,
-          "widthScale": 1.27
-        },
-        {
-          "x": 114.66,
-          "z": -1039.32,
-          "elevation": 2.51,
-          "widthScale": 1.27
-        },
-        {
-          "x": 53.36,
-          "z": -1047.93,
-          "elevation": 2.25,
-          "widthScale": 1.16
-        },
-        {
-          "x": -26.49,
-          "z": -1041.77,
-          "elevation": 1.27,
-          "widthScale": 0.92
-        },
-        {
-          "x": -106.77,
-          "z": -1044.15,
-          "elevation": 0.55,
-          "widthScale": 0.95
-        },
-        {
-          "x": -114.51,
-          "z": -1043.19,
-          "elevation": 0.54,
-          "widthScale": 1.17
-        },
-        {
-          "x": -135.45,
-          "z": -1032.61,
-          "elevation": 0.55,
-          "widthScale": 1.17
-        },
-        {
-          "x": -157.29,
-          "z": -1007.97,
-          "elevation": 0.75,
-          "widthScale": 0.95
-        },
-        {
-          "x": -178.08,
-          "z": -977.8,
-          "elevation": 1.22,
-          "widthScale": 0.92
-        },
-        {
-          "x": -207.88,
-          "z": -945.44,
-          "elevation": 2.07,
-          "widthScale": 0.92
-        },
-        {
-          "x": -217.4,
-          "z": -938.12,
-          "elevation": 2.34,
-          "widthScale": 0.98
-        },
-        {
-          "x": -229.63,
-          "z": -932.01,
-          "elevation": 2.66,
-          "widthScale": 1.09
-        },
-        {
-          "x": -237.72,
-          "z": -930.44,
-          "elevation": 2.85,
-          "widthScale": 1.14
-        },
-        {
-          "x": -265.98,
-          "z": -933.92,
-          "elevation": 3.52,
-          "widthScale": 1.11
-        },
-        {
-          "x": -290.38,
-          "z": -930.38,
-          "elevation": 4.05,
-          "widthScale": 1.04
-        },
-        {
-          "x": -310.74,
-          "z": -921.68,
-          "elevation": 4.46,
-          "widthScale": 0.96
-        },
-        {
-          "x": -353.49,
-          "z": -893.86,
-          "elevation": 5.05,
-          "widthScale": 0.93
-        },
-        {
-          "x": -409.03,
-          "z": -841.5,
-          "elevation": 4.86,
-          "widthScale": 0.92
-        },
-        {
-          "x": -417.63,
-          "z": -829.76,
-          "elevation": 4.68,
-          "widthScale": 0.92
-        },
-        {
-          "x": -449.02,
-          "z": -775.61,
-          "elevation": 3.63,
-          "widthScale": 0.92
-        },
-        {
-          "x": -506.75,
-          "z": -711.54,
-          "elevation": 2.21,
-          "widthScale": 0.94
-        },
-        {
-          "x": -522.36,
-          "z": -690.19,
-          "elevation": 1.95,
-          "widthScale": 1.06
-        },
-        {
-          "x": -531.04,
-          "z": -661.96,
-          "elevation": 1.8,
-          "widthScale": 1.04
-        },
-        {
-          "x": -535.71,
-          "z": -597.75,
-          "elevation": 2.04,
-          "widthScale": 0.93
-        },
-        {
-          "x": -540.88,
-          "z": -577.1,
-          "elevation": 2.26,
-          "widthScale": 0.92
-        },
-        {
-          "x": -542.28,
-          "z": -562.83,
-          "elevation": 2.44,
-          "widthScale": 0.92
-        },
-        {
-          "x": -543.59,
-          "z": -435.63,
-          "elevation": 3.9,
-          "widthScale": 0.92
-        },
-        {
-          "x": -542.69,
-          "z": -67.16,
-          "elevation": 1.02,
-          "widthScale": 1
-        },
-        {
-          "x": -545,
-          "z": -48.32,
-          "elevation": 1.31,
-          "widthScale": 1.11
-        },
-        {
-          "x": -554.46,
-          "z": -16.12,
-          "elevation": 1.96,
-          "widthScale": 1.32
-        },
-        {
-          "x": -552.09,
-          "z": -3.25,
-          "elevation": 2.23,
-          "widthScale": 1.22
-        },
-        {
-          "x": -534.47,
-          "z": 37.23,
-          "elevation": 3.18,
-          "widthScale": 1.07
-        },
-        {
-          "x": -530.54,
-          "z": 55.92,
-          "elevation": 3.58,
-          "widthScale": 1.09
-        },
-        {
-          "x": -530.23,
-          "z": 75.73,
-          "elevation": 3.96,
-          "widthScale": 1.22
-        },
-        {
-          "x": -531.85,
-          "z": 81.61,
-          "elevation": 4.07,
-          "widthScale": 1.19
-        },
-        {
-          "x": -542.44,
-          "z": 96.09,
-          "elevation": 4.37,
-          "widthScale": 1
-        },
-        {
-          "x": -619.43,
-          "z": 190.47,
-          "elevation": 4.75,
-          "widthScale": 1
-        },
-        {
-          "x": -623.39,
-          "z": 196.15,
-          "elevation": 4.69,
-          "widthScale": 1.38
-        },
-        {
-          "x": -624.6,
-          "z": 202.66,
-          "elevation": 4.62,
-          "widthScale": 1.38
-        },
-        {
-          "x": -606.38,
-          "z": 255.81,
-          "elevation": 3.77,
-          "widthScale": 1.21
-        },
-        {
-          "x": -597.32,
-          "z": 300.15,
-          "elevation": 3.06,
-          "widthScale": 1.12
-        },
-        {
-          "x": -604.5,
-          "z": 355.77,
-          "elevation": 2.49,
-          "widthScale": 1.17
-        },
-        {
-          "x": -618.28,
-          "z": 404.33,
-          "elevation": 2.44,
-          "widthScale": 1.18
-        },
-        {
-          "x": -611.58,
-          "z": 454.11,
-          "elevation": 2.8,
-          "widthScale": 1.01
-        },
-        {
-          "x": -609.66,
-          "z": 491.05,
-          "elevation": 3.28,
-          "widthScale": 1
-        },
-        {
-          "x": -613.55,
-          "z": 531.33,
-          "elevation": 3.91,
-          "widthScale": 1
-        },
-        {
-          "x": -609.64,
-          "z": 596.81,
-          "elevation": 4.72,
-          "widthScale": 1
-        },
-        {
-          "x": -610.95,
-          "z": 611.13,
-          "elevation": 4.82,
-          "widthScale": 1.03
-        },
-        {
-          "x": -615.97,
-          "z": 630.8,
-          "elevation": 4.91,
-          "widthScale": 1.17
-        },
-        {
-          "x": -615.41,
-          "z": 644.52,
-          "elevation": 4.91,
-          "widthScale": 1.19
-        },
-        {
-          "x": -588.81,
-          "z": 724.05,
-          "elevation": 4.05,
-          "widthScale": 1.1
-        },
-        {
-          "x": -583.37,
-          "z": 775.76,
-          "elevation": 2.99,
-          "widthScale": 1.06
-        },
-        {
-          "x": -579.76,
-          "z": 788.54,
-          "elevation": 2.69,
-          "widthScale": 1.07
-        },
-        {
-          "x": -565.97,
-          "z": 812.1,
-          "elevation": 2.07,
-          "widthScale": 1
-        },
-        {
-          "x": -542.99,
-          "z": 872.03,
-          "elevation": 0.91,
-          "widthScale": 0.92
-        },
-        {
-          "x": -527.23,
-          "z": 901.73,
-          "elevation": 0.58,
-          "widthScale": 0.92
-        },
-        {
-          "x": -509.64,
-          "z": 922.71,
-          "elevation": 0.49,
-          "widthScale": 0.92
-        },
-        {
-          "x": -471.02,
-          "z": 960.41,
-          "elevation": 0.79,
-          "widthScale": 0.95
-        },
-        {
-          "x": -466.03,
-          "z": 967.96,
-          "elevation": 0.9,
-          "widthScale": 0.98
-        },
-        {
-          "x": -461.06,
-          "z": 981.9,
-          "elevation": 1.11,
-          "widthScale": 0.92
-        },
-        {
-          "x": -452.31,
-          "z": 1021.6,
-          "elevation": 1.81,
-          "widthScale": 1
-        },
-        {
-          "x": -449.31,
-          "z": 1118.23,
-          "elevation": 3.48,
-          "widthScale": 1.27
-        },
-        {
-          "x": -507.49,
-          "z": 1288.5,
-          "elevation": 2.98,
-          "widthScale": 1.27
-        },
-        {
-          "x": -295.75,
-          "z": 1347.74,
-          "elevation": 2.29,
-          "widthScale": 1.27
-        },
-        {
-          "x": -217.93,
-          "z": 1349.79,
-          "elevation": 3.61,
-          "widthScale": 1.21
-        },
-        {
-          "x": -167.56,
-          "z": 1367.39,
-          "elevation": 4.36,
-          "widthScale": 1.27
-        },
-        {
-          "x": -121.27,
-          "z": 1362.53,
-          "elevation": 4.63,
-          "widthScale": 1.25
-        },
-        {
-          "x": -109.25,
-          "z": 1357.9,
-          "elevation": 4.62,
-          "widthScale": 1.14
-        },
-        {
-          "x": -94.42,
-          "z": 1348.12,
-          "elevation": 4.56,
-          "widthScale": 1.36
-        },
-        {
-          "x": -62.17,
-          "z": 1337.81,
-          "elevation": 4.23,
-          "widthScale": 1.38
-        },
-        {
-          "x": -55.92,
-          "z": 1329.24,
-          "elevation": 4.08,
-          "widthScale": 1.31
-        },
-        {
-          "x": -47.11,
-          "z": 1306.81,
-          "elevation": 3.68,
-          "widthScale": 1.11
-        },
-        {
-          "x": -18.6,
-          "z": 1258.49,
-          "elevation": 2.48,
-          "widthScale": 1.13
-        },
-        {
-          "x": -3.39,
-          "z": 1184.15,
-          "elevation": 0.91,
-          "widthScale": 1.13
-        },
-        {
-          "x": 2.54,
-          "z": 1167.26,
-          "elevation": 0.64,
-          "widthScale": 1.14
-        },
-        {
-          "x": 43.31,
-          "z": 1117.81,
-          "elevation": 0.2,
-          "widthScale": 1.12
-        },
-        {
-          "x": 57.6,
-          "z": 1095.13,
-          "elevation": 0.2,
-          "widthScale": 1.16
-        },
-        {
-          "x": 59.79,
-          "z": 1085.89,
-          "elevation": 0.21,
-          "widthScale": 1.07
-        },
-        {
-          "x": 60.06,
-          "z": 1060.28,
-          "elevation": 0.44,
-          "widthScale": 1
-        },
-        {
-          "x": 57.98,
-          "z": 1019.97,
-          "elevation": 0.98,
-          "widthScale": 1.34
-        },
-        {
-          "x": 58.73,
-          "z": 977.63,
-          "elevation": 1.63,
-          "widthScale": 1.38
-        },
-        {
-          "x": 64.5,
-          "z": 975.25,
-          "elevation": 1.71,
-          "widthScale": 1.38
-        },
-        {
-          "x": 119.77,
-          "z": 975.64,
-          "elevation": 2.28,
-          "widthScale": 1.38
-        },
-        {
-          "x": 138.16,
-          "z": 959.64,
-          "elevation": 2.4,
-          "widthScale": 1.38
-        },
-        {
-          "x": 166.27,
-          "z": 959.83,
-          "elevation": 2.4,
-          "widthScale": 1.38
-        },
-        {
-          "x": 250.31,
-          "z": 965.83,
-          "elevation": 1.57,
-          "widthScale": 1.38
-        },
-        {
-          "x": 256.36,
-          "z": 947.91,
-          "elevation": 1.28,
-          "widthScale": 1.38
-        },
-        {
-          "x": 262.04,
-          "z": 941.55,
-          "elevation": 1.14,
-          "widthScale": 1.18
-        },
-        {
-          "x": 281.54,
-          "z": 925.05,
-          "elevation": 0.7,
-          "widthScale": 1.32
-        },
-        {
-          "x": 303.04,
-          "z": 917.69,
-          "elevation": 0.31,
-          "widthScale": 1.38
-        },
-        {
-          "x": 309.7,
-          "z": 911.18,
-          "elevation": 0.2,
-          "widthScale": 1.38
-        },
-        {
-          "x": 316.57,
-          "z": 891.13,
-          "elevation": 0.2,
-          "widthScale": 1.09
-        },
-        {
-          "x": 329.01,
-          "z": 812.35,
-          "elevation": 0.2,
-          "widthScale": 1
-        },
-        {
-          "x": 343.76,
-          "z": 673.56,
-          "elevation": 1.73,
-          "widthScale": 1.05
-        },
-        {
-          "x": 342.61,
-          "z": 662.6,
-          "elevation": 1.98,
-          "widthScale": 1.24
-        },
-        {
-          "x": 327.79,
-          "z": 629.69,
-          "elevation": 2.76,
-          "widthScale": 1.31
-        },
-        {
-          "x": 325.44,
-          "z": 607.15,
-          "elevation": 3.17,
-          "widthScale": 1.31
-        },
-        {
-          "x": 308.75,
-          "z": 573.38,
-          "elevation": 3.66,
-          "widthScale": 1.22
-        },
-        {
-          "x": 306.46,
-          "z": 560.58,
-          "elevation": 3.76,
-          "widthScale": 1.14
-        },
-        {
-          "x": 307.26,
-          "z": 532.92,
-          "elevation": 3.83,
-          "widthScale": 1.18
-        },
-        {
-          "x": 314.99,
-          "z": 508.18,
-          "elevation": 3.73,
-          "widthScale": 1.14
-        },
-        {
-          "x": 335.17,
-          "z": 478.17,
-          "elevation": 3.34,
-          "widthScale": 1
-        },
-        {
-          "x": 357.92,
-          "z": 434.24,
-          "elevation": 2.5,
-          "widthScale": 1
-        },
-        {
-          "x": 369.37,
-          "z": 404.94,
-          "elevation": 1.89,
-          "widthScale": 1.01
-        },
-        {
-          "x": 389.26,
-          "z": 366.83,
-          "elevation": 1.1,
-          "widthScale": 1.38
-        },
-        {
-          "x": 390.98,
-          "z": 344.93,
-          "elevation": 0.78,
-          "widthScale": 1.38
-        },
-        {
-          "x": 378.16,
-          "z": 326.09,
-          "elevation": 0.55,
-          "widthScale": 1.38
-        },
-        {
-          "x": 374.54,
-          "z": 316.89,
-          "elevation": 0.47,
-          "widthScale": 1.36
-        },
-        {
-          "x": 376.18,
-          "z": 302.93,
-          "elevation": 0.39,
-          "widthScale": 1.19
-        },
-        {
-          "x": 383.63,
-          "z": 280,
-          "elevation": 0.32,
-          "widthScale": 1.04
-        },
-        {
-          "x": 404.78,
-          "z": 240.42,
-          "elevation": 0.47,
-          "widthScale": 1
-        },
-        {
-          "x": 448.72,
-          "z": 190.29,
-          "elevation": 1.17,
-          "widthScale": 1
-        },
-        {
-          "x": 480.05,
-          "z": 150.83,
-          "elevation": 1.79,
-          "widthScale": 1.14
-        },
-        {
-          "x": 488.89,
-          "z": 135.09,
-          "elevation": 1.97,
-          "widthScale": 1.38
-        },
-        {
-          "x": 477.98,
-          "z": 10.63,
-          "elevation": 1.89,
-          "widthScale": 1.17
-        },
-        {
-          "x": 480.39,
-          "z": -29.14,
-          "elevation": 1.27,
-          "widthScale": 1.21
-        },
-        {
-          "x": 478.74,
-          "z": -34.81,
-          "elevation": 1.17,
-          "widthScale": 1.27
-        },
-        {
-          "x": 473.36,
-          "z": -40.44,
-          "elevation": 1.03,
-          "widthScale": 1.27
-        },
-        {
-          "x": 457.69,
-          "z": -67.29,
-          "elevation": 0.45,
-          "widthScale": 1.27
-        },
-        {
-          "x": 464.17,
-          "z": -78.37,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 467.51,
-          "z": -103.67,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 504.41,
-          "z": -120.4,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 511.07,
-          "z": -124.52,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 514,
-          "z": -129.36,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 513.71,
-          "z": -137.37,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 507.42,
-          "z": -156.41,
-          "elevation": 0.2,
-          "widthScale": 1.1
-        },
-        {
-          "x": 507.8,
-          "z": -170.31,
-          "elevation": 0.2,
-          "widthScale": 1
-        },
-        {
-          "x": 510.53,
-          "z": -189.47,
-          "elevation": 0.2,
-          "widthScale": 1.24
-        },
-        {
-          "x": 520.53,
-          "z": -211.17,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 518.83,
-          "z": -217.63,
-          "elevation": 0.2,
-          "widthScale": 1.27
-        },
-        {
-          "x": 511.73,
-          "z": -226,
-          "elevation": 0.2,
-          "widthScale": 1.21
-        },
-        {
-          "x": 500.65,
-          "z": -247.25,
-          "elevation": 0.2,
-          "widthScale": 1.12
-        },
-        {
-          "x": 497.16,
-          "z": -300.82,
-          "elevation": 0.44,
-          "widthScale": 0.95
-        },
-        {
-          "x": 497.8,
-          "z": -355.33,
-          "elevation": 1.6,
-          "widthScale": 0.99
-        },
-        {
-          "x": 493.92,
-          "z": -376.98,
-          "elevation": 2.01,
-          "widthScale": 1.17
-        },
-        {
-          "x": 497.62,
-          "z": -394.75,
-          "elevation": 2.29,
-          "widthScale": 1.16
-        },
-        {
-          "x": 508.35,
-          "z": -415.16,
-          "elevation": 2.55,
-          "widthScale": 1.02
-        },
-        {
-          "x": 511.75,
-          "z": -430.59,
-          "elevation": 2.67,
-          "widthScale": 0.92
-        },
-        {
-          "x": 522.41,
-          "z": -526.64,
-          "elevation": 2.36,
-          "widthScale": 0.92
-        },
-        {
-          "x": 537.29,
-          "z": -799.06,
-          "elevation": 0.99,
-          "widthScale": 0.92
-        },
-        {
-          "x": 550.24,
-          "z": -963.22,
-          "elevation": 3.01,
-          "widthScale": 1
-        },
-        {
-          "x": 567.55,
-          "z": -1249.14,
-          "elevation": 0.2,
-          "widthScale": 1.38
-        }
-      ],
-      "pits": [],
-      "palette": {
-        "sky": [0.35, 0.52, 0.66],
-        "fog": [0.78, 0.84, 0.86],
-        "ground": [0.09, 0.19, 0.08],
-        "road": [0.13, 0.14, 0.15],
-        "kerbA": [0.85, 0.30, 0.24],
-        "kerbB": [0.95, 0.94, 0.88],
-        "accent": [0.42, 0.62, 0.52]
-      },
-      "propSeed": 20261,
-      "musicKey": 0,
-      "difficulty": 2,
-      "aiLine": 0.55
-    }
-  ]
+{
+    "tracks":  [
+                   {
+                       "id":  "quirino",
+                       "name":  "Cabarroguis Loop",
+                       "theme":  "coast",
+                       "laps":  1,
+                       "halfWidth":  5.6,
+                       "roadClass":  "wide2",
+                       "points":  [
+                                      {
+                                          "x":  565.59,
+                                          "z":  -1283.5,
+                                          "elevation":  1.88,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  118.96,
+                                          "z":  -1285,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  121.28,
+                                          "z":  -1079.72,
+                                          "elevation":  2.35,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  119.7,
+                                          "z":  -1044.32,
+                                          "elevation":  2.5,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  118.13,
+                                          "z":  -1041.31,
+                                          "elevation":  2.5,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  114.66,
+                                          "z":  -1039.32,
+                                          "elevation":  2.51,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  53.36,
+                                          "z":  -1047.93,
+                                          "elevation":  2.25,
+                                          "widthScale":  1.16
+                                      },
+                                      {
+                                          "x":  -26.49,
+                                          "z":  -1041.77,
+                                          "elevation":  1.27,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -106.77,
+                                          "z":  -1044.15,
+                                          "elevation":  0.55,
+                                          "widthScale":  0.95
+                                      },
+                                      {
+                                          "x":  -114.51,
+                                          "z":  -1043.19,
+                                          "elevation":  0.54,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  -135.45,
+                                          "z":  -1032.61,
+                                          "elevation":  0.55,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  -157.29,
+                                          "z":  -1007.97,
+                                          "elevation":  0.75,
+                                          "widthScale":  0.95
+                                      },
+                                      {
+                                          "x":  -178.08,
+                                          "z":  -977.8,
+                                          "elevation":  1.22,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -207.88,
+                                          "z":  -945.44,
+                                          "elevation":  2.07,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -217.4,
+                                          "z":  -938.12,
+                                          "elevation":  2.34,
+                                          "widthScale":  0.98
+                                      },
+                                      {
+                                          "x":  -229.63,
+                                          "z":  -932.01,
+                                          "elevation":  2.66,
+                                          "widthScale":  1.09
+                                      },
+                                      {
+                                          "x":  -237.72,
+                                          "z":  -930.44,
+                                          "elevation":  2.85,
+                                          "widthScale":  1.14
+                                      },
+                                      {
+                                          "x":  -265.98,
+                                          "z":  -933.92,
+                                          "elevation":  3.52,
+                                          "widthScale":  1.11
+                                      },
+                                      {
+                                          "x":  -290.38,
+                                          "z":  -930.38,
+                                          "elevation":  4.05,
+                                          "widthScale":  1.04
+                                      },
+                                      {
+                                          "x":  -310.74,
+                                          "z":  -921.68,
+                                          "elevation":  4.46,
+                                          "widthScale":  0.96
+                                      },
+                                      {
+                                          "x":  -353.49,
+                                          "z":  -893.86,
+                                          "elevation":  5.05,
+                                          "widthScale":  0.93
+                                      },
+                                      {
+                                          "x":  -409.03,
+                                          "z":  -841.5,
+                                          "elevation":  4.86,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -417.63,
+                                          "z":  -829.76,
+                                          "elevation":  4.68,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -449.02,
+                                          "z":  -775.61,
+                                          "elevation":  3.63,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -506.75,
+                                          "z":  -711.54,
+                                          "elevation":  2.21,
+                                          "widthScale":  0.94
+                                      },
+                                      {
+                                          "x":  -522.36,
+                                          "z":  -690.19,
+                                          "elevation":  1.95,
+                                          "widthScale":  1.06
+                                      },
+                                      {
+                                          "x":  -531.04,
+                                          "z":  -661.96,
+                                          "elevation":  1.8,
+                                          "widthScale":  1.04
+                                      },
+                                      {
+                                          "x":  -535.71,
+                                          "z":  -597.75,
+                                          "elevation":  2.04,
+                                          "widthScale":  0.93
+                                      },
+                                      {
+                                          "x":  -540.88,
+                                          "z":  -577.1,
+                                          "elevation":  2.26,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -542.28,
+                                          "z":  -562.83,
+                                          "elevation":  2.44,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -543.59,
+                                          "z":  -435.63,
+                                          "elevation":  3.9,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -542.69,
+                                          "z":  -67.16,
+                                          "elevation":  1.02,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -545,
+                                          "z":  -48.32,
+                                          "elevation":  1.31,
+                                          "widthScale":  1.11
+                                      },
+                                      {
+                                          "x":  -554.46,
+                                          "z":  -16.12,
+                                          "elevation":  1.96,
+                                          "widthScale":  1.32
+                                      },
+                                      {
+                                          "x":  -552.09,
+                                          "z":  -3.25,
+                                          "elevation":  2.23,
+                                          "widthScale":  1.22
+                                      },
+                                      {
+                                          "x":  -534.47,
+                                          "z":  37.23,
+                                          "elevation":  3.18,
+                                          "widthScale":  1.07
+                                      },
+                                      {
+                                          "x":  -530.54,
+                                          "z":  55.92,
+                                          "elevation":  3.58,
+                                          "widthScale":  1.09
+                                      },
+                                      {
+                                          "x":  -530.23,
+                                          "z":  75.73,
+                                          "elevation":  3.96,
+                                          "widthScale":  1.22
+                                      },
+                                      {
+                                          "x":  -531.85,
+                                          "z":  81.61,
+                                          "elevation":  4.07,
+                                          "widthScale":  1.19
+                                      },
+                                      {
+                                          "x":  -542.44,
+                                          "z":  96.09,
+                                          "elevation":  4.37,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -619.43,
+                                          "z":  190.47,
+                                          "elevation":  4.75,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -623.39,
+                                          "z":  196.15,
+                                          "elevation":  4.69,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  -624.6,
+                                          "z":  202.66,
+                                          "elevation":  4.62,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  -606.38,
+                                          "z":  255.81,
+                                          "elevation":  3.77,
+                                          "widthScale":  1.21
+                                      },
+                                      {
+                                          "x":  -597.32,
+                                          "z":  300.15,
+                                          "elevation":  3.06,
+                                          "widthScale":  1.12
+                                      },
+                                      {
+                                          "x":  -604.5,
+                                          "z":  355.77,
+                                          "elevation":  2.49,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  -618.28,
+                                          "z":  404.33,
+                                          "elevation":  2.44,
+                                          "widthScale":  1.18
+                                      },
+                                      {
+                                          "x":  -611.58,
+                                          "z":  454.11,
+                                          "elevation":  2.8,
+                                          "widthScale":  1.01
+                                      },
+                                      {
+                                          "x":  -609.66,
+                                          "z":  491.05,
+                                          "elevation":  3.28,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -613.55,
+                                          "z":  531.33,
+                                          "elevation":  3.91,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -609.64,
+                                          "z":  596.81,
+                                          "elevation":  4.72,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -610.95,
+                                          "z":  611.13,
+                                          "elevation":  4.82,
+                                          "widthScale":  1.03
+                                      },
+                                      {
+                                          "x":  -615.97,
+                                          "z":  630.8,
+                                          "elevation":  4.91,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  -615.41,
+                                          "z":  644.52,
+                                          "elevation":  4.91,
+                                          "widthScale":  1.19
+                                      },
+                                      {
+                                          "x":  -588.81,
+                                          "z":  724.05,
+                                          "elevation":  4.05,
+                                          "widthScale":  1.1
+                                      },
+                                      {
+                                          "x":  -583.37,
+                                          "z":  775.76,
+                                          "elevation":  2.99,
+                                          "widthScale":  1.06
+                                      },
+                                      {
+                                          "x":  -579.76,
+                                          "z":  788.54,
+                                          "elevation":  2.69,
+                                          "widthScale":  1.07
+                                      },
+                                      {
+                                          "x":  -565.97,
+                                          "z":  812.1,
+                                          "elevation":  2.07,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -542.99,
+                                          "z":  872.03,
+                                          "elevation":  0.91,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -527.23,
+                                          "z":  901.73,
+                                          "elevation":  0.58,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -509.64,
+                                          "z":  922.71,
+                                          "elevation":  0.49,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -471.02,
+                                          "z":  960.41,
+                                          "elevation":  0.79,
+                                          "widthScale":  0.95
+                                      },
+                                      {
+                                          "x":  -466.03,
+                                          "z":  967.96,
+                                          "elevation":  0.9,
+                                          "widthScale":  0.98
+                                      },
+                                      {
+                                          "x":  -461.06,
+                                          "z":  981.9,
+                                          "elevation":  1.11,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  -452.31,
+                                          "z":  1021.6,
+                                          "elevation":  1.81,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -449.31,
+                                          "z":  1118.23,
+                                          "elevation":  3.48,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  -507.49,
+                                          "z":  1288.5,
+                                          "elevation":  2.98,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  -295.75,
+                                          "z":  1347.74,
+                                          "elevation":  2.29,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  -217.93,
+                                          "z":  1349.79,
+                                          "elevation":  3.61,
+                                          "widthScale":  1.21
+                                      },
+                                      {
+                                          "x":  -167.56,
+                                          "z":  1367.39,
+                                          "elevation":  4.36,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  -121.27,
+                                          "z":  1362.53,
+                                          "elevation":  4.63,
+                                          "widthScale":  1.25
+                                      },
+                                      {
+                                          "x":  -109.25,
+                                          "z":  1357.9,
+                                          "elevation":  4.62,
+                                          "widthScale":  1.14
+                                      },
+                                      {
+                                          "x":  -94.42,
+                                          "z":  1348.12,
+                                          "elevation":  4.56,
+                                          "widthScale":  1.36
+                                      },
+                                      {
+                                          "x":  -62.17,
+                                          "z":  1337.81,
+                                          "elevation":  4.23,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  -55.92,
+                                          "z":  1329.24,
+                                          "elevation":  4.08,
+                                          "widthScale":  1.31
+                                      },
+                                      {
+                                          "x":  -47.11,
+                                          "z":  1306.81,
+                                          "elevation":  3.68,
+                                          "widthScale":  1.11
+                                      },
+                                      {
+                                          "x":  -18.6,
+                                          "z":  1258.49,
+                                          "elevation":  2.48,
+                                          "widthScale":  1.13
+                                      },
+                                      {
+                                          "x":  -3.39,
+                                          "z":  1184.15,
+                                          "elevation":  0.91,
+                                          "widthScale":  1.13
+                                      },
+                                      {
+                                          "x":  2.54,
+                                          "z":  1167.26,
+                                          "elevation":  0.64,
+                                          "widthScale":  1.14
+                                      },
+                                      {
+                                          "x":  43.31,
+                                          "z":  1117.81,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.12
+                                      },
+                                      {
+                                          "x":  57.6,
+                                          "z":  1095.13,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.16
+                                      },
+                                      {
+                                          "x":  59.79,
+                                          "z":  1085.89,
+                                          "elevation":  0.21,
+                                          "widthScale":  1.07
+                                      },
+                                      {
+                                          "x":  60.06,
+                                          "z":  1060.28,
+                                          "elevation":  0.44,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  57.98,
+                                          "z":  1019.97,
+                                          "elevation":  0.98,
+                                          "widthScale":  1.34
+                                      },
+                                      {
+                                          "x":  58.73,
+                                          "z":  977.63,
+                                          "elevation":  1.63,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  64.5,
+                                          "z":  975.25,
+                                          "elevation":  1.71,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  119.77,
+                                          "z":  975.64,
+                                          "elevation":  2.28,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  138.16,
+                                          "z":  959.64,
+                                          "elevation":  2.4,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  166.27,
+                                          "z":  959.83,
+                                          "elevation":  2.4,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  250.31,
+                                          "z":  965.83,
+                                          "elevation":  1.57,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  256.36,
+                                          "z":  947.91,
+                                          "elevation":  1.28,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  262.04,
+                                          "z":  941.55,
+                                          "elevation":  1.14,
+                                          "widthScale":  1.18
+                                      },
+                                      {
+                                          "x":  281.54,
+                                          "z":  925.05,
+                                          "elevation":  0.7,
+                                          "widthScale":  1.32
+                                      },
+                                      {
+                                          "x":  303.04,
+                                          "z":  917.69,
+                                          "elevation":  0.31,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  309.7,
+                                          "z":  911.18,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  316.57,
+                                          "z":  891.13,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.09
+                                      },
+                                      {
+                                          "x":  329.01,
+                                          "z":  812.35,
+                                          "elevation":  0.2,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  343.76,
+                                          "z":  673.56,
+                                          "elevation":  1.73,
+                                          "widthScale":  1.05
+                                      },
+                                      {
+                                          "x":  342.61,
+                                          "z":  662.6,
+                                          "elevation":  1.98,
+                                          "widthScale":  1.24
+                                      },
+                                      {
+                                          "x":  327.79,
+                                          "z":  629.69,
+                                          "elevation":  2.76,
+                                          "widthScale":  1.31
+                                      },
+                                      {
+                                          "x":  325.44,
+                                          "z":  607.15,
+                                          "elevation":  3.17,
+                                          "widthScale":  1.31
+                                      },
+                                      {
+                                          "x":  308.75,
+                                          "z":  573.38,
+                                          "elevation":  3.66,
+                                          "widthScale":  1.22
+                                      },
+                                      {
+                                          "x":  306.46,
+                                          "z":  560.58,
+                                          "elevation":  3.76,
+                                          "widthScale":  1.14
+                                      },
+                                      {
+                                          "x":  307.26,
+                                          "z":  532.92,
+                                          "elevation":  3.83,
+                                          "widthScale":  1.18
+                                      },
+                                      {
+                                          "x":  314.99,
+                                          "z":  508.18,
+                                          "elevation":  3.73,
+                                          "widthScale":  1.14
+                                      },
+                                      {
+                                          "x":  335.17,
+                                          "z":  478.17,
+                                          "elevation":  3.34,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  357.92,
+                                          "z":  434.24,
+                                          "elevation":  2.5,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  369.37,
+                                          "z":  404.94,
+                                          "elevation":  1.89,
+                                          "widthScale":  1.01
+                                      },
+                                      {
+                                          "x":  389.26,
+                                          "z":  366.83,
+                                          "elevation":  1.1,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  390.98,
+                                          "z":  344.93,
+                                          "elevation":  0.78,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  378.16,
+                                          "z":  326.09,
+                                          "elevation":  0.55,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  374.54,
+                                          "z":  316.89,
+                                          "elevation":  0.47,
+                                          "widthScale":  1.36
+                                      },
+                                      {
+                                          "x":  376.18,
+                                          "z":  302.93,
+                                          "elevation":  0.39,
+                                          "widthScale":  1.19
+                                      },
+                                      {
+                                          "x":  383.63,
+                                          "z":  280,
+                                          "elevation":  0.32,
+                                          "widthScale":  1.04
+                                      },
+                                      {
+                                          "x":  404.78,
+                                          "z":  240.42,
+                                          "elevation":  0.47,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  448.72,
+                                          "z":  190.29,
+                                          "elevation":  1.17,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  480.05,
+                                          "z":  150.83,
+                                          "elevation":  1.79,
+                                          "widthScale":  1.14
+                                      },
+                                      {
+                                          "x":  488.89,
+                                          "z":  135.09,
+                                          "elevation":  1.97,
+                                          "widthScale":  1.38
+                                      },
+                                      {
+                                          "x":  477.98,
+                                          "z":  10.63,
+                                          "elevation":  1.89,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  480.39,
+                                          "z":  -29.14,
+                                          "elevation":  1.27,
+                                          "widthScale":  1.21
+                                      },
+                                      {
+                                          "x":  478.74,
+                                          "z":  -34.81,
+                                          "elevation":  1.17,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  473.36,
+                                          "z":  -40.44,
+                                          "elevation":  1.03,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  457.69,
+                                          "z":  -67.29,
+                                          "elevation":  0.45,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  464.17,
+                                          "z":  -78.37,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  467.51,
+                                          "z":  -103.67,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  504.41,
+                                          "z":  -120.4,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  511.07,
+                                          "z":  -124.52,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  514,
+                                          "z":  -129.36,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  513.71,
+                                          "z":  -137.37,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  507.42,
+                                          "z":  -156.41,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.1
+                                      },
+                                      {
+                                          "x":  507.8,
+                                          "z":  -170.31,
+                                          "elevation":  0.2,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  510.53,
+                                          "z":  -189.47,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.24
+                                      },
+                                      {
+                                          "x":  520.53,
+                                          "z":  -211.17,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  518.83,
+                                          "z":  -217.63,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.27
+                                      },
+                                      {
+                                          "x":  511.73,
+                                          "z":  -226,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.21
+                                      },
+                                      {
+                                          "x":  500.65,
+                                          "z":  -247.25,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.12
+                                      },
+                                      {
+                                          "x":  497.16,
+                                          "z":  -300.82,
+                                          "elevation":  0.44,
+                                          "widthScale":  0.95
+                                      },
+                                      {
+                                          "x":  497.8,
+                                          "z":  -355.33,
+                                          "elevation":  1.6,
+                                          "widthScale":  0.99
+                                      },
+                                      {
+                                          "x":  493.92,
+                                          "z":  -376.98,
+                                          "elevation":  2.01,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  497.62,
+                                          "z":  -394.75,
+                                          "elevation":  2.29,
+                                          "widthScale":  1.16
+                                      },
+                                      {
+                                          "x":  508.35,
+                                          "z":  -415.16,
+                                          "elevation":  2.55,
+                                          "widthScale":  1.02
+                                      },
+                                      {
+                                          "x":  511.75,
+                                          "z":  -430.59,
+                                          "elevation":  2.67,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  522.41,
+                                          "z":  -526.64,
+                                          "elevation":  2.36,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  537.29,
+                                          "z":  -799.06,
+                                          "elevation":  0.99,
+                                          "widthScale":  0.92
+                                      },
+                                      {
+                                          "x":  550.24,
+                                          "z":  -963.22,
+                                          "elevation":  3.01,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  567.55,
+                                          "z":  -1249.14,
+                                          "elevation":  0.2,
+                                          "widthScale":  1.38
+                                      }
+                                  ],
+                       "pits":  [
+
+                                ],
+                       "palette":  {
+                                       "sky":  [
+                                                   0.35,
+                                                   0.52,
+                                                   0.66
+                                               ],
+                                       "fog":  [
+                                                   0.78,
+                                                   0.84,
+                                                   0.86
+                                               ],
+                                       "ground":  [
+                                                      0.09,
+                                                      0.19,
+                                                      0.08
+                                                  ],
+                                       "road":  [
+                                                    0.13,
+                                                    0.14,
+                                                    0.15
+                                                ],
+                                       "kerbA":  [
+                                                     0.85,
+                                                     0.30,
+                                                     0.24
+                                                 ],
+                                       "kerbB":  [
+                                                     0.95,
+                                                     0.94,
+                                                     0.88
+                                                 ],
+                                       "accent":  [
+                                                      0.42,
+                                                      0.62,
+                                                      0.52
+                                                  ]
+                                   },
+                       "propSeed":  20261,
+                       "musicKey":  0,
+                       "difficulty":  2,
+                       "aiLine":  0.55
+                   },
+                   {
+                       "id":  "malico",
+                       "name":  "Malico (Corlandia-Kalit)",
+                       "theme":  "peaks",
+                       "laps":  1,
+                       "halfWidth":  5.4,
+                       "roadClass":  "narrow2",
+                       "points":  [
+                                      {
+                                          "x":  856,
+                                          "z":  144,
+                                          "elevation":  62,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  808,
+                                          "z":  184,
+                                          "elevation":  64,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  736,
+                                          "z":  272,
+                                          "elevation":  67,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  696,
+                                          "z":  304,
+                                          "elevation":  69,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  600,
+                                          "z":  320,
+                                          "elevation":  75,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  480,
+                                          "z":  336,
+                                          "elevation":  81,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  376,
+                                          "z":  312,
+                                          "elevation":  87,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  304,
+                                          "z":  264,
+                                          "elevation":  90,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  232,
+                                          "z":  184,
+                                          "elevation":  93,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  160,
+                                          "z":  112,
+                                          "elevation":  96,
+                                          "widthScale":  1.3
+                                      },
+                                      {
+                                          "x":  83.2,
+                                          "z":  88,
+                                          "elevation":  99,
+                                          "widthScale":  1.35
+                                      },
+                                      {
+                                          "x":  22.4,
+                                          "z":  100.8,
+                                          "elevation":  102,
+                                          "widthScale":  1.3
+                                      },
+                                      {
+                                          "x":  67.2,
+                                          "z":  -20.8,
+                                          "elevation":  104,
+                                          "widthScale":  1.35
+                                      },
+                                      {
+                                          "x":  136,
+                                          "z":  -104,
+                                          "elevation":  103,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  96,
+                                          "z":  -208,
+                                          "elevation":  99,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  128,
+                                          "z":  -296,
+                                          "elevation":  93,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  200,
+                                          "z":  -352,
+                                          "elevation":  86,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  163.2,
+                                          "z":  -507.2,
+                                          "elevation":  80,
+                                          "widthScale":  1.3
+                                      },
+                                      {
+                                          "x":  92.8,
+                                          "z":  -577.6,
+                                          "elevation":  74,
+                                          "widthScale":  1.35
+                                      },
+                                      {
+                                          "x":  16,
+                                          "z":  -480,
+                                          "elevation":  68,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  -56,
+                                          "z":  -440,
+                                          "elevation":  62,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  -192,
+                                          "z":  -464,
+                                          "elevation":  57,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -288,
+                                          "z":  -456,
+                                          "elevation":  53,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  -376,
+                                          "z":  -424,
+                                          "elevation":  50,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -460.8,
+                                          "z":  -340.8,
+                                          "elevation":  48,
+                                          "widthScale":  1.35
+                                      },
+                                      {
+                                          "x":  -520,
+                                          "z":  -416,
+                                          "elevation":  49,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  -584,
+                                          "z":  -496,
+                                          "elevation":  44,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  -640,
+                                          "z":  -587.2,
+                                          "elevation":  39,
+                                          "widthScale":  1.35
+                                      },
+                                      {
+                                          "x":  -736,
+                                          "z":  -528,
+                                          "elevation":  35,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  -824,
+                                          "z":  -480,
+                                          "elevation":  32,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -912,
+                                          "z":  -600,
+                                          "elevation":  29,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -872,
+                                          "z":  -744,
+                                          "elevation":  25,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -720,
+                                          "z":  -880,
+                                          "elevation":  21,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -480,
+                                          "z":  -968,
+                                          "elevation":  17,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  -192,
+                                          "z":  -1008,
+                                          "elevation":  15,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  96,
+                                          "z":  -968,
+                                          "elevation":  14,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  384,
+                                          "z":  -904,
+                                          "elevation":  19,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  640,
+                                          "z":  -776,
+                                          "elevation":  27,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  784,
+                                          "z":  -552,
+                                          "elevation":  39,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  864,
+                                          "z":  -232,
+                                          "elevation":  49,
+                                          "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  896,
+                                          "z":  -8,
+                                          "elevation":  56,
+                                          "widthScale":  1
+                                      }
+                                  ],
+                       "pits":  [
+
+                                ],
+                       "palette":  {
+                                       "sky":  [
+                                                   0.32,
+                                                   0.48,
+                                                   0.62
+                                               ],
+                                       "fog":  [
+                                                   0.78,
+                                                   0.83,
+                                                   0.84
+                                               ],
+                                       "ground":  [
+                                                      0.16,
+                                                      0.3,
+                                                      0.14
+                                                  ],
+                                       "road":  [
+                                                    0.16,
+                                                    0.15,
+                                                    0.14
+                                                ],
+                                       "kerbA":  [
+                                                     0.85,
+                                                     0.32,
+                                                     0.22
+                                                 ],
+                                       "kerbB":  [
+                                                     0.92,
+                                                     0.9,
+                                                     0.86
+                                                 ],
+                                       "accent":  [
+                                                      0.2,
+                                                      0.52,
+                                                      0.48
+                                                  ]
+                                   },
+                       "propSeed":  777,
+                       "musicKey":  0,
+                       "difficulty":  3,
+                       "aiLine":  0.55
+                   }
+               ]
 }
