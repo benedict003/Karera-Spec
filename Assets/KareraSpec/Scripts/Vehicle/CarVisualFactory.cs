@@ -11,6 +11,7 @@ namespace KareraSpec
         public VehicleController Controller;
         public Transform[] SteerPivots;
         public Transform[] SpinPivots;
+        public Transform[] ExhaustTips;
         public Vector3[] WheelPositions;
         public float WheelRadius = 0.32f;
         public Vector3 BodyColliderSize = new Vector3(1.8f, 0.5f, 4.4f);
@@ -89,6 +90,7 @@ namespace KareraSpec
                 ctrl.wheels = colliders;
                 ctrl.steerPivots = built.SteerPivots;
                 ctrl.spinPivots = built.SpinPivots;
+                ctrl.exhaustTips = built.ExhaustTips;
                 ctrl.wheelRadiusM = built.WheelRadius;
                 ctrl.visualRoot = built.VisualRoot != null ? built.VisualRoot.transform : null;
                 ctrl.ApplyDef(def, tuning ?? new Tuning());
@@ -194,6 +196,21 @@ namespace KareraSpec
                     if (m != null && m.name.Contains("Paint")) { mats[j] = paintMat; changed = true; }
                 }
                 if (changed) r.sharedMaterials = mats;
+            }
+
+            // Phase 6: tailpipes + flame anchors on the rear face (the FBX
+            // models export no exhaust node, so derive from final bounds).
+            {
+                var pipeMat = MatUtil.Create(new Color(0.25f, 0.25f, 0.27f), 0.8f, 0.5f);
+                pipeMat.name = "TailpipeMetal";
+                built.Materials.Add(pipeMat);
+                float rearZ = finalBounds.center.z - finalBounds.size.z * 0.5f - 0.02f;
+                float tipX = finalBounds.size.x * 0.28f;
+                built.ExhaustTips = new[]
+                {
+                    AddTailpipe(root, new Vector3(-tipX, 0.30f, rearZ), pipeMat, "ExhaustTipL"),
+                    AddTailpipe(root, new Vector3(tipX, 0.30f, rearZ), pipeMat, "ExhaustTipR"),
+                };
             }
 
             // Phase 5: FBX glass/tyre slots keep their imported shared
@@ -317,6 +334,22 @@ namespace KareraSpec
             return go;
         }
 
+        // Phase 6: visible tailpipe + flame anchor at pos (rear face).
+        static Transform AddTailpipe(GameObject parent, Vector3 pos, Material mat, string name)
+        {
+            var pipe = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pipe.name = name + "Pipe";
+            pipe.transform.SetParent(parent.transform, false);
+            pipe.transform.localPosition = pos;
+            pipe.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            pipe.transform.localScale = new Vector3(0.09f, 0.16f, 0.09f);
+            pipe.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            var tip = new GameObject(name);
+            tip.transform.SetParent(parent.transform, false);
+            tip.transform.localPosition = pos + new Vector3(0f, 0f, -0.09f);
+            return tip.transform;
+        }
+
         static void BuildProcedural(GameObject root, CarDef def, Color paint, BuiltCar built)
         {
             float L = Mathf.Clamp(4.3f + (def.topSpeed - 60f) * 0.025f, 4.05f, 4.95f);
@@ -348,6 +381,11 @@ namespace KareraSpec
             Box(root, "HeadR", new Vector3(0.34f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.62f, L * 0.465f), lampMat);
             Box(root, "TailL", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(-W * 0.28f, 0.64f, -L * 0.465f), tailMat);
             Box(root, "TailR", new Vector3(0.36f, 0.12f, 0.06f), new Vector3(W * 0.28f, 0.64f, -L * 0.465f), tailMat);
+            built.ExhaustTips = new[]
+            {
+                AddTailpipe(root, new Vector3(-0.5f, 0.30f, -L * 0.47f), darkMat, "ExhaustTipL"),
+                AddTailpipe(root, new Vector3(0.5f, 0.30f, -L * 0.47f), darkMat, "ExhaustTipR"),
+            };
             if (def.profile == "muscle" || def.profile == "drift" || def.profile == "road" || def.rarity == "Legendary" || def.rarity == "Icon")
             {
                 Box(root, "WingStrutL", new Vector3(0.08f, 0.35f, 0.08f), new Vector3(-W * 0.3f, 0.98f, -L * 0.42f), darkMat);

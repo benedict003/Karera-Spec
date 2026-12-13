@@ -129,10 +129,36 @@ namespace KareraSpec.Editor
             Debug.Log($"Smoke assets created: {matPath} (shader: {sh.name})");
         }
 
+        /// <summary>Baked additive flame material for VehicleExhaustFlame
+        /// (Phase 6), created like the smoke assets so the shader is included
+        /// in player builds. Safe to call repeatedly.</summary>
+        public static void EnsureFlameAssets()
+        {
+            const string matPath = "Assets/KareraSpec/Resources/Materials/Flame.mat";
+            if (AssetDatabase.LoadAssetAtPath<Material>(matPath) != null) return;
+            EnsureSmokeAssets(); // ensures SoftCircle.asset exists
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/KareraSpec/Resources/Materials/SoftCircle.asset");
+            var sh = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Particles/Standard Unlit");
+            if (sh == null) { Debug.LogWarning("Flame assets: particles unlit shader not found"); return; }
+            var mat = new Material(sh) { name = "Flame", renderQueue = 3000 };
+            if (tex != null)
+            {
+                mat.mainTexture = tex;
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            }
+            if (mat.HasProperty("_SrcBlend")) mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            AssetDatabase.CreateAsset(mat, matPath);
+            AssetDatabase.SaveAssets();
+            Debug.Log($"Flame assets created: {matPath} (shader: {sh.name})");
+        }
+
         [MenuItem("Karera Spec/Build Windows Player")]
         public static void BuildWindowsPlayer()
         {
             EnsureSmokeAssets();
+            EnsureFlameAssets();
             const string scenePath = "Assets/Scenes/KareraSpec.unity";
             string outDir = System.IO.Path.Combine(Application.dataPath, "..", "Builds", "KareraSpec");
             System.IO.Directory.CreateDirectory(outDir);

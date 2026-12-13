@@ -22,6 +22,7 @@ namespace KareraSpec
         public WheelCollider[] wheels;
         public Transform[] steerPivots;
         public Transform[] spinPivots;
+        public Transform[] exhaustTips; // rear flame anchors (CarVisualFactory)
         public Transform[] wheelMeshes;
         public Transform visualRoot;
         public float wheelRadiusM = 0.32f;
@@ -123,6 +124,7 @@ namespace KareraSpec
             if (_powertrain == null) _powertrain = GetComponent<VehiclePowertrain>() ?? gameObject.AddComponent<VehiclePowertrain>();
             if (GetComponent<VehicleTelemetry>() == null) gameObject.AddComponent<VehicleTelemetry>();
             if (GetComponent<VehicleSmoke>() == null) gameObject.AddComponent<VehicleSmoke>();
+            if (GetComponent<VehicleExhaustFlame>() == null) gameObject.AddComponent<VehicleExhaustFlame>();
             if (GetComponent<VehicleSkidMarks>() == null) gameObject.AddComponent<VehicleSkidMarks>();
             if (_impactFx == null) _impactFx = GetComponent<VehicleImpactFX>() ?? gameObject.AddComponent<VehicleImpactFX>();
         }
