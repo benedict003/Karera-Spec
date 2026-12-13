@@ -650,14 +650,10 @@ namespace KareraSpec
             if (_playerBuilt == null || _playerBuilt.Root == null || PlayerCtrl == null || CurrentProfile == null) return;
             RaceTimeSec += dt;
             var pos = _playerBuilt.Root.transform.position;
-            // Keep the far ground plane centred under the player (it's featureless,
-            // so recentring is invisible) — there is no world edge to fall off.
-            if (_trackBuilder != null && _trackBuilder.GroundPlane != null)
-            {
-                var gp = _trackBuilder.GroundPlane.transform;
-                if (Mathf.Abs(pos.x - gp.position.x) > 200f || Mathf.Abs(pos.z - gp.position.z) > 200f)
-                    gp.position = new Vector3(pos.x, gp.position.y, pos.z);
-            }
+            // The distant ground is a fixed topology mesh now (it follows the
+            // road elevation), so it is never recentred under the player; the
+            // 300 m margin beyond the track bounds plus the far-from-track
+            // return below keeps the car on it.
             if (pos.y < CurrentProfile.MinY - 6f) { RespawnPlayer("Returned to the road"); return; }
 
             CurrentProfile.ClosestS(pos, _lastClosestS, out float s, out float lateral);

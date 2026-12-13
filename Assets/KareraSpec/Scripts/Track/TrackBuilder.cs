@@ -229,6 +229,14 @@ namespace KareraSpec
         public TrackProfile Profile { get; private set; }
         public GameObject Root { get; private set; }
         public GameObject GroundPlane { get; private set; }
+        // Shared far-ground height field (world-space grid). The terrain
+        // ribbon's outer edge and the distant ground mesh both sample this
+        // exact grid, so the roadside connects to the far ground with no
+        // step anywhere on the map (see BaseGroundY).
+        const float BaseCell = 16f;
+        float[] _baseH;
+        int _baseNX, _baseNZ;
+        Vector3 _baseOrigin;
         readonly List<Material> _mats = new List<Material>();
         readonly List<Transform> _houseRoots = new List<Transform>();
         readonly HashSet<string> _propSizeLogged = new HashSet<string>();
@@ -246,6 +254,7 @@ namespace KareraSpec
         public TrackProfile BuildTrack(TrackDef def)
         {
             Profile = TrackProfile.Build(def);
+            BuildBaseGroundGrid();
             if (Root != null) Destroy(Root);
             foreach (var m in _mats) if (m != null) Destroy(m);
             _mats.Clear();
@@ -321,33 +330,150 @@ namespace KareraSpec
             return theme == "canyon" ? "SurfaceDirt" : "SurfaceGrass";
         }
 
+        /// <summary>World-space far-ground height, exactly matching the
+        /// "Ground" mesh surface (same grid, same triangle split). The roadside
+        /// terrain ribbon settles onto this value at its outer edge, so the
+        /// whole map is one connected surface.</summary>
+        public float BaseGroundY(Vector3 world)
+        {
+            if (_baseH == null) return GroundBaseY;
+            float fx = Mathf.Clamp((world.x - _baseOrigin.x) / BaseCell, 0f, _baseNX - 1.001f);
+            float fz = Mathf.Clamp((world.z - _baseOrigin.z) / BaseCell, 0f, _baseNZ - 1.001f);
+            int ix = (int)fx, iz = (int)fz;
+            float tx = fx - ix, tz = fz - iz;
+            float h00 = _baseH[iz * _baseNX + ix];
+            float h10 = _baseH[iz * _baseNX + ix + 1];
+            float h01 = _baseH[(iz + 1) * _baseNX + ix];
+            float h11 = _baseH[(iz + 1) * _baseNX + ix + 1];
+            // Same diagonal split (00-11) as the ground mesh triangles.
+            if (tx >= tz) return h00 + (h10 - h00) * tx + (h11 - h10) * tz;
+            return h00 + (h11 - h01) * tx + (h01 - h00) * tz;
+        }
+
+        // Builds the shared ground field: gentle rolling base terrain plus a
+        // road-elevation influence that pulls the ground toward the road height
+        // near the road (cut/fill) and fades out over a few hundred metres.
+        void BuildBaseGroundGrid()
+        {
+            const float margin = 300f;
+            _baseOrigin = new Vector3(Profile.MinX - margin, 0f, Profile.MinZ - margin);
+            _baseNX = Mathf.CeilToInt((Profile.MaxX - Profile.MinX + margin * 2f) / BaseCell) + 1;
+            _baseNZ = Mathf.CeilToInt((Profile.MaxZ - Profile.MinZ + margin * 2f) / BaseCell) + 1;
+            _baseH = new float[_baseNX * _baseNZ];
+            // Road influence samples every ~12 m (elevation varies slowly).
+            int stride = Mathf.Max(1, Mathf.RoundToInt(12f / Profile.Ds));
+            int ns = (Profile.Count + stride - 1) / stride;
+            var sx = new float[ns]; var sy = new float[ns]; var sz = new float[ns]; var shw = new float[ns]; var shd = new float[ns];
+            for (int i = 0; i < ns; i++)
+            {
+                int pi = Mathf.Min(i * stride, Profile.Count - 1);
+                var p = Profile.Points[pi];
+                sx[i] = p.x; sy[i] = p.y; sz[i] = p.z; shw[i] = Profile.HalfWidth[pi]; shd[i] = Profile.Heading[pi];
+            }
+            float baseY = GroundBaseY;
+            // Elevation averaging radius: small enough that right beside a
+            // road the field is that road's height (not the average of far
+            // arms), large enough to stay smooth where arms meet.
+            const float sigma = 60f;
+            for (int z = 0; z < _baseNZ; z++)
+            {
+                float wz = _baseOrigin.z + z * BaseCell;
+                for (int x = 0; x < _baseNX; x++)
+                {
+                    float wx = _baseOrigin.x + x * BaseCell;
+                    // Rolling base landscape (long wavelengths: 300-750 m).
+                    float roll = Mathf.Sin(wx * 0.011f + 1.3f) * Mathf.Sin(wz * 0.0083f - 0.7f) * 1.6f
+                               + Mathf.Sin(wx * 0.021f - 0.4f) * 0.8f
+                               + Mathf.Sin(wz * 0.017f + 2.0f) * 0.7f;
+                    float wsum = 0f, ysum = 0f, bestD2 = float.MaxValue, bestHw = 0f, minSurf = float.MaxValue;
+                    for (int i = 0; i < ns; i++)
+                    {
+                        float dx = wx - sx[i], dz = wz - sz[i];
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 < bestD2) { bestD2 = d2; bestHw = shw[i]; }
+                        float q = d2 / (sigma * sigma);
+                        float w = 1f / (1f + q * q); // smooth rational falloff
+                        wsum += w; ysum += w * sy[i];
+                        // Lowest banked asphalt surface of any nearby arm (lateral
+                        // clamped at the kerb: no extrapolation beyond the road).
+                        float rim = shw[i] * 1.18f + 2f;
+                        if (d2 < rim * rim)
+                        {
+                            float hd = shd[i];
+                            var right = new Vector3(Mathf.Cos(hd), 0f, -Mathf.Sin(hd));
+                            float lat = Mathf.Clamp(Vector3.Dot(right, new Vector3(wx - sx[i], 0f, wz - sz[i])), -shw[i], shw[i]);
+                            float bank = Mathf.Clamp(Profile.Curvature[Mathf.Min(i * stride, Profile.Count - 1)] * 2f, -0.08f, 0.08f);
+                            minSurf = Mathf.Min(minSurf, sy[i] - lat * bank);
+                        }
+                    }
+                    float roadY = wsum > 1e-5f ? ysum / wsum : baseY;
+                    float nearest = Mathf.Sqrt(bestD2);
+                    // Full road height within 80 m of the road, fading to the
+                    // rolling base by 260 m (smooth, no crease).
+                    float infl = 1f - SmoothStepEdge(80f, 260f, nearest);
+                    float h = Mathf.Lerp(baseY + roll, roadY, infl);
+                    // Safety: under/next to the asphalt the ground must stay
+                    // below the lowest nearby road surface (never poke through
+                    // it). Fade reaches a full grid cell past the edge so every
+                    // triangle that can contain a road point is clamped.
+                    if (minSurf < float.MaxValue)
+                    {
+                        float roadClampW = 1f - SmoothStepEdge(0f, 18f, nearest - bestHw);
+                        h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.30f), roadClampW);
+                    }
+                    _baseH[z * _baseNX + x] = h;
+                }
+            }
+        }
+
         void BuildGround(TrackDef def, PaletteDef pal)
         {
-            float cx = (Profile.MinX + Profile.MaxX) / 2f, cz = (Profile.MinZ + Profile.MaxZ) / 2f;
-            float sx = (Profile.MaxX - Profile.MinX) + 260f, sz = (Profile.MaxZ - Profile.MinZ) + 260f;
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            for (int z = 0; z < _baseNZ; z++)
+            {
+                float wz = _baseOrigin.z + z * BaseCell;
+                for (int x = 0; x < _baseNX; x++)
+                {
+                    float wx = _baseOrigin.x + x * BaseCell;
+                    verts.Add(new Vector3(wx, _baseH[z * _baseNX + x], wz));
+                    uvs.Add(new Vector2(wx / 9f, wz / 9f)); // same 9 m tile as the ribbon
+                }
+            }
+            for (int z = 0; z < _baseNZ - 1; z++)
+            {
+                for (int x = 0; x < _baseNX - 1; x++)
+                {
+                    int i00 = z * _baseNX + x, i10 = i00 + 1, i01 = i00 + _baseNX, i11 = i01 + 1;
+                    // Upward winding, 00-11 diagonal (matches BaseGroundY).
+                    tris.Add(i00); tris.Add(i11); tris.Add(i10);
+                    tris.Add(i00); tris.Add(i01); tris.Add(i11);
+                }
+            }
+            var mesh = new Mesh { name = "Ground" };
+            mesh.indexFormat = verts.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            var ground = new GameObject("Ground");
             GroundPlane = ground;
             ground.tag = SurfaceTagForTheme(def.theme);
-            ground.name = "Ground";
             ground.transform.SetParent(Root.transform, false);
-            ground.transform.position = new Vector3(cx, Mathf.Lerp(GroundBaseY, Profile.FrameAt(Profile.Length * 0.5f).Position.y, 0.5f), cz);
-            ground.transform.localScale = new Vector3(sx / 10f, 1f, sz / 10f);
+            ground.AddComponent<MeshFilter>().sharedMesh = mesh;
             var gmat = Mat(pal.Ground());
             var gtex = GroundTex();
             if (gtex != null)
             {
-                // Tiling ground texture at the same 9 m world scale as the
-                // terrain ribbon so the far field continues the ribbon detail.
                 MatUtil.SetMainTex(gmat, gtex);
                 var rc = pal.Ground();
                 float lum = (rc.r + rc.g + rc.b) / 3f;
                 if (lum > 0.001f)
                     gmat.color = new Color(Mathf.Clamp(rc.r / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.g / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.b / lum * 0.92f, 0f, 1.15f));
-                gmat.mainTextureScale = new Vector2(sx / 9f, sz / 9f);
             }
-            ground.GetComponent<MeshRenderer>().sharedMaterial = gmat;
-            // Far field plane only — the shaped terrain ribbon (BuildTerrain) covers
-            // the roadside ground and blends down into this plane.
+            ground.AddComponent<MeshRenderer>().sharedMaterial = gmat;
+            ground.AddComponent<MeshCollider>().sharedMesh = mesh; // drivable off-road
         }
 
         static Texture2D _groundTex;
@@ -2346,9 +2472,12 @@ namespace KareraSpec
         }
 
         /// <summary>Shaped roadside ground height: matches road elevation at the kerb,
-        /// rolls gently mid-shoulder, and settles by ~34 m out following the
-        /// road's elevation profile (topology-following ground, not flat).
-        /// Used by both the terrain mesh and prop placement so nothing floats or sinks.</summary>
+        /// rolls gently mid-shoulder, and settles onto the shared ground field
+        /// (BaseGroundY) at the ribbon's outer edge. Because that field follows
+        /// the road elevation near the road, the roadside is one continuous
+        /// cut/fill surface with no low/high steps, and it connects exactly to
+        /// the distant ground mesh. Used by the terrain mesh and prop placement
+        /// so nothing floats or sinks.</summary>
         // Ribbon reach scale by curvature: on tight bends the far terrain
         // columns would fan across the neighbouring leg/road if they kept
         // full width, so the falloff compresses toward the road there.
@@ -2358,46 +2487,87 @@ namespace KareraSpec
             return 1f - 0.88f * c;
         }
 
+        // HLSL-style smoothstep (edge0..edge1 in world units). Note: Unity's
+        // Mathf.SmoothStep(from, to, t) is different - t is a 0..1 factor.
+        static float SmoothStepEdge(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
         public float TerrainHeightAt(TrackFrame f, float signedOffset, float s)
         {
             float edge = f.HalfWidth * 1.18f;
             float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
-            float blendDist = 34f * FarScale(f.Curvature);
+            float reach = 34f * FarScale(f.Curvature); // ribbon's actual lateral reach
+            float blendDist = Mathf.Max(reach, 0.5f); // outer column lands exactly on the ground field
             float t = Mathf.Clamp01(d / blendDist);
             float smooth = t * t * (3f - 2f * t);
             // Start from the banked road-edge height so road->shoulder is a
             // single smooth falloff with no step at the kerb line.
             float edgeSigned = Mathf.Clamp(signedOffset, -edge, edge);
             float edgeY = f.Position.y - edgeSigned * f.BankSlope;
-            // The settled far-ground height follows the road's elevation
-            // profile at this track position (topology-following ground
-            // instead of a flat plane), blended halfway between the flat
-            // base and the road height.
-            float baseY = Mathf.Lerp(GroundBaseY, f.Position.y, 0.5f);
-            float y = Mathf.Lerp(edgeY, baseY, smooth);
+            // Settle onto the shared ground field (same grid the distant
+            // ground mesh draws, so the seam is exact) which itself follows
+            // the road elevation near the road.
+            Vector3 world = f.Position + f.Right * signedOffset;
+            float farY = BaseGroundY(world);
+            float y = Mathf.Lerp(edgeY, farY, smooth);
             float mid = Mathf.Sin(t * Mathf.PI); // 0 at kerb and far edge, peak mid-shoulder
-            // Gentle noise, faded in away from the edge (no bumps right at
-            // the shoulder where the car crosses onto the dirt, and small
-            // enough that mesh interpolation never leaves props floating).
-            float nf = Mathf.Clamp01(d / 18f);
-            nf = nf * nf * (3f - 2f * nf);
-            y += TerrainNoise(s, signedOffset) * mid * 0.18f * nf;
-            // Sink far columns on bends: chord triangles between frames fan
-            // across the inside of tight bends and can poke over the road;
-            // dropping them (same function for mesh + placement) prevents it.
-            float bendC = Mathf.Clamp01((Mathf.Abs(f.Curvature) - 0.008f) / 0.03f);
-            float sinkFade = Mathf.Clamp01(d / 25f);
-            y -= bendC * 0.45f * sinkFade;
-            return y;
+            // Gentle roll mid-shoulder (zero at both ends keeps the seam and
+            // the kerb continuous).
+            y += TerrainNoise(s, signedOffset) * mid * 0.12f;
+            // Never let the shoulder rise above a nearby road: on tight bends
+            // fan triangles can land over the neighbouring arm of the same road.
+            // Faded out at the far edge (smooth=1) so the ground seam stays exact.
+            return ApplyRoadClearance(y, world, s, 1f - smooth);
+        }
+
+        // Lowers y so it stays under the banked asphalt of any *other* arm of
+        // the road that happens to be nearby (inside of hairpins, where the
+        // fanned shoulder can land on top of the neighbouring arm). The very
+        // arm the terrain belongs to is excluded near its own s so the kerb
+        // seam is never disturbed. Every term is continuous in world position
+        // (min of continuous functions), so no steps appear along the road.
+        float ApplyRoadClearance(float y, Vector3 world, float s, float fade)
+        {
+            if (Profile == null || Profile.Count == 0 || fade <= 0f) return y;
+            int ci = Mathf.RoundToInt(Profile.Wrap(s) / Profile.Ds);
+            float result = y;
+            // +-60 m window; weights taper out toward the window edge so
+            // nothing jumps when a sample enters the window.
+            for (int k = -60; k <= 60; k++)
+            {
+                int idx = ((ci + k) % Profile.Count + Profile.Count) % Profile.Count;
+                var cp = Profile.Points[idx];
+                float dx = world.x - cp.x, dz = world.z - cp.z;
+                float d2 = dx * dx + dz * dz;
+                float rim = Profile.HalfWidth[idx] * 1.18f;
+                if (d2 >= (rim + 2f) * (rim + 2f)) continue;
+                float dist = Mathf.Sqrt(d2);
+                float w = 1f - SmoothStepEdge(rim, rim + 2f, dist);           // full over asphalt+kerb
+                w *= 1f - SmoothStepEdge(48f, 60f, Mathf.Abs(k));             // window taper
+                w *= SmoothStepEdge(15f, 35f, Mathf.Abs(k));                  // exclude own arm near s
+                w *= fade;
+                if (w <= 0f) continue;
+                float hd = Profile.Heading[idx];
+                var right = new Vector3(Mathf.Cos(hd), 0f, -Mathf.Sin(hd));
+                // Clamp at the kerb: never extrapolate the banked surface past
+                // the road edge (that caused ~1 m errors at hairpins).
+                float lat = Mathf.Clamp(Vector3.Dot(right, world - cp), -Profile.HalfWidth[idx], Profile.HalfWidth[idx]);
+                float bank = Mathf.Clamp(Profile.Curvature[idx] * 2f, -0.08f, 0.08f);
+                float surf = cp.y - lat * bank;
+                result = Mathf.Min(result, Mathf.Lerp(y, Mathf.Min(y, surf - 0.22f), w));
+            }
+            return result;
         }
 
         void BuildTerrain(TrackDef def, PaletteDef pal)
         {
-            // Terrain starts AT the kerb outer edge (offset 0 = 1.18*HalfWidth):
-            // columns tucked inside the kerb under the asphalt poked through the
-            // road on banked bends (4 m chords vs the road's 2 m ribbon + changing
-            // BankSlope) — the green patches in the road. The kerb mesh already
-            // covers 1.0..1.18*HalfWidth with colliders, so no gap remains.
+            // Terrain starts slightly under the kerb band (1.16*HalfWidth) so the
+            // two meshes overlap and no crack can open at the seam; the asphalt
+            // ends at 1.0 and the kerb covers 1.0..1.18, so this never touches
+            // the driving surface.
             float[] extras = { 34f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f };
             var verts = new List<Vector3>();
             var cols = new List<Color>();
@@ -2429,13 +2599,15 @@ namespace KareraSpec
                 p.y -= 0.06f * (1f - Mathf.Clamp01(dB / 2.5f));
                 return p;
             }
-            Color ColAt(float signedOff, float s)
+            Color ColAt(float signedOff, float s, float edge, float reach)
             {
                 float edgeDist = Mathf.Abs(signedOff);
                 float variation = 0.82f + 0.18f * (0.5f + 0.5f * Mathf.Sin(s * 0.11f + signedOff * 0.23f));
-                // Converge to the exact far-plane colour at the ribbon edge
-                // so the terrain/ground seam disappears.
-                float farT = Mathf.Clamp01((edgeDist - 20f) / 18f);
+                // Converge to the exact far-ground colour at the ribbon edge
+                // so the terrain/ground seam disappears (reach-aware: on tight
+                // bends the ribbon is short and must still converge).
+                float dCol = Mathf.Max(0f, edgeDist - edge);
+                float farT = Mathf.Clamp01((dCol - reach * 0.5f) / Mathf.Max(reach * 0.5f, 2f));
                 farT = farT * farT * (3f - 2f * farT);
                 variation = Mathf.Lerp(variation, 1f, farT);
                 // Dirt shoulder tint near the kerb fading into the field.
@@ -2459,7 +2631,8 @@ namespace KareraSpec
                 float s0 = i * 2f, s1 = (i + 1) * 2f;
                 var f0 = Profile.FrameAt(s0);
                 var f1 = Profile.FrameAt(s1);
-                float edge0 = f0.HalfWidth * 1.18f, edge1 = f1.HalfWidth * 1.18f;
+                // Start just under the kerb band (1.16) so the surfaces overlap.
+                float edge0 = f0.HalfWidth * 1.16f, edge1 = f1.HalfWidth * 1.16f;
                 // Columns must run strictly left->right so every triangle winds upward.
                 // (The previous order flipped the left shoulder faces downward — no
                 // collision from above there, and the car fell through to under the road.)
@@ -2468,6 +2641,7 @@ namespace KareraSpec
                 // Far columns compressed on tight bends (FarScale) so the
                 // ribbon never fans across the neighbouring leg/road.
                 float fs0 = FarScale(f0.Curvature), fs1 = FarScale(f1.Curvature);
+                float reach0 = 34f * fs0, reach1 = 34f * fs1;
                 for (int k = 0; k < extras.Length; k++)
                 {
                     float ex0 = extras[k] > 0f ? extras[k] * fs0 : extras[k];
@@ -2484,7 +2658,7 @@ namespace KareraSpec
                 {
                     QuadC(
                         TP(f0, offs0[j], s0), TP(f1, offs1[j], s1), TP(f1, offs1[j + 1], s1), TP(f0, offs0[j + 1], s0),
-                        ColAt(offs0[j], s0), ColAt(offs1[j], s1), ColAt(offs1[j + 1], s1), ColAt(offs0[j + 1], s0),
+                        ColAt(offs0[j], s0, edge0, reach0), ColAt(offs1[j], s1, edge1, reach1), ColAt(offs1[j + 1], s1, edge1, reach1), ColAt(offs0[j + 1], s0, edge0, reach0),
                         UVAt(offs0[j], s0), UVAt(offs1[j], s1), UVAt(offs1[j + 1], s1), UVAt(offs0[j + 1], s0));
                 }
             }
