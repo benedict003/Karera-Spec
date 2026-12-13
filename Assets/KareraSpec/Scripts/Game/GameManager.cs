@@ -577,7 +577,21 @@ namespace KareraSpec
         void RespawnPlayer(string message = "Reset to track centre")
         {
             if (_playerBuilt == null || _playerBuilt.Root == null || CurrentProfile == null) return;
-            CurrentProfile.ClosestS(_playerBuilt.Root.transform.position, _lastClosestS, out float s, out float _);
+            var carPos = _playerBuilt.Root.transform.position;
+            CurrentProfile.ClosestS(carPos, _lastClosestS, out float s, out float lateral);
+            if (Mathf.Abs(lateral) > 40f)
+            {
+                // Deep off-road: the hint-window search (±90 samples) can miss the
+                // true nearest centreline point and land still off-road (feels like
+                // the press did nothing). Coarse global search, then refine.
+                float bestD = float.MaxValue; float bestS = s;
+                for (int i = 0; i < CurrentProfile.Count; i += 5)
+                {
+                    float d = (CurrentProfile.Points[i] - carPos).sqrMagnitude;
+                    if (d < bestD) { bestD = d; bestS = i * CurrentProfile.Ds; }
+                }
+                CurrentProfile.ClosestS(carPos, bestS, out s, out lateral);
+            }
             var fr = CurrentProfile.FrameAt(s);
             _playerBuilt.Root.transform.position = fr.Position + Vector3.up * 0.6f;
             _playerBuilt.Root.transform.rotation = Quaternion.LookRotation(fr.Forward, Vector3.up);
@@ -741,9 +755,9 @@ namespace KareraSpec
                 || Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)
                 || (rHeldNow && !_rPrevHeld);
             _rPrevHeld = rHeldNow;
-            _rHoldTime = rHeldNow ? _rHoldTime + Time.deltaTime : Mathf.Max(0f, _rHoldTime - Time.deltaTime * 2f);
+            _rHoldTime = rHeldNow ? _rHoldTime + Time.deltaTime : Mathf.Max(0f, _rHoldTime - Time.deltaTime);
             if (!rHeldNow) _rHoldLock = false;
-            bool rTrigger = (rEdge || _rHoldTime >= 0.4f) && !_rHoldLock;
+            bool rTrigger = (rEdge || _rHoldTime >= 0.35f) && !_rHoldLock;
 
             if (Input.GetKeyDown(KeyCode.M))
             {
@@ -776,6 +790,7 @@ namespace KareraSpec
                 {
                     _returnPending = true;
                     _rHoldLock = true;
+                    _ui.Notify("Return queued — starts at GO");
                 }
             }
 
