@@ -705,7 +705,10 @@ namespace KareraSpec
         {
             if (_asphaltTried) return _asphaltTex;
             _asphaltTried = true;
-            _asphaltTex = Resources.Load<Texture2D>("Textures/asphalt_02_diff_1k");
+            // Cement (concrete) road surface — Poly Haven "Brushed Concrete"
+            // CC0 diffuse. Philippine highways/mountain roads are concrete.
+            _asphaltTex = Resources.Load<Texture2D>("Textures/cement_road");
+            if (_asphaltTex == null) _asphaltTex = Resources.Load<Texture2D>("Textures/asphalt_02_diff_1k");
             if (_asphaltTex != null)
             {
                 _asphaltTex.wrapMode = TextureWrapMode.Repeat;
@@ -2793,7 +2796,9 @@ namespace KareraSpec
             {
                 var f0 = Profile.FrameAt(i * 2f);
                 var f1 = Profile.FrameAt((i + 1) * 2f);
-                Quad(v, t, P(f0, -1f, 0.02f), P(f1, -1f, 0.02f), P(f1, 1f, 0.02f), P(f0, 1f, 0.02f));
+                // Asphalt/concrete spans the full 1.18xHalfWidth (former kerb zone):
+                // no red-white kerb strips, plain road edge like real highways.
+                Quad(v, t, P(f0, -1.18f, 0.02f), P(f1, -1.18f, 0.02f), P(f1, 1.18f, 0.02f), P(f0, 1.18f, 0.02f));
                 // UVs: across the road 0..1, along it tiled every ~12 m.
                 float v0 = i * 2f / 12f, v1 = (i + 1) * 2f / 12f;
                 uv.Add(new Vector2(0f, v0)); uv.Add(new Vector2(0f, v1));
@@ -2808,8 +2813,6 @@ namespace KareraSpec
 
         void BuildKerbsAndLines(PaletteDef pal)
         {
-            var vA = new List<Vector3>(); var tA = new List<int>();
-            var vB = new List<Vector3>(); var tB = new List<int>();
             var vLine = new List<Vector3>(); var tLine = new List<int>();
             var vDash = new List<Vector3>(); var tDash = new List<int>();
             int n = Mathf.CeilToInt(Profile.Length / 2f);
@@ -2817,10 +2820,8 @@ namespace KareraSpec
             {
                 var f0 = Profile.FrameAt(i * 2f);
                 var f1 = Profile.FrameAt((i + 1) * 2f);
-                var (v, t) = i % 2 == 0 ? (vA, tA) : (vB, tB);
-                // Right kerb: A=inner(+1.0) B=outer(+1.18). Left kerb: A=outer(-1.18) B=inner(-1.0).
-                Quad(v, t, P(f0, 1.0f, 0.045f), P(f1, 1.0f, 0.045f), P(f1, 1.18f, 0.045f), P(f0, 1.18f, 0.045f));
-                Quad(v, t, P(f0, -1.18f, 0.045f), P(f1, -1.18f, 0.045f), P(f1, -1.0f, 0.045f), P(f0, -1.0f, 0.045f));
+                // (Red-white kerb strips removed: the concrete road surface now
+                // spans the full width to 1.18xHalfWidth, plain edge like real roads.)
                 // Edge lines: absolute 0.12 m bands inset 0.15-0.27 m from the
                 // asphalt edge (real roads: ~0.12 m edge line inside the shoulder).
                 {
@@ -2847,10 +2848,6 @@ namespace KareraSpec
                 }
             }
             var white = Mat(new Color(0.93f, 0.92f, 0.87f), true);
-            // Kerbs carry colliders: otherwise wheels crossing the road edge fall
-            // into the uncovered strip between road mesh and terrain mesh.
-            MeshObj("KerbsA", vA, tA, Mat(pal.KerbA(), true), true).tag = "SurfaceDry";
-            MeshObj("KerbsB", vB, tB, Mat(pal.KerbB(), true), true).tag = "SurfaceDry";
             MeshObj("EdgeLines", vLine, tLine, white, false);
             MeshObj("CentreDashes", vDash, tDash, white, false);
         }
