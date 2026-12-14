@@ -1000,94 +1000,154 @@
                                           "widthScale":  1
                                       },
                                       {
-                                          "x":  819,
-                                          "z":  171,
-                                          "elevation":  97.5,
-                                          "widthScale":  1.15
-                                      },
-                                      {
-                                          "x":  738,
-                                          "z":  215,
-                                          "elevation":  100.5,
-                                          "widthScale":  1.15
-                                      },
-                                      {
-                                          "x":  705,
-                                          "z":  264,
-                                          "elevation":  103.5,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  614,
-                                          "z":  216,
-                                          "elevation":  103.5,
-                                          "widthScale":  1.15
-                                      },
-                                      {
-                                          "x":  497,
-                                          "z":  166,
-                                          "elevation":  101.8,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  374,
-                                          "z":  244,
-                                          "elevation":  98.2,
-                                          "widthScale":  1
-                                      },
-                                      {
-                                          "x":  335,
-                                          "z":  143,
-                                          "elevation":  99,
-                                          "widthScale":  1.15
-                                      },
-                                      {
-                                          "x":  233,
-                                          "z":  75,
+                                          "x":  811.9,
+                                          "z":  144.4,
                                           "elevation":  97.8,
-                                          "widthScale":  1.3
+                                          "widthScale":  1.14
                                       },
                                       {
-                                          "x":  138,
-                                          "z":  43,
-                                          "elevation":  92.2,
-                                          "widthScale":  1.35
-                                      },
-                                      {
-                                          "x":  45,
-                                          "z":  -11,
-                                          "elevation":  86.5,
-                                          "widthScale":  1.3
-                                      },
-                                      {
-                                          "x":  49,
-                                          "z":  -55,
-                                          "elevation":  84,
-                                          "widthScale":  1.35
-                                      },
-                                      {
-                                          "x":  120,
-                                          "z":  -99,
-                                          "elevation":  82.2,
+                                          "x":  825.2,
+                                          "z":  187.7,
+                                          "elevation":  98.9,
                                           "widthScale":  1.15
                                       },
                                       {
-                                          "x":  185,
-                                          "z":  -201,
-                                          "elevation":  78.8,
-                                          "widthScale":  1.15
+                                          "x":  794.8,
+                                          "z":  238.1,
+                                          "elevation":  99.6,
+                                          "widthScale":  1.13
                                       },
                                       {
-                                          "x":  219,
-                                          "z":  -270,
-                                          "elevation":  76,
+                                          "x":  728.6,
+                                          "z":  216.8,
+                                          "elevation":  102.3,
+                                          "widthScale":  1.03
+                                      },
+                                      {
+                                          "x":  694.9,
+                                          "z":  277.4,
+                                          "elevation":  102.3,
+                                          "widthScale":  1.13
+                                      },
+                                      {
+                                          "x":  616.5,
+                                          "z":  217.3,
+                                          "elevation":  101.8,
+                                          "widthScale":  1.05
+                                      },
+                                      {
+                                          "x":  508.4,
+                                          "z":  208.3,
+                                          "elevation":  101.2,
                                           "widthScale":  1
                                       },
                                       {
-                                          "x":  231,
-                                          "z":  -329,
-                                          "elevation":  75,
+                                          "x":  489.6,
+                                          "z":  162.3,
+                                          "elevation":  101.2,
+                                          "widthScale":  1
+                                      },
+                                      {
+                                          "x":  422.4,
+                                          "z":  227.3,
+                                          "elevation":  100.4,
+                                          "widthScale":  1.09
+                                      },
+                                      {
+                                          "x":  360.4,
+                                          "z":  248.5,
+                                          "elevation":  99,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  387,
+                                          "z":  188.1,
+                                          "elevation":  99.8,
+                                          "widthScale":  1.26
+                                      },
+                                      {
+                                          "x":  377.7,
+                                          "z":  121.1,
+                                          "elevation":  98,
+                                          "widthScale":  1.32
+                                      },
+                                      {
+                                          "x":  336.8,
+                                          "z":  144.6,
+                                          "elevation":  98,
+                                          "widthScale":  1.34
+                                      },
+                                      {
+                                          "x":  281,
+                                          "z":  90.2,
+                                          "elevation":  98.5,
+                                          "widthScale":  1.32
+                                      },
+                                      {
+                                          "x":  140.3,
+                                          "z":  44.8,
+                                          "elevation":  93.3,
+                                          "widthScale":  1.23
+                                      },
+                                      {
+                                          "x":  116.9,
+                                          "z":  -27.1,
+                                          "elevation":  91.6,
                                           "widthScale":  1.15
+                                      },
+                                      {
+                                          "x":  37.2,
+                                          "z":  6.6,
+                                          "elevation":  86.9,
+                                          "widthScale":  1.13
+                                      },
+                                      {
+                                          "x":  49.1,
+                                          "z":  -74,
+                                          "elevation":  82.4,
+                                          "widthScale":  1.04
+                                      },
+                                      {
+                                          "x":  107.3,
+                                          "z":  -83.4,
+                                          "elevation":  81.9,
+                                          "widthScale":  1.17
+                                      },
+                                      {
+                                          "x":  137.4,
+                                          "z":  -131.3,
+                                          "elevation":  80.8,
+                                          "widthScale":  1.24
+                                      },
+                                      {
+                                          "x":  181.3,
+                                          "z":  -148.5,
+                                          "elevation":  79.8,
+                                          "widthScale":  1.30
+                                      },
+                                      {
+                                          "x":  187.3,
+                                          "z":  -207.7,
+                                          "elevation":  78.8,
+                                          "widthScale":  1.33
+                                      },
+                                      {
+                                          "x":  232.6,
+                                          "z":  -216.4,
+                                          "elevation":  77.9,
+                                          "widthScale":  1.35
+                                      },
+                                      {
+                                          "x":  219.5,
+                                          "z":  -271.7,
+                                          "elevation":  77,
+                                          "widthScale":  1.28
+                                      },
+                                      {
+                                          "x":  266.5,
+                                          "z":  -304.8,
+                                          "elevation":  76.6,
+                                          "widthScale":  1.19
                                       },
                                       {
                                           "x":  292,

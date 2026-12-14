@@ -168,8 +168,8 @@ namespace KareraSpec
             // (13 m sprint hairpins, 14 m loop junctions) independent of leg
             // length. Without this the interpolating spline concentrates the
             // whole turn at the apex sample (measured R~4-5 m at 90-130 deg
-            // corners — inner asphalt edge folds over itself). The cut segment
-            // (Pin->Pout) is flagged so densification never chords across it.
+            // corners — inner asphalt edge folds over itself). The arc segments
+            // (Pin->Mid->Pout) are flagged so densification never chords them.
             var segCut = new List<bool>();
             {
                 float Rt = prof.IsSprint ? 13f : 14f;
@@ -180,7 +180,7 @@ namespace KareraSpec
                     int prev = prof.IsSprint ? Mathf.Max(i - 1, 0) : (i - 1 + n) % n;
                     int next = prof.IsSprint ? Mathf.Min(i + 1, n - 1) : (i + 1) % n;
                     bool corner = false;
-                    Vector3 pIn = default, pOut = default;
+                    Vector3 pIn = default, pMid = default, pOut = default;
                     float wIn = 0f, wOut = 0f;
                     if (prev != i && next != i)
                     {
@@ -193,15 +193,40 @@ namespace KareraSpec
                             float phi = Mathf.Acos(cosA); // turn angle
                             if (phi > 40f * Mathf.Deg2Rad)
                             {
-                                float d = Rt * Mathf.Tan(phi * 0.5f);
-                                float dIn = Mathf.Min(d, 0.45f * lenIn);
-                                float dOut = Mathf.Min(d, 0.45f * lenOut);
-                                if (dIn > 2f && dOut > 2f)
+                                // Equal tangent lengths both sides (a true tangent
+                                // arc). A bare Pin->Pout chord makes the spline
+                                // turn ~100deg AT each chord end on >120deg bends
+                                // (measured R~3.5m pinch + elevation bunching), so
+                                // emit the arc midpoint as well: Pin -> Mid -> Pout.
+                                float d = Mathf.Min(Rt * Mathf.Tan(phi * 0.5f), 0.45f * lenIn, 0.45f * lenOut);
+                                if (d > 2f)
                                 {
                                     corner = true;
-                                    pIn = cp[i] - din / lenIn * dIn;
-                                    pOut = cp[i] + dout / lenOut * dOut;
-                                    float tIn = (lenIn - dIn) / lenIn, tOut = dOut / lenOut;
+                                    Vector3 vin = din / lenIn, vout = dout / lenOut;
+                                    pIn = cp[i] - vin * d;
+                                    pOut = cp[i] + vout * d;
+                                    float R = d / Mathf.Tan(phi * 0.5f);
+                                    var bis = new Vector3(vout.x - vin.x, 0f, vout.z - vin.z);
+                                    Vector3 centre = cp[i] + bis.normalized * (R / Mathf.Cos(phi * 0.5f));
+                                    centre.y = cp[i].y;
+                                    var toApex = cp[i] - centre; toApex.y = 0f;
+                                    pMid = centre + toApex.normalized * R;
+                                    pMid.y = (pIn.y + pOut.y) * 0.5f;
+                                    // Elevation redistribution: the cut arc replaces
+                                    // (dIn+dOut) of leg with a much shorter arc, so
+                                    // leg-interpolated heights would bunch the whole
+                                    // drop into the arc (measured 17% grade spike at
+                                    // hairpin apexes). Distribute each side's drop
+                                    // over its FINAL path length (leg remainder +
+                                    // half arc) instead.
+                                    float arcLen = R * phi;
+                                    float inRem = lenIn - d, outRem = lenOut - d;
+                                    float ePin = cp[prev].y + (cp[i].y - cp[prev].y) * (inRem / Mathf.Max(inRem + arcLen * 0.5f, 0.01f));
+                                    float ePout = cp[i].y + (cp[next].y - cp[i].y) * (arcLen * 0.5f / Mathf.Max(outRem + arcLen * 0.5f, 0.01f));
+                                    pIn.y = ePin;
+                                    pOut.y = ePout;
+                                    pMid.y = (ePin + ePout) * 0.5f;
+                                    float tIn = (lenIn - d) / lenIn, tOut = d / lenOut;
                                     wIn = cpw[prev] + (cpw[i] - cpw[prev]) * tIn;
                                     wOut = cpw[i] + (cpw[next] - cpw[i]) * tOut;
                                 }
@@ -211,6 +236,7 @@ namespace KareraSpec
                     if (corner)
                     {
                         cc.Add(pIn); cw.Add(wIn); segCut.Add(true);
+                        cc.Add(pMid); cw.Add((wIn + wOut) * 0.5f); segCut.Add(true);
                         cc.Add(pOut); cw.Add(wOut); segCut.Add(false);
                     }
                     else { cc.Add(cp[i]); cw.Add(cpw[i]); segCut.Add(false); }
@@ -969,18 +995,20 @@ namespace KareraSpec
                 return TerrainHeightAt(smp.frame, latOff, smp.s);
             }
 
-            // Dedupe on a 12 m grid so main-road / rural / scenery houses never overlap/stack.
+            // Dedupe on a grid so main-road / rural / scenery houses never overlap/stack.
+            // Mountain villages use a finer 8 m grid (dense frontage); town loops 12 m.
+            float cellM = def.theme == "peaks" ? 8f : 12f;
             var occupied = new HashSet<long>();
             long CellKey(int cx, int cz) => ((long)cx << 32) | (uint)cz;
             bool CellFree(Vector3 p)
             {
-                int cx = Mathf.RoundToInt(p.x / 12f), cz = Mathf.RoundToInt(p.z / 12f);
+                int cx = Mathf.RoundToInt(p.x / cellM), cz = Mathf.RoundToInt(p.z / cellM);
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dz = -1; dz <= 1; dz++)
                         if (occupied.Contains(CellKey(cx + dx, cz + dz))) return false;
                 return true;
             }
-            void MarkCell(Vector3 p) => occupied.Add(CellKey(Mathf.RoundToInt(p.x / 12f), Mathf.RoundToInt(p.z / 12f)));
+            void MarkCell(Vector3 p) => occupied.Add(CellKey(Mathf.RoundToInt(p.x / cellM), Mathf.RoundToInt(p.z / cellM)));
 
             int placed = 0;
             Physics.SyncTransforms(); // house raycast grounding below needs current colliders
@@ -1041,8 +1069,40 @@ namespace KareraSpec
             //    stretch (Malico village ~73 households) instead of three.
             bool mountain = def.theme == "peaks";
             var clusters = mountain
-                ? new[] { (0.08f, 0.26f) }
+                ? new[] { (0.004f, 0.24f) }
                 : new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
+            // Malico village fill from the user's TerraPrinter tile
+            // (malico-map.3mf, Buildings object): 9 real OSM buildings NW of
+            // the village centre, placed at their exact game-frame positions
+            // (model->lon/lat via tile rect, then the sprint's endpoint-
+            // anchored fit). Yaw/height from footprint PCA.
+            if (mountain)
+            {
+                var tileBld = new[]
+                {
+                    (626.4f, 358.9f, 117f, 5.2f), (633.8f, 362.5f, 32f, 5.1f),
+                    (630.2f, 379.4f, 105f, 4.4f), (636.8f, 372.9f, 10f, 6.1f),
+                    (625.9f, 373.9f, 117f, 4.3f), (622.7f, 385.3f, 95f, 4.5f),
+                    (624.9f, 365.3f, 109f, 4.4f), (617.9f, 358.2f, 19f, 4.6f),
+                    (620.8f, 355.7f, 88f, 4.9f),
+                };
+                foreach (var (bx, bz, byaw, bh) in tileBld)
+                {
+                    var want = new Vector3(bx, 0f, bz);
+                    int bi = 0; float bd = float.MaxValue;
+                    for (int pi = 0; pi < Profile.Count; pi++)
+                    {
+                        var d = Profile.Points[pi] - want; d.y = 0f;
+                        if (d.sqrMagnitude < bd) { bd = d.sqrMagnitude; bi = pi; }
+                    }
+                    float bs = bi * Profile.Ds;
+                    var bf = Profile.FrameAt(bs);
+                    var bpos = new Vector3(bx, 0f, bz);
+                    float blat = Vector3.Dot(bf.Right, bpos - bf.Position);
+                    bpos.y = TerrainHeightAt(bf, blat, bs) - 0.25f;
+                    PlaceHouse(bpos, byaw, bh, bf.Position, bf.HalfWidth);
+                }
+            }
             foreach (var (f0, f1) in clusters)
             {
                 float s = f0 * L + 12f;
@@ -1053,11 +1113,11 @@ namespace KareraSpec
                     float sw = Profile.Wrap(s);
                     var f = Profile.FrameAt(sw);
                     float headingDeg = f.HeadingRad * Mathf.Rad2Deg;
-                    float lat = side * (f.HalfWidth + 7f + R01() * 5f);
+                    float lat = side * (f.HalfWidth + (mountain ? 6f : 7f) + R01() * 5f);
                     Vector3 pos = f.Position + f.Right * lat;
                     pos.y = TerrainHeightAt(f, lat, sw) - 0.25f;
                     PlaceHouse(pos, headingDeg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 14f, 4.8f + R01() * 2.8f, f.Position, f.HalfWidth);
-                    if (R01() < 0.5f)
+                    if (R01() < (mountain ? 0.75f : 0.5f))
                     {
                         float lat2 = side * (f.HalfWidth + 14f + R01() * 6f);
                         Vector3 pos2 = f.Position + f.Right * lat2 + f.ForwardXZ * (5f + R01() * 6f);
@@ -1065,7 +1125,7 @@ namespace KareraSpec
                         PlaceHouse(pos2, headingDeg + (side > 0 ? -90f : 90f) + (R01() - 0.5f) * 30f, 4.8f + R01() * 2.8f, f.Position, f.HalfWidth);
                     }
                     side = -side;
-                    s += 14f + R01() * 8f;
+                    s += mountain ? 8f + R01() * 4f : 14f + R01() * 8f;
                 }
             }
 

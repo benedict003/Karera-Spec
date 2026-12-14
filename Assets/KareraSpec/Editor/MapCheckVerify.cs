@@ -44,7 +44,6 @@ namespace KareraSpec.Editor
             ("MalicoRockView", 528f, 179f),
             ("MalicoViewpoint", 370f, 253f),
             ("CupOfStories", 91f, -105f),
-            ("MalicoWaterfalls", 224f, -368f),
             ("TamangDiKalit", -698f, -592f),
         };
 
