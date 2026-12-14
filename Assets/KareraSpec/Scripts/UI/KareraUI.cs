@@ -52,6 +52,7 @@ namespace KareraSpec
         Button _garagePrimaryButton, _resetButton;
         readonly Button[] _upgradeButtons = new Button[3];
         readonly Text[] _upgradeLabels = new Text[3];
+        Text _fdValue;
         readonly Button[] _trackButtons = new Button[6];
         readonly Text[] _trackLabels = new Text[6];
         Button _modeRaceButton, _modeFreeButton;
@@ -119,6 +120,12 @@ namespace KareraSpec
             _pausePanel.SetActive(false);
             _resultsPanel.SetActive(false);
             _garagePanel.SetActive(false);
+            // UGUI hit-testing: the EventSystem raycasts every graphic whose
+            // raycastTarget is on, every frame. Only interactive controls
+            // (buttons) need that; panels, labels, HUD bars and overlays are
+            // decorative. This trims the per-frame UI CPU to just the buttons.
+            foreach (var g in canvasGo.GetComponentsInChildren<Graphic>(true))
+                g.raycastTarget = g.GetComponent<Selectable>() != null;
         }
 
         static void EnsureEventSystem()
@@ -296,16 +303,23 @@ namespace KareraSpec
                 _upgradeLabels[i] = _upgradeButtons[i].GetComponentInChildren<Text>();
             }
 
-            TxtAt(side, "PAINT", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -626), new Vector2(200, 24), true);
+            // Final drive: editable per car (shorter gearing = more torque,
+            // lower top speed). Persisted with the rest of the tuning.
+            TxtAt(side, "FINAL DRIVE", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -620), new Vector2(170, 24), true);
+            BtnAt(side, "◀", () => Manager?.AdjustFinalDrive(-1), TL, new Vector2(212, -610), new Vector2(44, 44), PanelMid, 20);
+            _fdValue = TxtAt(side, "", 18, TextAnchor.MiddleCenter, Txt, TL, new Vector2(262, -620), new Vector2(180, 24), true);
+            BtnAt(side, "▶", () => Manager?.AdjustFinalDrive(1), TL, new Vector2(448, -610), new Vector2(44, 44), PanelMid, 20);
+
+            TxtAt(side, "PAINT", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -676), new Vector2(200, 24), true);
             for (int i = 0; i < Paints.Length; i++)
             {
                 string hex = Paints[i].hex;
                 int col = i % 5, row = i / 5;
-                float x0 = 30f + col * 132f, y0 = 658f + row * 56f;
+                float x0 = 30f + col * 132f, y0 = 708f + row * 56f;
                 var colr = hex == "" ? PanelMid : GameData.Hex(hex, Color.white);
                 BtnAt(side, Paints[i].label, () => Manager?.SetGaragePaint(hex), TL, new Vector2(x0, -y0), new Vector2(124, 48), colr, 16);
             }
-            BtnAt(side, "◀ BACK TO MENU", () => Manager?.GoMenu(), TL, new Vector2(30, -788), new Vector2(320, 48), PanelMid, 20);
+            BtnAt(side, "◀ BACK TO MENU", () => Manager?.GoMenu(), TL, new Vector2(30, -838), new Vector2(320, 48), PanelMid, 20);
             return root;
         }
 
@@ -633,6 +647,11 @@ namespace KareraSpec
                         : $"{names[i]}  Lv {lvl}/{Economy.UpgradeMax} — {Economy.FormatCredits(cost)} cr";
                 if (_upgradeButtons[i] != null)
                     _upgradeButtons[i].interactable = owned && lvl < Economy.UpgradeMax && m.Profile.Money >= cost;
+            }
+            if (_fdValue != null)
+            {
+                float stockFd = VehiclePowertrain.StockFinalDrive(def);
+                _fdValue.text = $"{stockFd * tuning.FinalDriveMult:0.00}  (x{tuning.FinalDriveMult:0.00})";
             }
         }
 

@@ -36,6 +36,9 @@ namespace KareraSpec
         public float SpeedKmh => rb != null ? rb.linearVelocity.magnitude * 3.6f : 0f;
         public float SpeedMs => rb != null ? rb.linearVelocity.magnitude : 0f;
         public float BaseTopSpeedMs => _baseTopSpeedMs; // catalogue top speed (no tuning) — for speed-effect tiering
+        public string CarId { get; private set; } = "";
+        public float IdleRpm => _powertrain != null ? _powertrain.IdleRpm : 900f;
+        public float RedlineRpm => _powertrain != null ? _powertrain.RedlineRpm : 6500f;
         public int GearIndex => _powertrain != null ? _powertrain.Gear : 1;
         public float Rpm01 => _powertrain != null ? _powertrain.Rpm01 : 0f;
         public float EngineRpmLive => _powertrain != null ? _powertrain.EngineRpm : 0f;
@@ -94,6 +97,7 @@ namespace KareraSpec
         float _betaFactorSmooth;
         float _counterSmooth;
         float _driftSpeed01;
+        float _driftStat = 0.5f; // car's drift character (0 grippy .. 1 happy sideways)
         float _betaLockSmooth;
         float _driftTime;
         float _recoveryFactor;
@@ -152,6 +156,7 @@ namespace KareraSpec
         {
             if (def == null) return;
             EnsureComponents();
+            CarId = def.id ?? "";
             tuning = tuning ?? new Tuning();
             massKg = def.mass * tuning.MassMult;
             drive = def.drive == "f" ? Drivetrain.Front : def.drive == "a" ? Drivetrain.All : Drivetrain.Rear;
@@ -168,6 +173,9 @@ namespace KareraSpec
             _nitroBoostSpeed = def.nitroBoost;
             _maxNitroCharges = Mathf.Max(0, def.nitroCharges);
             _nitroCharges = _maxNitroCharges;
+            // Drift character from the catalogue: how readily the rear lets go
+            // and how hard it is to hold once sliding (see rear-grip shaping).
+            _driftStat = Mathf.Clamp01(def.drift);
 
             config.brakeDecel = def.brake;
             config.peakSlipRad = def.peakSlip;
@@ -256,6 +264,12 @@ namespace KareraSpec
             // bounce scan below must still run for those events.
             if (approach >= 2.5f)
                 PlayImpactFX(col.contacts[0].point, normal, Mathf.Clamp(approach / 16f, 0.25f, 1.4f));
+            // Guardrails are slide surfaces (GuardRail marker + zero-friction
+            // collider): never apply the wall ricochet to them - it would scrub
+            // tangential speed and kick the car away on every contact, which
+            // reads as "stuck on the rail". The solver + ice material glide the
+            // car along instead.
+            if (col.collider.GetComponentInParent<GuardRail>() != null) return;
             // Realistic wall bounce: queue a rebound off STATIC obstacles only
             // (houses, fences, poles, parked vehicles, buildings). Applied next
             // FixedUpdate (velocity changes inside physics callbacks are unsafe).
@@ -1016,7 +1030,11 @@ namespace KareraSpec
                     // angle instead of snapping straight or running wide.
                     float counterLoss = Mathf.Lerp(0.10f, 0.02f, _recoveryFactor);
                     float holdLoss = Mathf.Lerp(0.22f, 0.34f, _driftSpeed01);
-                    float rearLoss = Mathf.Lerp(holdLoss, counterLoss, _counterSmooth);
+                    // The car's drift stat scales how much rear grip it sheds:
+                    // a planted car (drift ~0.35) keeps ~25% more grip, a
+                    // sideways-happy one (0.62) loses ~13% more.
+                    float driftScale = Mathf.Lerp(0.75f, 1.15f, _driftStat);
+                    float rearLoss = Mathf.Lerp(holdLoss, counterLoss, _counterSmooth) * driftScale;
                     sideExt *= 1f - rearLoss * _betaFactor;
                 }
                 // Friction circle / wheel-speed gap: excess rear wheelspin
@@ -1026,7 +1044,10 @@ namespace KareraSpec
                 if (i >= 2)
                 {
                     float rearSpin = Mathf.Clamp01((WheelForwardSlip[i] - 0.15f) / 0.45f);
-                    if (rearSpin > 0f) sideExt *= 1f - 0.22f * rearSpin;
+                    // Drift character also decides how much rear lateral grip
+                    // wheelspin eats: planted cars keep more of it.
+                    float spinLoss = Mathf.Lerp(0.14f, 0.26f, _driftStat);
+                    if (rearSpin > 0f) sideExt *= 1f - spinLoss * rearSpin;
                 }
                 // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),
                 // which is what lets the car rotate and hold a drift angle on momentum.

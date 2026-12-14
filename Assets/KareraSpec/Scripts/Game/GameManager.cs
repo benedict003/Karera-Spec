@@ -118,6 +118,10 @@ namespace KareraSpec
             _ui.Manager = this;
             BuildPodium();
             GoMenu();
+            // Ops/dev: `-optimalTune` applies the optimal tune to the current
+            // car at boot (e.g. to re-tune a save after a balance change).
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-optimalTune") >= 0)
+                ApplyOptimalTuning();
         }
 
         /// <summary>Perf-tuned real-time shadows: camera-centred cascades with
@@ -274,7 +278,6 @@ namespace KareraSpec
             {
                 _chaseCam.mode = ChaseCamera.CamMode.PodiumOrbit;
                 _chaseCam.SetTarget(_playerBuilt.Root.transform);
-                _chaseCam.transform.position = PodiumPos + new Vector3(0f, 3f, -9f);
             }
             if (_engine != null) _engine.controller = _playerBuilt.Controller;
         }
@@ -314,13 +317,33 @@ namespace KareraSpec
             _ui.RefreshMenu(this);
         }
 
+        // Menu frame budget: 60 fps is plenty for a static podium and leaves
+        // CPU headroom; the race runs uncapped again (vsync still applies).
+        void ApplyMenuFrameBudget()
+        {
+            Application.targetFrameRate = 60;
+        }
+
+        // Free the race world while in the menu: StartRace rebuilds the track
+        // from scratch anyway, so keeping it hidden would only waste RAM
+        // (meshes, materials, colliders). UnloadUnusedAssets then drops
+        // race-only assets (textures, meshes) from memory.
+        void LeaveRaceWorld()
+        {
+            if (_trackBuilder == null) return;
+            bool hadTrack = _trackBuilder.HasTrack;
+            _trackBuilder.ReleaseTrack();
+            if (hadTrack) Resources.UnloadUnusedAssets();
+        }
+
         public void GoMenu()
         {
             Time.timeScale = 1f;
             DeselectUI();
             _state = State.Menu;
             CleanupBots();
-            if (_trackBuilder != null) _trackBuilder.SetVisible(false);
+            LeaveRaceWorld();
+            ApplyMenuFrameBudget();
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
             RenderSettings.fog = false;
             KareraLighting.ApplyMenuAmbient(AmbientIntensity);
@@ -341,7 +364,8 @@ namespace KareraSpec
             Time.timeScale = 1f;
             _state = State.Garage;
             CleanupBots();
-            if (_trackBuilder != null) _trackBuilder.SetVisible(false);
+            LeaveRaceWorld();
+            ApplyMenuFrameBudget();
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
             RenderSettings.fog = false;
             KareraLighting.ApplyMenuAmbient(AmbientIntensity);
@@ -398,8 +422,7 @@ namespace KareraSpec
             _ui.RefreshMenu(this);
         }
 
-        public void BuyUpgrade(string kind)
-        {
+        public void BuyUpgrade(string kind)        {
             var def = GarageDef();
             if (!Profile.Owns(def.id)) { _ui.Notify($"You do not own the {def.name}"); return; }
             var tuning = Profile.TuningFor(def.id);
@@ -413,6 +436,33 @@ namespace KareraSpec
             _ui.Notify($"{kind} upgraded to Lv {lvl + 1}");
             _ui.RefreshGarage(this);
             _ui.RefreshMenu(this);
+        }
+
+        public void AdjustFinalDrive(int dir)
+        {
+            var def = GarageDef();
+            var tuning = Profile.TuningFor(def.id);
+            tuning.finalDrive = Mathf.Clamp(Mathf.Round((tuning.FinalDriveMult + dir * 0.02f) * 100f) / 100f, 0.80f, 1.30f);
+            ProfileStore.Save(Profile);
+            _ui.RefreshGarage(this);
+        }
+
+        /// <summary>Optimal all-round tune for the current car: max upgrades
+        /// plus a short final drive (more wheel torque, slightly lower top
+        /// speed - the right trade on twisty roads). Applied at boot with the
+        /// `-optimalTune` command-line flag; also handy after balance changes.</summary>
+        public void ApplyOptimalTuning()
+        {
+            var def = Profile.CurrentDef();
+            var tuning = Profile.TuningFor(def.id);
+            tuning.engine = tuning.tires = tuning.weight = Economy.UpgradeMax;
+            tuning.finalDrive = 1.10f;
+            ProfileStore.Save(Profile);
+            GarageCarId = Profile.CarId;
+            RebuildPlayerAtPodium(def);
+            if (_state == State.Garage) _ui.ShowGarage(this);
+            else _ui.ShowMenu(this);
+            _ui.Notify($"{def.name} tuned: max upgrades, final drive x{tuning.FinalDriveMult:0.00}");
         }
 
         public void SetGaragePaint(string hex)
@@ -499,6 +549,7 @@ namespace KareraSpec
         public void StartRace(bool isRace)
         {
             IsRaceMode = isRace;
+            Application.targetFrameRate = -1; // race: uncapped again (menu caps at 60)
             _returnToRoadTimer = -1f;
             _returnPending = false;
             _rPrevHeld = false;
@@ -521,7 +572,7 @@ namespace KareraSpec
                 RenderSettings.fogMode = FogMode.Linear;
                 RenderSettings.fogColor = pal.Fog();
                 RenderSettings.fogStartDistance = 220f;
-                RenderSettings.fogEndDistance = 1500f; // Phase 4: lets the horizon ridge read through haze
+                RenderSettings.fogEndDistance = 2400f; // layered horizon ridges read through haze
                 // Phase 2: gradient (trilight) ambient + warm sun from the
                 // track palette (was: flat ambient + white sun).
                 KareraLighting.ApplyAmbient(pal, AmbientIntensity);
@@ -649,6 +700,7 @@ namespace KareraSpec
             _ui.ShowMenuPanelOff();
             _ui.ShowGaragePanelOff();
             _ui.ShowHud(true);
+            if (_engine != null) _engine.PlayStart(); // Trueno: crank-to-idle ignition one-shot
             _state = State.Countdown;
             _countdownTimer = 3.4f;
             _ui.SetCountdown("3");

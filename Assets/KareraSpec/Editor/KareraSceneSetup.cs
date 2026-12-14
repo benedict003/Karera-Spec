@@ -1,4 +1,7 @@
+﻿using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -33,8 +36,8 @@ namespace KareraSpec.Editor
             camGo.AddComponent<Camera>();
             camGo.AddComponent<AudioListener>();
             var chase = camGo.AddComponent<ChaseCamera>();
-            chase.offset = new Vector3(0f, 3.2f, -8.5f);
-            camGo.transform.position = new Vector3(0f, 3.2f, -8.5f);
+            chase.offset = new Vector3(0f, 2.25f, -4.0f);
+            camGo.transform.position = new Vector3(0f, 2.25f, -4.0f);
 
             var lightGo = new GameObject("Directional Light");
             ConfigureSunLight(lightGo);
@@ -51,7 +54,7 @@ namespace KareraSpec.Editor
             EditorSceneManager.SaveScene(scene, path);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(path, true) };
             EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
-            Debug.Log($"Karera Spec game scene built: {path}. Press Play — menus, garage podium and races are generated at runtime.");
+            Debug.Log($"Karera Spec game scene built: {path}. Press Play â€” menus, garage podium and races are generated at runtime.");
         }
 
         [MenuItem("Karera Spec/Set Up Test Scene")]
@@ -132,8 +135,7 @@ namespace KareraSpec.Editor
         /// <summary>Baked skid-mark material (Phase 7): Sprites/Default (vertex
         /// colour x colour, transparent, depth-write off, double-sided) with a
         /// near-black tint; per-quad alpha comes from mesh vertex colours.</summary>
-        public static void EnsureSkidAssets()
-        {
+        public static void EnsureSkidAssets()        {
             const string matPath = "Assets/KareraSpec/Resources/Materials/Skid.mat";
             if (AssetDatabase.LoadAssetAtPath<Material>(matPath) != null) return;
             var sh = Shader.Find("Sprites/Default");
@@ -149,15 +151,205 @@ namespace KareraSpec.Editor
             Debug.Log($"Skid assets created: {matPath} (shader: {sh.name})");
         }
 
+        /// <summary>Player/window icon. Uses the artwork at
+        /// Assets/KareraSpec/Textures/app_icon.png when present - drop any
+        /// square PNG there and it becomes the build icon. If it is missing a
+        /// simple procedural Karera icon is drawn so the build always has one.</summary>
+        public static void EnsureAppIcon()
+        {
+            const string iconPath = "Assets/KareraSpec/Textures/app_icon.png";
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(iconPath);
+            if (tex == null)
+            {
+                tex = MakeFallbackIcon(iconPath);
+                if (tex == null) return;
+            }
+            var importer = AssetImporter.GetAtPath(iconPath) as TextureImporter;
+            if (importer != null)
+            {
+                bool dirty = false;
+                if (importer.maxTextureSize < 1024) { importer.maxTextureSize = 1024; dirty = true; }
+                if (importer.mipmapEnabled) { importer.mipmapEnabled = false; dirty = true; }
+                if (!importer.isReadable) { importer.isReadable = true; dirty = true; }
+                if (importer.textureCompression != TextureImporterCompression.Uncompressed) { importer.textureCompression = TextureImporterCompression.Uncompressed; dirty = true; }
+                if (dirty) importer.SaveAndReimport();
+                tex = AssetDatabase.LoadAssetAtPath<Texture2D>(iconPath);
+            }
+            // Standalone requires one icon texture per required size slot
+            // (8 slots for the "Any" kind); duplicate the source texture
+            // so every slot is filled - Unity scales each slot down from
+            // the source texture at build time.
+            var iconList = new Texture2D[8];
+            for (int i = 0; i < iconList.Length; i++) iconList[i] = tex;
+            PlayerSettings.SetIcons(NamedBuildTarget.Standalone, iconList, IconKind.Any);
+
+            AssetDatabase.SaveAssets();
+            Debug.Log($"App icon set from {iconPath} ({tex.width}x{tex.height})");
+            WriteRuntimeIcon(tex);
+        }
+
+        /// <summary>Builds a multi-size .ico from the icon artwork and stores it
+        /// as a TextAsset so the player can set the game window's icon at
+        /// runtime (WM_SETICON). Unity's Windows player build in 6000.x does
+        /// not always embed the PlayerSettings icon into the exe, while the
+        /// taskbar reads the window icon - this guarantees the artwork shows
+        /// up in the taskbar while the game is running.</summary>
+        static void WriteRuntimeIcon(Texture2D tex)
+        {
+            const string bytesPath = "Assets/KareraSpec/Resources/Data/appicon.bytes";
+            if (tex == null || !tex.isReadable) { Debug.LogWarning("Runtime icon: source texture is not readable"); return; }
+
+            int[] sizes = { 256, 128, 64, 48, 32, 16 };
+            var src = tex.GetPixels32();
+            int sw = tex.width, sh = tex.height;
+            var pngs = new List<byte[]>(sizes.Length);
+            foreach (int s in sizes)
+            {
+                var dst = new Color32[s * s];
+                for (int y = 0; y < s; y++)
+                    for (int x = 0; x < s; x++)
+                    {
+                        float u = (x + 0.5f) * sw / s - 0.5f;
+                        float v = (y + 0.5f) * sh / s - 0.5f;
+                        int x0 = Mathf.Clamp(Mathf.FloorToInt(u), 0, sw - 1);
+                        int y0 = Mathf.Clamp(Mathf.FloorToInt(v), 0, sh - 1);
+                        int x1 = Mathf.Clamp(x0 + 1, 0, sw - 1);
+                        int y1 = Mathf.Clamp(y0 + 1, 0, sh - 1);
+                        float fx = Mathf.Clamp01(u - x0), fy = Mathf.Clamp01(v - y0);
+                        var top = Color32.Lerp(src[y0 * sw + x0], src[y0 * sw + x1], fx);
+                        var bot = Color32.Lerp(src[y1 * sw + x0], src[y1 * sw + x1], fx);
+                        dst[y * s + x] = Color32.Lerp(top, bot, fy);
+                    }
+                var small = new Texture2D(s, s, TextureFormat.RGBA32, false);
+                small.SetPixels32(dst);
+                small.Apply();
+                pngs.Add(small.EncodeToPNG());
+                Object.DestroyImmediate(small);
+            }
+
+            byte[] ico;
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write((ushort)0);
+                bw.Write((ushort)1);
+                bw.Write((ushort)sizes.Length);
+                int offset = 6 + 16 * sizes.Length;
+                for (int i = 0; i < sizes.Length; i++)
+                {
+                    int s = sizes[i];
+                    bw.Write((byte)(s >= 256 ? 0 : s)); // 0 means 256
+                    bw.Write((byte)(s >= 256 ? 0 : s));
+                    bw.Write((byte)0);                  // palette
+                    bw.Write((byte)0);                  // reserved
+                    bw.Write((ushort)1);                // planes
+                    bw.Write((ushort)32);               // bits per pixel
+                    bw.Write((uint)pngs[i].Length);
+                    bw.Write((uint)offset);
+                    offset += pngs[i].Length;
+                }
+                foreach (var png in pngs) bw.Write(png);
+                bw.Flush();
+                ico = ms.ToArray();
+            }
+
+            var existing = AssetDatabase.LoadAssetAtPath<TextAsset>(bytesPath);
+            if (existing != null && existing.bytes != null && existing.bytes.Length == ico.Length)
+            {
+                bool same = true;
+                var old = existing.bytes;
+                for (int i = 0; i < ico.Length; i++) { if (old[i] != ico[i]) { same = false; break; } }
+                if (same) return;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(bytesPath));
+            File.WriteAllBytes(bytesPath, ico);
+            AssetDatabase.ImportAsset(bytesPath);
+            Debug.Log($"Runtime window icon written: {bytesPath} ({ico.Length} bytes, {sizes.Length} sizes)");
+        }
+
+        static Texture2D MakeFallbackIcon(string path)
+        {
+            const int n = 512;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            var px = new Color32[n * n];
+            var sky = new Color(0.05f, 0.07f, 0.10f);
+            var orange = new Color(0.98f, 0.52f, 0.12f);
+            var white = new Color(0.95f, 0.95f, 0.93f);
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float u = x / (float)(n - 1), v = y / (float)(n - 1);
+                    var c = Color.Lerp(sky, new Color(0.10f, 0.14f, 0.19f), v);
+                    // speedometer arc
+                    float dx = u - 0.5f, dy = v - 0.42f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float ang = Mathf.Atan2(dy, dx);
+                    if (r > 0.26f && r < 0.31f && ang > -Mathf.PI * 0.85f && ang < -Mathf.PI * 0.15f)
+                        c = Color.Lerp(c, white, 0.9f);
+                    // needle
+                    Vector2 p0 = new Vector2(0.5f, 0.42f), p1 = new Vector2(0.78f, 0.72f);
+                    float tt = Mathf.Clamp01(Vector2.Dot(new Vector2(u, v) - p0, p1 - p0) / (p1 - p0).sqrMagnitude);
+                    if (Vector2.Distance(new Vector2(u, v), Vector2.Lerp(p0, p1, tt)) < 0.018f) c = orange;
+                    // checkered start band along the bottom
+                    if (v > 0.10f && v < 0.20f)
+                        c = ((Mathf.FloorToInt(u * 10f) + Mathf.FloorToInt((v - 0.10f) * 20f)) & 1) == 0
+                            ? white : new Color(0.08f, 0.08f, 0.09f);
+                    px[y * n + x] = c;
+                }
+            tex.SetPixels32(px);
+            tex.Apply();
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+            System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(path);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        /// <summary>Recorded AE86 engine clips: import as uncompressed PCM
+        /// (decompress on load) so pitch-shifted loops stay click-free.</summary>
+        public static void EnsureTruenoAudio()
+        {
+            var names = new System.Collections.Generic.List<string> { "trueno_start" };
+            foreach (var n in new[] { "ae86_idle", "ae86_low", "ae86_mid", "ae86_midhigh", "ae86_high", "ae86_high2", "ae86_top" }) names.Add(n);
+            foreach (var name in names)
+            {
+                string path = "Assets/KareraSpec/Resources/Audio/" + name + ".wav";
+                var ai = AssetImporter.GetAtPath(path) as AudioImporter;
+                if (ai == null) { Debug.LogWarning($"Audio: {path} not imported"); continue; }
+                var s = ai.defaultSampleSettings;
+                bool dirty = false;
+                if (s.compressionFormat != AudioCompressionFormat.PCM) { s.compressionFormat = AudioCompressionFormat.PCM; dirty = true; }
+                if (s.loadType != AudioClipLoadType.DecompressOnLoad) { s.loadType = AudioClipLoadType.DecompressOnLoad; dirty = true; }
+                if (!s.preloadAudioData) { s.preloadAudioData = true; dirty = true; }
+                if (dirty) { ai.defaultSampleSettings = s; ai.SaveAndReimport(); }
+            }
+            Debug.Log("Trueno audio clips prepared (PCM, decompress on load)");
+        }
+
         [MenuItem("Karera Spec/Build Windows Player")]
         public static void BuildWindowsPlayer()
         {
             EnsureSmokeAssets();
             EnsureSkidAssets();
+            EnsureAppIcon();
+            EnsureTruenoAudio();
             const string scenePath = "Assets/Scenes/KareraSpec.unity";
             string outDir = System.IO.Path.Combine(Application.dataPath, "..", "Builds", "KareraSpec");
             System.IO.Directory.CreateDirectory(outDir);
             string exe = System.IO.Path.Combine(outDir, "KareraSpec.exe");
+            // Unity's incremental player build leaves an existing exe untouched
+            // when its own stub bytes are unchanged, so a stale player (locked
+            // file, aborted build, hand-patched exe) can survive a "successful"
+            // build. Remove it first so the build always writes a fresh stub -
+            // the stub is what carries the app icon resource.
+            try
+            {
+                if (System.IO.File.Exists(exe)) System.IO.File.Delete(exe);
+            }
+            catch (System.Exception e) when (e is System.IO.IOException || e is System.UnauthorizedAccessException)
+            {
+                Debug.LogWarning($"BUILD PLAYER: {exe} is locked (is the game still running?); close it so the build can replace it.");
+            }
             var opts = new BuildPlayerOptions
             {
                 scenes = new[] { scenePath },
@@ -286,3 +478,4 @@ namespace KareraSpec.Editor
         }
     }
 }
+

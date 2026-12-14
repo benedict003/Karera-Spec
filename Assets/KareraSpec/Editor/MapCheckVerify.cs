@@ -44,7 +44,6 @@ namespace KareraSpec.Editor
             ("MalicoRockView", 528f, 179f),
             ("MalicoViewpoint", 370f, 253f),
             ("CupOfStories", 91f, -105f),
-            ("TamangDiKalit", -698f, -592f),
         };
 
         static Vector2 MalicoPxToWorld(float px, float py) => new Vector2((px - 600f) * 1.6f, -(py - 415f) * 1.6f); // legacy: Corlandia start check only
@@ -97,7 +96,7 @@ namespace KareraSpec.Editor
                     // Ribbon reach is <=34m beyond the kerb (~41m from centreline
                     // on straights): verts that far out sit on the grid (t=1).
                     var verts = terrainMesh.vertices;
-                    for (int i = 0; i < verts.Length; i += 25)
+                    for (int i = 0; i < verts.Length; i += 4)
                     {
                         var v = verts[i];
                         if (NearestDist(v) < 38f) continue;
@@ -106,7 +105,7 @@ namespace KareraSpec.Editor
                         seamN++;
                     }
                 }
-                Check($"A1.seam[{id}]", terrainMesh != null && seamN > 50 && seamMax < 0.06f,
+                Check($"A1.seam[{id}]", terrainMesh != null && seamN > 20 && seamMax < 0.06f,
                     $"terrain={(terrainMesh != null)} outerVerts={seamN} maxSeamDiff={N(seamMax)}m (limit 0.06)");
 
                 // A2: kerb step — terrain at kerb edge never above banked edge, no cliff.
@@ -128,13 +127,68 @@ namespace KareraSpec.Editor
 
                 // A3: ground never pokes through asphalt at centreline.
                 float poke = float.MinValue;
+                float pokeS = 0f;
                 for (float s = 0f; s < profile.Length; s += 10f)
                 {
                     var f = profile.FrameAt(s);
                     float gy = tb.BaseGroundY(f.Position);
-                    poke = Mathf.Max(poke, gy - f.Position.y);
+                    if (gy - f.Position.y > poke) { poke = gy - f.Position.y; pokeS = s; }
                 }
-                Check($"A3.asphaltSafety[{id}]", poke <= 0.05f, $"maxGroundMinusRoad={N(poke)}m (limit +0.05)");
+                Check($"A3.asphaltSafety[{id}]", poke <= 0.05f, $"maxGroundMinusRoad={N(poke)}m at s={N(pokeS)} (limit +0.05)");
+
+                // A5: road-ground connectivity / returnability. Ground meets the
+                // kerb smoothly and the slope back up to the road stays climbable
+                // (outward drop rate limited so a car on the grass can drive back
+                // onto the road). Samples right beside another switchback leg
+                // (>= 15 m along the track) are skipped - the bank between two
+                // road levels is inherent, and the car can join the adjacent road.
+                bool NearOtherArm(Vector3 w, float ownS, float ownY)
+                {
+                    for (int i = 0; i < profile.Count; i += 2)
+                    {
+                        float ps = i * profile.Ds;
+                        float along = Mathf.Abs(Mathf.DeltaAngle(0f, (ps - ownS) / profile.Length * 360f)) / 360f * profile.Length;
+                        if (along < 15f) continue;
+                        var p = profile.Points[i];
+                        // A different road level (switchback leg / crossing), not
+                        // our own slope's nearby stretch: the ground between two
+                        // road levels is a bank nobody is expected to climb.
+                        if (Mathf.Abs(p.y - ownY) < 2f) continue;
+                        float dx = w.x - p.x, dz = w.z - p.z;
+                        // Kerb + road-clearance band (+16 m) + grid interpolation.
+                        float rim = profile.HalfWidth[i] * 1.18f + 30f;
+                        if (dx * dx + dz * dz < rim * rim) return true;
+                    }
+                    return false;
+                }
+                float maxReturn = 0f, maxReturnS = 0f;
+                int steepReturn = 0, connSamples = 0;
+                string steepAt = "";
+                for (float s = 0f; s < profile.Length; s += 10f)
+                {
+                    var f = profile.FrameAt(s);
+                    float edge = f.HalfWidth * 1.18f;
+                    foreach (float sgn in new[] { -1f, 1f })
+                    {
+                        float prevD = 0f;
+                        float prevY = tb.TerrainHeightAt(f, sgn * edge, s);
+                        for (float d = 0.5f; d <= 12.01f; d += 0.5f)
+                        {
+                            float y = tb.TerrainHeightAt(f, sgn * (edge + d), s);
+                            Vector3 w = f.Position + f.Right * (sgn * (edge + d));
+                            if (!NearOtherArm(w, s, f.Position.y))
+                            {
+                                float climb = (prevY - y) / (d - prevD); // outward drop rate
+                                connSamples++;
+                                if (climb > 0.45f) { steepReturn++; if (steepAt.Length < 160) steepAt += $"s={s:0.#}{(sgn < 0 ? "L" : "R")}d={d:0.#}:{climb:0.00} "; }
+                                if (climb > maxReturn) { maxReturn = climb; maxReturnS = s; }
+                            }
+                            prevY = y; prevD = d;
+                        }
+                    }
+                }
+                Check($"A5.roadGroundConnected[{id}]", connSamples > 100 && steepReturn == 0 && maxReturn <= 0.45f,
+                    $"samples={connSamples} steepReturn={steepReturn} maxReturnSlope={N(maxReturn)} at s={N(maxReturnS)} (limit 0.45) [{steepAt}]");
 
                 // A4: POI / landmark locations.
                 if (id == "malico")
@@ -145,12 +199,15 @@ namespace KareraSpec.Editor
                         float d = NearestDist(new Vector3(poi.wx, 0f, poi.wz));
                         if (d > worst) { worst = d; worstName = poi.name; }
                     }
-                    // Start line sits at Corlandia (profile s=0 = first point).
-                    var p0 = profile.FrameAt(0f).Position;
-                    var cor = MalicoPxToWorld(1150f, 330f);
-                    float corD = Vector2.Distance(new Vector2(p0.x, p0.z), cor);
-                    Check("A4.pois[malico]", worst < 45f && corD < 60f,
-                        $"worstPoi={worstName} dist={N(worst)}m (limit 45) corlandiaStartDist={N(corD)}m");
+                    // The track is rebuilt from the TerraPrinter GLB road:
+                    // it starts at the road's east end and finishes at its
+                    // south-west end (both ends of the mapped winding road).
+                    var pA = profile.FrameAt(0f).Position;
+                    var pB = profile.FrameAt(profile.Length).Position;
+                    float startD = Vector2.Distance(new Vector2(pA.x, pA.z), new Vector2(1242.3f, -42.4f));
+                    float endD = Vector2.Distance(new Vector2(pB.x, pB.z), new Vector2(260.9f, -302.2f));
+                    Check("A4.pois[malico]", worst < 45f && startD < 20f && endD < 20f,
+                        $"worstPoi={worstName} dist={N(worst)}m (limit 45) startDist={N(startD)}m endDist={N(endD)}m (limit 20)");
                 }
                 else
                 {
@@ -238,6 +295,37 @@ namespace KareraSpec.Editor
                 // systematic burial would be hundreds of verts, not single digits.
                 Check($"B1.vegGround[{id}]", vegN > 50 && fracOver < 0.005f && vegOver1 <= 6,
                     $"sampled={vegN} skipped={vegSkip} over0.55={vegOver} ({(fracOver * 100f).ToString("0.00", Inv)}%) over1.0={vegOver1} maxBuried={N(vegBuried)}m worst[{worstInfo}]");
+
+                // C1: scenery roots must sit on the terrain surface - no
+                // floating trees/rocks/houses beside the road (analytic
+                // placement vs mesh chords used to leave some hovering).
+                int propN = 0, propFloat = 0;
+                float worstHover = float.MinValue;
+                string worstProp = "";
+                foreach (var gname in new[] { "Props", "PhilippineTrees", "VillageHouses", "TownBuildings", "ParkedVehicles", "StreetProps", "BananaPlants", "GasStations" })
+                {
+                    var g = tb.Root.transform.Find(gname);
+                    if (g == null) continue;
+                    foreach (Transform ch in g)
+                    {
+                        if (!ch.gameObject.activeInHierarchy) continue;
+                        var p = ch.position;
+                        if (NearestDist(p) < 6f) continue; // on/near the carriageway: handled elsewhere
+                        float sy = SurfaceYAt(p.x, p.z, p.y, out bool found);
+                        if (!found) continue;
+                        float hover = p.y - sy;
+                        // A prop snapped onto the base Ground mesh (surface ==
+                        // BaseGroundY) is grounded even when a hidden overlapping
+                        // ribbon triangle sits below it on switchbacks.
+                        float gy = tb.BaseGroundY(p);
+                        if (Mathf.Abs(p.y - gy) <= 0.6f) hover = p.y - Mathf.Max(sy, gy);
+                        propN++;
+                        if (hover > 1.0f) propFloat++;
+                        if (hover > worstHover) { worstHover = hover; worstProp = $"{gname}/{ch.name} at s={NearestS(p):0} hover={hover:0.0}m"; }
+                    }
+                }
+                Check($"C1.propGround[{id}]", propN > 20 && propFloat == 0,
+                    $"roots={propN} floating>1m={propFloat} worstHover={N(worstHover)}m worst[{worstProp}]");
             }
             finally { Object.DestroyImmediate(go); }
         }

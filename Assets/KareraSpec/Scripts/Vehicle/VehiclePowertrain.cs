@@ -31,23 +31,35 @@ namespace KareraSpec
             tuning = tuning ?? new Tuning();
             RedlineRpm = def.redlineRpm > 0 ? def.redlineRpm : 6500;
             IdleRpm = def.idleRpm > 0 ? def.idleRpm : 900;
-            FinalDrive = def.finalDrive > 0f ? def.finalDrive
-                : def.drive == "f" ? 4.1f : def.drive == "a" ? 3.7f : 3.9f;
-            // Gearbox spread: gears top out at fractions of the car's top speed at redline.
+            float stockFinal = StockFinalDrive(def);
+            // Gearbox spread: gears top out at fractions of the car's top speed
+            // at redline. Ratios are derived against the STOCK final drive -
+            // the gearbox belongs to the car - and the final-drive tune is
+            // applied afterwards, so it really trades top speed for torque
+            // (deriving against the tuned value would cancel it out exactly).
             float[] topFrac = { 0.32f, 0.48f, 0.64f, 0.78f, 0.90f, 1.0f };
             GearRatios = new float[6];
             for (int i = 0; i < 6; i++)
             {
                 float vTop = Mathf.Max(def.topSpeed * topFrac[i], 1f);
                 float wheelRpmAtTop = vTop / (2f * Mathf.PI * wheelRadiusM) * 60f;
-                GearRatios[i] = Mathf.Max(0.3f, RedlineRpm / Mathf.Max(wheelRpmAtTop * FinalDrive, 1f));
+                GearRatios[i] = Mathf.Max(0.3f, RedlineRpm / Mathf.Max(wheelRpmAtTop * stockFinal, 1f));
             }
+            FinalDrive = stockFinal * Mathf.Clamp(tuning.FinalDriveMult, 0.6f, 1.6f);
             float massKg = def.mass * tuning.MassMult;
             EngineTorqueNm = def.engineTorque > 0f
                 ? def.engineTorque * tuning.AccelMult // stock-spec peak torque (e.g. AE86 4A-GE 149 Nm)
                 : Mathf.Clamp(def.accel * tuning.AccelMult * massKg * wheelRadiusM
-                    / (GearRatios[0] * FinalDrive) * 1.05f, 120f, 750f);
+                    / (GearRatios[0] * stockFinal) * 1.05f, 120f, 750f);
             Reset();
+        }
+
+        /// <summary>The car's own (stock) final drive, before tuning.</summary>
+        public static float StockFinalDrive(CarDef def)
+        {
+            if (def == null) return 3.9f;
+            return def.finalDrive > 0f ? def.finalDrive
+                : def.drive == "f" ? 4.1f : def.drive == "a" ? 3.7f : 3.9f;
         }
 
         public void Reset()

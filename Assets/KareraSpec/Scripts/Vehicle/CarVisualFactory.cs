@@ -247,6 +247,34 @@ namespace KareraSpec
                 }
             }
 
+            // Rear tail-light cluster: the Trueno's imported rear strip
+            // (Object_12 lens + Object_6 outer band) uses baked amber/white
+            // materials. Rebuild both slots as one solid red lens so the
+            // back lights read red in every lighting condition.
+            if (def.id == "trueno")
+            {
+                var tailMat = MatUtil.Create(new Color(0.78f, 0.04f, 0.04f), 0f, 0.55f);
+                tailMat.name = "TailLightRed";
+                if (tailMat.HasProperty("_EmissionColor"))
+                {
+                    tailMat.EnableKeyword("_EMISSION");
+                    tailMat.SetColor("_EmissionColor", new Color(0.35f, 0.012f, 0.012f));
+                }
+                built.Materials.Add(tailMat);
+                foreach (var r in allRenderers)
+                {
+                    var mats = r.sharedMaterials;
+                    bool changed = false;
+                    for (int j = 0; j < mats.Length; j++)
+                    {
+                        var m = mats[j];
+                        if (m == null) continue;
+                        if (m.name == "Material.006" || m.name == "Material.014") { mats[j] = tailMat; changed = true; }
+                    }
+                    if (changed) r.sharedMaterials = mats;
+                }
+            }
+
             // Wheel corners from the normalized model positions. Detailed wheels have
             // several sub-meshes (tyre/rim/disc) sharing one centre — cluster by
             // proximity first, then order the (four) wheel groups.

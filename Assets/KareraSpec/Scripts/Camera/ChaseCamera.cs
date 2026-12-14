@@ -3,45 +3,61 @@ using UnityEngine;
 namespace KareraSpec
 {
     /// <summary>
-    /// Chase camera that rides on the car's smoothed heading only.
-    /// It deliberately ignores body pitch/roll (suspension squat under
-    /// throttle, dive under braking) and smooths position, height and look
-    /// target with critically-damped SmoothDamp — no bobbing or judder.
-    /// Podium mode is a slow orbit for menu/garage.
+    /// Delayed chase camera. The camera orbits the car on a FIXED-radius,
+    /// fixed-height circle (so its distance never changes - no panning out or
+    /// zooming), while its yaw follows the car with a short delay. While the
+    /// car drifts, the camera aligns to the travel direction and lags behind
+    /// the body rotation, so the car visibly points into the corner instead
+    /// of sticking rigidly behind it. The menu/garage view is a static shot.
     /// </summary>
     public class ChaseCamera : MonoBehaviour
     {
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Forza-style default chase framing (FH5 default chase ~48.5deg vFOV,
-        // ~1.8m high, a few metres behind; FM 53deg): low and close, then
-        // speed effects drop/pull back from there.
-        public Vector3 offset = new Vector3(0f, 1.75f, -6.9f);
+        // Chase framing: close behind the car, but the camera rides clearly
+        // ABOVE the hatchback's roofline (~1.35 m) so the road ahead is always
+        // visible over the car. The scene asset stores this same offset -
+        // keep the two in sync (see CameraVerify).
+        public Vector3 offset = new Vector3(0f, 2.25f, -4.0f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
         public float orbitRadius = 7.5f;
         public float orbitHeight = 2.4f;
-        public float orbitSpeedDeg = 10f;
-
-        Vector3 _velPos;
-        Vector3 _velLook;
-        Vector3 _lookSmooth;
-        float _velY;
-        float _smoothYawDeg;
-        float _smoothY;
-        float _orbitAngle;
+        public float orbitSpeedDeg = 10f; // legacy field: menu view no longer orbits
+        // Wide Forza-style chase FOV. Quoted horizontally (the way players ask
+        // for it) and converted to Unity's vertical field of view for the
+        // current aspect: ~67.7 deg vertical at 16:9 for the requested 100.
+        public float fovHorizontalDeg = 100f;
+        // Look target sits at the car's roofline; from the higher camera this
+        // pitches the view down gently so the car occupies the lower part of
+        // the frame and the road ahead stays clear.
+        const float LookHeight = 1.20f;
+        const float MenuLookHeight = 0.8f;
+        const float MenuFovDeg = 50f; // static menu showcase keeps its tighter look
+        // Follow delay: exponential rate (1/s) of the camera's orbit yaw around
+        // the car. ~0.3 s time constant - enough lag to read a drift angle.
+        const float YawFollowRate = 3.5f;
+        // Above this ground speed the camera aims along the direction of
+        // travel so the car's slip angle during a drift is visible.
+        const float TravelMinSpeed = 3f;
+        const float TravelFullSpeed = 9f;
+        // Subtle speed zoom-out: FOV widens a little between 65 and 300 km/h
+        // (vertical degrees added on top of the base FOV, smoothstepped).
+        const float ZoomStartKmh = 65f;
+        const float ZoomEndKmh = 300f;
+        const float ZoomOutFovDeg = 2.5f;
+        float _baseFov = 58.7f;
+        float _lastAspect;
+        float _zoomFov;
         float _trauma;
-        bool _hasSmooth;
-        // Sense-of-speed state (Forza-style): dynamic FOV + lower/pull-back
-        // framing + buffet shake + streak particles, all driven by speed.
+        float _camYawDeg; // smoothed orbit yaw of the camera around the car
+        // Wind/streak FX state (particles only - never move the camera).
         Camera _cam;
         VehicleController _controller;
         Rigidbody _targetRb;
-        float _baseFov = 60f;
-        float _speed01;   // camera framing / FOV factor (only above 250 km/h)
-        float _speedFx01; // wind + streak FX factor (keeps the original onset)
+        float _speedFx01;
         ParticleSystem _speedLines;
         ParticleSystem.EmissionModule _speedEmission;
 
@@ -56,21 +72,29 @@ namespace KareraSpec
             target = t;
             _controller = t != null ? t.GetComponent<VehicleController>() : null;
             _targetRb = t != null ? t.GetComponent<Rigidbody>() : null;
-            _speed01 = 0f;
             _speedFx01 = 0f;
-            _hasSmooth = false; // snap on (re)target: grid spawns, respawns, car swaps
-            if (t != null && mode == CamMode.Chase) SnapToTarget();
+            _zoomFov = 0f;
+            if (t != null)
+            {
+                _camYawDeg = YawDegOf(t);
+                Snap();
+            }
         }
 
         void Awake()
         {
             _cam = GetComponent<Camera>();
-            // Forza-default chase FOV (~50deg vertical; FH5 48.5, FM 53),
-            // forced so scene-serialized values cannot override it.
-            offset = new Vector3(0f, 1.75f, -6.9f);
-            _baseFov = 50f;
-            if (_cam != null) _cam.fieldOfView = _baseFov;
+            UpdateBaseFov();
+            if (_cam != null) _cam.fieldOfView = mode == CamMode.Chase ? _baseFov : MenuFovDeg;
             BuildSpeedLines();
+        }
+
+        void UpdateBaseFov()
+        {
+            float aspect = _cam != null ? _cam.aspect : 16f / 9f;
+            _lastAspect = aspect;
+            // Horizontal request -> Unity's vertical FOV.
+            _baseFov = 2f * Mathf.Atan(Mathf.Tan(fovHorizontalDeg * 0.5f * Mathf.Deg2Rad) / Mathf.Max(aspect, 0.1f)) * Mathf.Rad2Deg;
         }
 
         void BuildSpeedLines()
@@ -139,119 +163,97 @@ namespace KareraSpec
             return f.sqrMagnitude < 0.0001f ? 0f : Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
         }
 
-        Vector3 DesiredChasePos()
+        Vector3 PodiumViewPos()
         {
-            Quaternion yawOnly = Quaternion.Euler(0f, _smoothYawDeg, 0f);
-            // Never let the smoothed height lag below the car (crests
-            // dipped the camera under the terrain).
-            float baseY = Mathf.Max(_smoothY, target.position.y);
-            Vector3 basePos = new Vector3(target.position.x, baseY, target.position.z);
-            // Sense of speed: with speed the camera drops lower and pulls
-            // back (peripheral ground rushes faster, car feels quicker).
-            Vector3 effOffset = new Vector3(offset.x,
-                Mathf.Lerp(offset.y, 1.45f, _speed01 * 0.25f),
-                Mathf.Lerp(offset.z, -8.6f, _speed01 * 0.25f)); // speed zoom/pull-back cut 75%
-            return basePos + yawOnly * effOffset;
+            // Static front three-quarter showcase shot - no orbit, no easing.
+            // (orbitSpeedDeg is kept only for scene field compatibility.)
+            return target.position + new Vector3(0f, orbitHeight, orbitRadius);
         }
 
-        void SnapToTarget()
+        void Snap()
         {
             if (target == null) return;
-            _smoothYawDeg = YawDegOf(target);
-            _smoothY = target.position.y;
-            _velPos = Vector3.zero;
-            _velLook = Vector3.zero;
-            _velY = 0f;
-            _speed01 = 0f;
-            _speedFx01 = 0f;
-            Vector3 lookTarget = mode == CamMode.PodiumOrbit
-                ? target.position + Vector3.up * 0.8f
-                : target.position + Vector3.up * 1.1f;
-            _lookSmooth = lookTarget;
-            transform.position = DesiredChasePos();
-            transform.LookAt(lookTarget);
-            _hasSmooth = true;
+            if (mode == CamMode.PodiumOrbit)
+            {
+                transform.position = PodiumViewPos();
+                transform.LookAt(target.position + Vector3.up * MenuLookHeight);
+            }
+            else
+            {
+                Quaternion yawOnly = Quaternion.Euler(0f, _camYawDeg, 0f);
+                transform.position = target.position + yawOnly * offset;
+                transform.LookAt(target.position + Vector3.up * LookHeight);
+            }
+        }
+
+        /// <summary>One delayed-follow step for the chase camera.</summary>
+        void StepChase(float dt)
+        {
+            // Heading the camera settles behind: the direction of travel while
+            // rolling (so a drifting car points into the corner visibly),
+            // otherwise the body yaw (stationary / reversing).
+            float targetYaw = YawDegOf(target);
+            Vector3 vel = _targetRb != null ? _targetRb.linearVelocity : Vector3.zero;
+            vel.y = 0f;
+            float spd = vel.magnitude;
+            if (spd > TravelMinSpeed && Vector3.Dot(vel, target.forward) > -0.5f * spd)
+            {
+                float velYaw = Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg;
+                float w = Mathf.Clamp01((spd - TravelMinSpeed) / (TravelFullSpeed - TravelMinSpeed));
+                targetYaw = Mathf.LerpAngle(targetYaw, velYaw, w);
+            }
+            // Delayed follow: yaw eases toward the target heading while the
+            // camera stays on the fixed-radius, fixed-height circle around the
+            // car - distance never changes, so it can never pan out/zoom away.
+            float blend = 1f - Mathf.Exp(-YawFollowRate * dt);
+            _camYawDeg = Mathf.LerpAngle(_camYawDeg, targetYaw, blend);
+            Quaternion yawOnly = Quaternion.Euler(0f, _camYawDeg, 0f);
+            transform.position = target.position + yawOnly * offset;
+            transform.LookAt(target.position + Vector3.up * LookHeight);
         }
 
         void LateUpdate()
         {
             if (target == null) return;
             float dt = Mathf.Max(Time.deltaTime, 0.0001f);
+            if (_cam != null && Mathf.Abs(_cam.aspect - _lastAspect) > 0.01f) UpdateBaseFov();
 
             if (mode == CamMode.PodiumOrbit)
             {
-                if (_cam != null) _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, _baseFov, 1f - Mathf.Exp(-4f * dt));
+                if (_cam != null) _cam.fieldOfView = MenuFovDeg;
                 if (_speedLines != null) _speedEmission.rateOverTime = 0f;
-                if (!_hasSmooth) { SnapToTarget(); return; }
-                _orbitAngle += orbitSpeedDeg * Time.deltaTime;
-                float a = _orbitAngle * Mathf.Deg2Rad;
-                Vector3 desired = target.position + new Vector3(Mathf.Sin(a) * orbitRadius, orbitHeight, Mathf.Cos(a) * orbitRadius);
-                transform.position = Vector3.SmoothDamp(transform.position, desired, ref _velPos, 0.25f, Mathf.Infinity, dt);
-                _lookSmooth = Vector3.SmoothDamp(_lookSmooth, target.position + Vector3.up * 0.8f, ref _velLook, 0.15f, Mathf.Infinity, dt);
-                transform.LookAt(_lookSmooth);
+                transform.position = PodiumViewPos();
+                transform.LookAt(target.position + Vector3.up * MenuLookHeight);
                 return;
             }
 
-            // Teleport/respawn recovery: if the car jumped far away, snap instead of swooping.
-            if (!_hasSmooth || Vector3.Distance(transform.position, target.position) > 40f)
-            {
-                SnapToTarget();
-                return;
-            }
+            StepChase(dt);
 
-            // Smoothed heading (yaw only — pitch/roll from suspension are ignored).
-            float targetYaw = YawDegOf(target);
-            float yawBlend = 1f - Mathf.Exp(-7f * Time.deltaTime);
-            _smoothYawDeg += Mathf.DeltaAngle(_smoothYawDeg, targetYaw) * yawBlend;
-
-            // Smoothed height (filters suspension bob).
-            _smoothY = Mathf.SmoothDamp(_smoothY, target.position.y, ref _velY, 0.35f, Mathf.Infinity, dt);
-
-            // Sense of speed: NO camera zoom-out at normal racing speeds.
-            // The FOV widen / pull-back / lower framing only ramps in above
-            // 250 km/h (69.4 m/s) for top-speed runs. Smoothed so it never
-            // pumps.
             float spdMs = _controller != null ? _controller.SpeedMs
                 : (_targetRb != null ? _targetRb.linearVelocity.magnitude : 0f);
-            float speedT = Mathf.Clamp01((spdMs - 69.4f) / 19.4f); // 250 -> 320 km/h
-            float speedTarget = speedT * speedT * (3f - 2f * speedT);
-            float speedRate = speedTarget > _speed01 ? 3f : 2f;
-            _speed01 = Mathf.MoveTowards(_speed01, speedTarget, speedRate * dt);
-            // Wind/streak FX keep their original onset (~80 km/h): they are
-            // not camera zoom and the user only asked to stop the zoom-out.
+
+            // Subtle speed zoom-out (65 -> 300 km/h): the FOV eases out by a
+            // couple of degrees - enough to feel faster, not enough to notice.
+            float kmh = spdMs * 3.6f;
+            float zoomT = Mathf.Clamp01((kmh - ZoomStartKmh) / (ZoomEndKmh - ZoomStartKmh));
+            zoomT = zoomT * zoomT * (3f - 2f * zoomT);
+            _zoomFov = Mathf.Lerp(_zoomFov, ZoomOutFovDeg * zoomT, 1f - Mathf.Exp(-2f * dt));
+            if (_cam != null) _cam.fieldOfView = _baseFov + _zoomFov;
+
+            // Speed streak particles only (they never move the camera).
             float fxT = Mathf.Clamp01((spdMs - 22.2f) / 20f);
             float fxTarget = fxT * fxT * (3f - 2f * fxT);
             _speedFx01 = Mathf.MoveTowards(_speedFx01, fxTarget, (fxTarget > _speedFx01 ? 3f : 2f) * dt);
-            if (_cam != null)
-            {
-                float fovTarget = _baseFov + 2.75f * _speed01; // speed FOV kick only above 250 km/h
-                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, fovTarget, 1f - Mathf.Exp(-4f * dt));
-            }
             if (_speedLines != null) _speedEmission.rateOverTime = 90f * _speedFx01;
-            Vector3 desiredPos = DesiredChasePos();
-            transform.position = Vector3.SmoothDamp(transform.position, desiredPos, ref _velPos, 0.16f, Mathf.Infinity, dt);
 
-            Vector3 lookTarget = new Vector3(target.position.x, Mathf.Max(_smoothY, target.position.y) + 1.1f, target.position.z);
-            _lookSmooth = Vector3.SmoothDamp(_lookSmooth, lookTarget, ref _velLook, 0.12f, Mathf.Infinity, dt);
-            transform.LookAt(_lookSmooth);
-            // Impact trauma shake (decays ~0.7 s), applied after the smoothed framing.
+            // Impact trauma shake (decays ~0.7 s), applied after the framing.
             if (_trauma > 0.003f)
             {
                 float sh = _trauma * _trauma;
                 float t = Time.time;
                 transform.position += (transform.right * Mathf.Sin(t * 61.7f) + transform.up * Mathf.Sin(t * 53.3f + 1.7f)) * (0.016f * sh);
-                transform.Rotate(Mathf.Sin(t * 71.3f) * 0.11f * sh, 0f, Mathf.Sin(t * 67.9f + 2.1f) * 0.14f * sh); // impact shake -90%
+                transform.Rotate(Mathf.Sin(t * 71.3f) * 0.11f * sh, 0f, Mathf.Sin(t * 67.9f + 2.1f) * 0.14f * sh);
                 _trauma = Mathf.Max(0f, _trauma - dt * 1.5f);
-            }
-            // Wind buffet at speed: tiny high-frequency vibration that
-            // grows with the speed factor (kept subtle to avoid fighting
-            // the steering visually).
-            if (_speedFx01 > 0.02f)
-            {
-                float t = Time.time;
-                float amp = 0.0015f * _speedFx01 * _speedFx01; // buffet -90%
-                transform.position += (transform.right * Mathf.Sin(t * 47f + 1.3f) + transform.up * Mathf.Sin(t * 39f)) * amp;
-                transform.Rotate(Mathf.Sin(t * 53f) * 0.004f * _speedFx01, 0f, Mathf.Sin(t * 44f + 0.7f) * 0.006f * _speedFx01);
             }
         }
     }

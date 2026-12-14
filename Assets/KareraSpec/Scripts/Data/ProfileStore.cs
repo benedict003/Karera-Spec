@@ -9,11 +9,16 @@ namespace KareraSpec
     public class Tuning
     {
         public int engine, tires, weight;
+        // Multiplier on the car's stock final drive: an editable "final drive"
+        // tune (0 = stock). Higher = shorter gearing: more wheel torque,
+        // slightly lower top speed. Editable per car in the garage.
+        public float finalDrive;
         public string paint = "";
         public float TopSpeedMult => 1f + 0.02f * engine;
         public float AccelMult => 1f + 0.035f * engine + 0.015f * weight;
         public float GripMult => 1f + 0.03f * tires;
         public float MassMult => 1f - 0.04f * weight;
+        public float FinalDriveMult => finalDrive <= 0f ? 1f : finalDrive;
         public int Level(string kind) => kind == "engine" ? engine : kind == "tires" ? tires : weight;
         public void SetLevel(string kind, int v)
         {
@@ -82,6 +87,7 @@ namespace KareraSpec
                     engine = PlayerPrefs.GetInt($"{P}tune_{id}_engine", 0),
                     tires = PlayerPrefs.GetInt($"{P}tune_{id}_tires", 0),
                     weight = PlayerPrefs.GetInt($"{P}tune_{id}_weight", 0),
+                    finalDrive = PlayerPrefs.GetFloat($"{P}tune_{id}_fd", 0f),
                     paint = PlayerPrefs.GetString($"{P}tune_{id}_paint", ""),
                 };
             }
@@ -102,6 +108,7 @@ namespace KareraSpec
                 PlayerPrefs.SetInt($"{P}tune_{kv.Key}_engine", kv.Value.engine);
                 PlayerPrefs.SetInt($"{P}tune_{kv.Key}_tires", kv.Value.tires);
                 PlayerPrefs.SetInt($"{P}tune_{kv.Key}_weight", kv.Value.weight);
+                PlayerPrefs.SetFloat($"{P}tune_{kv.Key}_fd", kv.Value.finalDrive);
                 PlayerPrefs.SetString($"{P}tune_{kv.Key}_paint", kv.Value.paint ?? "");
             }
             PlayerPrefs.Save();
@@ -122,6 +129,7 @@ namespace KareraSpec
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_engine");
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_tires");
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_weight");
+                PlayerPrefs.DeleteKey($"{P}tune_{c.id}_fd");
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_paint");
             }
             PlayerPrefs.Save();
