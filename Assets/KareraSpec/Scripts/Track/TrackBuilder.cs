@@ -727,8 +727,81 @@ namespace KareraSpec
         // Builds the shared ground field: gentle rolling base terrain plus a
         // road-elevation influence that pulls the ground toward the road height
         // near the road (cut/fill) and fades out over a few hundred metres.
+
+        // Malico real-DEM heightfield (Resources/Data/malico_dem.txt), extracted
+        // from the user's TerraPrinter GLB tile (Copernicus DEM via OSM rect
+        // lon 120.85630-120.88162, lat 16.16275-16.17668), calibrated onto the
+        // game's compressed elevation scale (A road anchor 96 -> south-edge 76).
+        // Inside the tile rect the ground field blends from the procedural
+        // shaping to the real mountain topology, but only OUTSIDE the road's
+        // bench corridor — so the road stays benched into the real slope beside
+        // it instead of sitting on invented swells. The asphalt safety clamp
+        // still runs afterwards, so DEM can never poke through the road.
+        static float[] _demH;
+        static int _demNX, _demNZ;
+        static double _demLon0, _demLat0, _demLon1, _demLat1;
+        static bool _demTried;
+
+        static void LoadMalicoDem()
+        {
+            if (_demTried) return;
+            _demTried = true;
+            var ta = Resources.Load<TextAsset>("Data/malico_dem");
+            if (ta == null) { Debug.LogWarning("TrackBuilder: malico_dem.txt missing — procedural mountains only"); return; }
+            try
+            {
+                var lines = ta.text.Split('\n');
+                var hdr = lines[1].Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                _demLon0 = double.Parse(hdr[0], ci); _demLat0 = double.Parse(hdr[1], ci);
+                _demLon1 = double.Parse(hdr[2], ci); _demLat1 = double.Parse(hdr[3], ci);
+                _demNX = int.Parse(hdr[4], ci); _demNZ = int.Parse(hdr[5], ci);
+                _demH = new float[_demNX * _demNZ];
+                int k = 0;
+                for (int li = 2; li < lines.Length && k < _demH.Length; li++)
+                {
+                    foreach (var tok in lines[li].Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (k >= _demH.Length) break;
+                        _demH[k++] = float.Parse(tok, ci);
+                    }
+                }
+                if (k < _demH.Length) { _demH = null; Debug.LogWarning("TrackBuilder: malico_dem.txt truncated"); }
+                else Debug.Log($"TrackBuilder: malico DEM loaded {_demNX}x{_demNZ}");
+            }
+            catch (Exception e) { _demH = null; Debug.LogWarning($"TrackBuilder: malico_dem parse failed: {e.Message}"); }
+        }
+
+        // DEM height (game Y) at a world XZ, plus a 0..1 feather weight by
+        // distance inside the tile rect (game metres). Inverse of the sprint's
+        // endpoint-anchored fit: game = A + 0.46638 * R(-2.24deg) * (geo - ref).
+        float SampleMalicoDem(float wx, float wz, out float edgeW)
+        {
+            edgeW = 0f;
+            if (_demH == null) return 0f;
+            float rx = (wx - 856f) / 0.46638f, rz = (wz - 144f) / 0.46638f;
+            double c = System.Math.Cos(-2.24 * System.Math.PI / 180.0), s = System.Math.Sin(-2.24 * System.Math.PI / 180.0);
+            double dx = c * rx + s * rz, dy = -s * rx + c * rz;
+            double lon = 120.85 + (dx + 2508.2) / 106921.5;
+            double lat = 16.16 + (dy + 1321.3) / 110574.0;
+            double edgeLonM = System.Math.Min(lon - _demLon0, _demLon1 - lon) * 106921.5 * 0.46638;
+            double edgeLatM = System.Math.Min(lat - _demLat0, _demLat1 - lat) * 110574.0 * 0.46638;
+            double edge = System.Math.Min(edgeLonM, edgeLatM);
+            if (edge < 0) return 0f;
+            edgeW = SmoothStepEdge(0f, 60f, (float)edge);
+            double fx = (lon - _demLon0) / (_demLon1 - _demLon0) * (_demNX - 1);
+            double fz = (lat - _demLat0) / (_demLat1 - _demLat0) * (_demNZ - 1);
+            int ix = Mathf.Clamp(Mathf.FloorToInt((float)fx), 0, _demNX - 2);
+            int iz = Mathf.Clamp(Mathf.FloorToInt((float)fz), 0, _demNZ - 2);
+            float tx = Mathf.Clamp01((float)(fx - ix)), tz = Mathf.Clamp01((float)(fz - iz));
+            int a = iz * _demNX + ix;
+            float h00 = _demH[a], h10 = _demH[a + 1], h01 = _demH[a + _demNX], h11 = _demH[a + _demNX + 1];
+            return (h00 + (h10 - h00) * tx) + ((h01 + (h11 - h01) * tx) - (h00 + (h10 - h00) * tx)) * tz;
+        }
+
         void BuildBaseGroundGrid()
         {
+            LoadMalicoDem();
             const float margin = 550f; // Phase 4: room for horizon hills to rise
             _baseOrigin = new Vector3(Profile.MinX - margin, 0f, Profile.MinZ - margin);
             _baseNX = Mathf.CeilToInt((Profile.MaxX - Profile.MinX + margin * 2f) / BaseCell) + 1;
@@ -805,6 +878,20 @@ namespace KareraSpec
                     float hillPos = Mathf.Max(0f, hillWave);
                     roll += hillPos * hillPos * _hillGain * hillAmp;
                     float h = Mathf.Lerp(baseY + roll, roadY, infl);
+                    // Real mountain topology (Malico tile): blend toward the DEM
+                    // outside the road bench corridor (10..45 m from centreline),
+                    // feathered at the tile rect edges. Inside the corridor the
+                    // road-influenced height stands (bench cut/fill as built);
+                    // beyond it the real slope takes over beside the road.
+                    if (Profile.Def != null && Profile.Def.id == "malico" && _demH != null)
+                    {
+                        float demY = SampleMalicoDem(wx, wz, out float demW);
+                        if (demW > 0f)
+                        {
+                            float corridorW = SmoothStepEdge(10f, 45f, nearest);
+                            h = Mathf.Lerp(h, demY, demW * corridorW);
+                        }
+                    }
                     // Safety: under/next to the asphalt the ground must stay
                     // below the lowest nearby road surface (never poke through
                     // it). Fade reaches a full grid cell past the edge so every
