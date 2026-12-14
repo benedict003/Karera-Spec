@@ -5,8 +5,8 @@
                        "name":  "Cabarroguis Loop",
                        "theme":  "coast",
                        "laps":  1,
-                       "halfWidth":  5.6,
-                       "roadClass":  "wide2",
+                       "halfWidth":  5.2,
+                       "roadClass":  "medium",
                        "points":  [
                                       {
                                           "x":  565.59,
@@ -928,7 +928,8 @@
                        "propSeed":  20261,
                        "musicKey":  0,
                        "difficulty":  2,
-                       "aiLine":  0.55
+                       "aiLine":  0.55,
+                       "smoothPasses":  6
                    },
                    {
                        "id":  "malico",
@@ -1011,8 +1012,8 @@
                                           "widthScale":  1.3
                                       },
                                       {
-                                          "x":  67.2,
-                                          "z":  -20.8,
+                                          "x":  73.6,
+                                          "z":  -49.6,
                                           "elevation":  104,
                                           "widthScale":  1.35
                                       },
@@ -1047,8 +1048,8 @@
                                           "widthScale":  1.3
                                       },
                                       {
-                                          "x":  92.8,
-                                          "z":  -577.6,
+                                          "x":  89.6,
+                                          "z":  -603.2,
                                           "elevation":  74,
                                           "widthScale":  1.35
                                       },
@@ -1083,8 +1084,8 @@
                                           "widthScale":  1
                                       },
                                       {
-                                          "x":  -460.8,
-                                          "z":  -340.8,
+                                          "x":  -464,
+                                          "z":  -318.4,
                                           "elevation":  48,
                                           "widthScale":  1.35
                                       },
@@ -1101,8 +1102,8 @@
                                           "widthScale":  1.15
                                       },
                                       {
-                                          "x":  -640,
-                                          "z":  -587.2,
+                                          "x":  -652.8,
+                                          "z":  -609.6,
                                           "elevation":  39,
                                           "widthScale":  1.35
                                       },
@@ -1163,7 +1164,8 @@
                        "musicKey":  0,
                        "difficulty":  3,
                        "aiLine":  0.55,
-                       "sprint":  true
+                       "sprint":  true,
+                       "smoothPasses":  7
                    }
                ]
 }

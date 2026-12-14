@@ -153,7 +153,33 @@ namespace KareraSpec
             var pts = def.points;
             int n = pts.Length;
             var cp = new Vector3[n];
-            for (int i = 0; i < n; i++) cp[i] = new Vector3(pts[i].x, pts[i].elevation, pts[i].z);
+            var cpw = new float[n];
+            for (int i = 0; i < n; i++) { cp[i] = new Vector3(pts[i].x, pts[i].elevation, pts[i].z); cpw[i] = pts[i].widthScale; }
+            // Snakey-smooth sprint roads: Chaikin corner-cutting on the open
+            // control polyline (endpoints preserved) turns digitised-map
+            // apex kinks into flowing hairpin arcs before the spline runs.
+            // smoothPasses 5/6/7 => 1/2/3 cut iterations (loop tracks: never,
+            // their dense real-road points must stay accurate).
+            if (prof.IsSprint && def.smoothPasses > 4)
+            {
+                int cuts = Mathf.Min(3, def.smoothPasses - 4);
+                for (int c = 0; c < cuts; c++)
+                {
+                    var nc = new List<Vector3>(cp.Length * 2);
+                    var nw = new List<float>(cp.Length * 2);
+                    nc.Add(cp[0]); nw.Add(cpw[0]);
+                    for (int i = 0; i < cp.Length - 1; i++)
+                    {
+                        nc.Add(cp[i] * 0.75f + cp[i + 1] * 0.25f);
+                        nw.Add(cpw[i] * 0.75f + cpw[i + 1] * 0.25f);
+                        nc.Add(cp[i] * 0.25f + cp[i + 1] * 0.75f);
+                        nw.Add(cpw[i] * 0.25f + cpw[i + 1] * 0.75f);
+                    }
+                    nc.Add(cp[cp.Length - 1]); nw.Add(cpw[cpw.Length - 1]);
+                    cp = nc.ToArray(); cpw = nw.ToArray();
+                }
+                n = cp.Length;
+            }
 
             const int SPS = 64;
             var dense = new List<Vector3>(n * SPS);
@@ -165,7 +191,7 @@ namespace KareraSpec
                 for (int i = 0; i < n - 1; i++)
                 {
                     Vector3 p0 = cp[Mathf.Max(i - 1, 0)], p1 = cp[i], p2 = cp[i + 1], p3 = cp[Mathf.Min(i + 2, n - 1)];
-                    float w1 = pts[i].widthScale, w2 = pts[i + 1].widthScale;
+                    float w1 = cpw[i], w2 = cpw[i + 1];
                     for (int k = 0; k < SPS; k++)
                     {
                         float t = (float)k / SPS;
@@ -174,14 +200,14 @@ namespace KareraSpec
                     }
                 }
                 dense.Add(cp[n - 1]);
-                denseW.Add(pts[n - 1].widthScale);
+                denseW.Add(cpw[n - 1]);
             }
             else
             {
                 for (int i = 0; i < n; i++)
                 {
                     Vector3 p0 = cp[(i - 1 + n) % n], p1 = cp[i], p2 = cp[(i + 1) % n], p3 = cp[(i + 2) % n];
-                    float w1 = pts[i].widthScale, w2 = pts[(i + 1) % n].widthScale;
+                    float w1 = cpw[i], w2 = cpw[(i + 1) % n];
                     for (int k = 0; k < SPS; k++)
                     {
                         float t = (float)k / SPS;
@@ -229,7 +255,8 @@ namespace KareraSpec
             // physics and AI all get a rounder, drivable corner instead of a
             // pinch. Four passes; wrap-around keeps the loop seam continuous.
             int IdxB(int i) => prof.IsSprint ? Mathf.Clamp(i, 0, count - 1) : ((i % count) + count) % count;
-            for (int pass = 0; pass < 4; pass++)
+            int smoothPasses = def.smoothPasses > 0 ? def.smoothPasses : 4;
+            for (int pass = 0; pass < smoothPasses; pass++)
             {
                 var sm = new Vector3[count];
                 for (int i = 0; i < count; i++)
@@ -602,8 +629,12 @@ namespace KareraSpec
                     // triangle that can contain a road point is clamped.
                     if (minSurf < float.MaxValue)
                     {
-                        float roadClampW = 1f - SmoothStepEdge(2f, 12f, nearest - bestHw);
-                        h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.45f), roadClampW);
+                        // Fade starts a full cell past the edge (3..14 m): hairpin
+                        // nodes sit 8-11 m from the centreline samples, and with the
+                        // old 2..12 m fade a few % of the higher switchback arm's
+                        // averaged elevation leaked through (+0.09 m poke).
+                        float roadClampW = 1f - SmoothStepEdge(3f, 14f, nearest - bestHw);
+                        h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.55f), roadClampW);
                     }
                     _baseH[z * _baseNX + x] = h;
                     _baseNear[z * _baseNX + x] = nearest;
@@ -2815,6 +2846,9 @@ namespace KareraSpec
         {
             var vLine = new List<Vector3>(); var tLine = new List<int>();
             var vDash = new List<Vector3>(); var tDash = new List<int>();
+            var vYellow = new List<Vector3>(); var tYellow = new List<int>();
+            var vBike = new List<Vector3>(); var tBike = new List<int>();
+            int clsNarrow = 0, clsMedium = 0, clsWide = 0;
             int n = Mathf.CeilToInt(Profile.Length / 2f);
             for (int i = 0; i < n; i++)
             {
@@ -2830,19 +2864,40 @@ namespace KareraSpec
                     float e1a = (hw1 - 0.27f) / hw1, e1b = (hw1 - 0.15f) / hw1;
                     Quad(vLine, tLine, P(f0, -e0a, 0.05f), P(f1, -e1a, 0.05f), P(f1, -e1b, 0.05f), P(f0, -e0b, 0.05f));
                     Quad(vLine, tLine, P(f0, e0b, 0.05f), P(f1, e1b, 0.05f), P(f1, e1a, 0.05f), P(f0, e0a, 0.05f));
-                    // Centre dashes (4 m on, 4 m off at 2 m steps), absolute 0.18 m wide.
-                    if (i % 4 < 2)
+                    // Diverse road classes by effective half-width (per segment,
+                    // so one track can mix classes where the real road does):
+                    //  narrow  hw < 5.0          : centre dashes only
+                    //  medium  5.0 <= hw < 6.9   : + bike-lane divider lines (1.9 m from edge)
+                    //  wide    hw >= 6.9         : double-yellow centre + dashed dividers at +-hw/2 (4 lanes)
+                    // Thresholds are absolute metres: Malico's 9.7 m hairpin aprons
+                    // stay "narrow" mountain road; Quirino mixes all three classes.
+                    float hwAvg = 0.5f * (hw0 + hw1);
+                    if (hwAvg >= 6.9f) clsWide++;
+                    else if (hwAvg >= 5.0f) clsMedium++;
+                    else clsNarrow++;
+                    if (hwAvg >= 6.9f)
                     {
-                        float c0 = 0.09f / hw0, c1 = 0.09f / hw1;
-                        Quad(vDash, tDash, P(f0, -c0, 0.05f), P(f1, -c1, 0.05f), P(f1, c1, 0.05f), P(f0, c0, 0.05f));
-                        // 4-lane carriageways: same-direction lane dividers at +-3.6 m.
-                        string rc = Profile.Def != null ? Profile.Def.roadClass : null;
-                        string tid = Profile.Def != null ? Profile.Def.id : "";
-                        if (rc == "fourlane" || tid == "coast")
+                        Quad(vYellow, tYellow, P(f0, -0.24f / hw0, 0.055f), P(f1, -0.24f / hw1, 0.055f), P(f1, -0.10f / hw1, 0.055f), P(f0, -0.10f / hw0, 0.055f));
+                        Quad(vYellow, tYellow, P(f0, 0.10f / hw0, 0.055f), P(f1, 0.10f / hw1, 0.055f), P(f1, 0.24f / hw1, 0.055f), P(f0, 0.24f / hw0, 0.055f));
+                        if (i % 4 < 2)
                         {
-                            float d0 = 3.6f / hw0, d1 = 3.6f / hw1, w0 = 0.12f / hw0, w1 = 0.12f / hw1;
-                            Quad(vDash, tDash, P(f0, -(d0 + w0), 0.05f), P(f1, -(d1 + w1), 0.05f), P(f1, -(d1 - w1), 0.05f), P(f0, -(d0 - w0), 0.05f));
-                            Quad(vDash, tDash, P(f0, (d0 - w0), 0.05f), P(f1, (d1 - w1), 0.05f), P(f1, (d1 + w1), 0.05f), P(f0, (d0 + w0), 0.05f));
+                            Quad(vDash, tDash, P(f0, -0.5f, 0.05f), P(f1, -0.5f, 0.05f), P(f1, -0.5f + 0.12f / hw1, 0.05f), P(f0, -0.5f + 0.12f / hw0, 0.05f));
+                            Quad(vDash, tDash, P(f0, 0.5f - 0.12f / hw0, 0.05f), P(f1, 0.5f - 0.12f / hw1, 0.05f), P(f1, 0.5f, 0.05f), P(f0, 0.5f, 0.05f));
+                        }
+                    }
+                    else
+                    {
+                        if (i % 4 < 2)
+                        {
+                            float c0 = 0.09f / hw0, c1 = 0.09f / hw1;
+                            Quad(vDash, tDash, P(f0, -c0, 0.05f), P(f1, -c1, 0.05f), P(f1, c1, 0.05f), P(f0, c0, 0.05f));
+                        }
+                        if (hwAvg >= 5.0f)
+                        {
+                            float b0 = (hw0 - 1.9f) / hw0, b1 = (hw1 - 1.9f) / hw1;
+                            float bw0 = 0.06f / hw0, bw1 = 0.06f / hw1;
+                            Quad(vBike, tBike, P(f0, -(b0 + bw0), 0.05f), P(f1, -(b1 + bw1), 0.05f), P(f1, -(b1 - bw1), 0.05f), P(f0, -(b0 - bw0), 0.05f));
+                            Quad(vBike, tBike, P(f0, (b0 - bw0), 0.05f), P(f1, (b1 - bw1), 0.05f), P(f1, (b1 + bw1), 0.05f), P(f0, (b0 + bw0), 0.05f));
                         }
                     }
                 }
@@ -2850,6 +2905,9 @@ namespace KareraSpec
             var white = Mat(new Color(0.93f, 0.92f, 0.87f), true);
             MeshObj("EdgeLines", vLine, tLine, white, false);
             MeshObj("CentreDashes", vDash, tDash, white, false);
+            if (vYellow.Count > 0) MeshObj("CentreYellow", vYellow, tYellow, Mat(new Color(0.85f, 0.62f, 0.15f), true), false);
+            if (vBike.Count > 0) MeshObj("BikeLines", vBike, tBike, white, false);
+            Debug.Log($"TrackBuilder: road classes on {Profile.Def?.id}: narrow {clsNarrow * 2}m, medium(bike) {clsMedium * 2}m, wide(4-lane) {clsWide * 2}m");
         }
 
         float GroundBaseY => Profile.MinY - 0.45f;
