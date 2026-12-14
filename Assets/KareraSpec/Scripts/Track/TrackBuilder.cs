@@ -33,6 +33,7 @@ namespace KareraSpec
         public Vector3[] Points;
         public float[] HalfWidth;
         public float[] Curvature;
+        public float[] Bank; // superelevation per sample (single definition, used by road + ground)
         public float[] Heading;
         public float MinX, MaxX, MinZ, MaxZ, MinY, MaxY;
 
@@ -46,7 +47,7 @@ namespace KareraSpec
 
         int Idx(int i) => IsSprint ? Mathf.Clamp(i, 0, Count - 1) : ((i % Count) + Count) % Count;
 
-        (Vector3 pos, float heading, float curv, float hw) Sample(float s)
+        (Vector3 pos, float heading, float curv, float hw, float bank) Sample(float s)
         {
             float u = Wrap(s) / Ds;
             int i0;
@@ -70,19 +71,21 @@ namespace KareraSpec
                 Vector3.Lerp(Points[i0], Points[i1], f),
                 h0 + dh * f,
                 Mathf.Lerp(Curvature[i0], Curvature[i1], f),
-                Mathf.Lerp(HalfWidth[i0], HalfWidth[i1], f));
+                Mathf.Lerp(HalfWidth[i0], HalfWidth[i1], f),
+                Bank != null ? Mathf.Lerp(Bank[i0], Bank[i1], f) : 0f);
         }
 
         public TrackFrame FrameAt(float s)
         {
-            var (pos, heading, curv, hw) = Sample(s);
+            var (pos, heading, curv, hw, bank) = Sample(s);
             var ahead = Sample(s + 5f).pos;
             var behind = Sample(s - 5f).pos;
-            // Superelevation (banking): slope from heading change over a
-            // +-12 m window (transition developed before the apex, AASHTO
-            // style), capped at 8% rural maximum.
-            float bankCurv = WrapAngle(Sample(s + 12f).heading - Sample(s - 12f).heading) / 24f;
-            float bankSlope = Mathf.Clamp(bankCurv * 2.0f, -0.08f, 0.08f);
+            // Superelevation: stored per-sample bank (wide-window averaged
+            // curvature, capped at 8%) — one definition shared by the road
+            // ribbon and the ground build, so they can never disagree at a
+            // corner. Legacy heading-window fallback for safety.
+            float bankSlope = Bank != null ? bank
+                : Mathf.Clamp(WrapAngle(Sample(s + 12f).heading - Sample(s - 12f).heading) / 24f * 2.0f, -0.08f, 0.08f);
             return new TrackFrame
             {
                 Position = pos,
@@ -139,12 +142,16 @@ namespace KareraSpec
             float t2 = t1 + Mathf.Pow(Mathf.Max(p1.DistanceTo(p2), EPS), alpha);
             float t3 = t2 + Mathf.Pow(Mathf.Max(p2.DistanceTo(p3), EPS), alpha);
             float tt = t1 + (t2 - t1) * t;
-            Vector3 a1 = Vector3.Lerp(p0, p1, (tt - t0) / Mathf.Max(t1 - t0, EPS));
-            Vector3 a2 = Vector3.Lerp(p1, p2, (tt - t1) / Mathf.Max(t2 - t1, EPS));
-            Vector3 a3 = Vector3.Lerp(p2, p3, (tt - t2) / Mathf.Max(t3 - t2, EPS));
-            Vector3 b1 = Vector3.Lerp(a1, a2, (tt - t0) / Mathf.Max(t2 - t0, EPS));
-            Vector3 b2 = Vector3.Lerp(a2, a3, (tt - t1) / Mathf.Max(t3 - t1, EPS));
-            return Vector3.Lerp(b1, b2, (tt - t1) / Mathf.Max(t2 - t1, EPS));
+            // LerpUnclamped is essential: a1/a3 ratios leave [0,1] by design
+            // (extrapolation past p1/p2). Unity's Vector3.Lerp clamps t, which
+            // silently collapsed every segment onto its chord p1->p2 (the spline
+            // was dead code; corners only existed at control points).
+            Vector3 a1 = Vector3.LerpUnclamped(p0, p1, (tt - t0) / Mathf.Max(t1 - t0, EPS));
+            Vector3 a2 = Vector3.LerpUnclamped(p1, p2, (tt - t1) / Mathf.Max(t2 - t1, EPS));
+            Vector3 a3 = Vector3.LerpUnclamped(p2, p3, (tt - t2) / Mathf.Max(t3 - t2, EPS));
+            Vector3 b1 = Vector3.LerpUnclamped(a1, a2, (tt - t0) / Mathf.Max(t2 - t0, EPS));
+            Vector3 b2 = Vector3.LerpUnclamped(a2, a3, (tt - t1) / Mathf.Max(t3 - t1, EPS));
+            return Vector3.LerpUnclamped(b1, b2, (tt - t1) / Mathf.Max(t2 - t1, EPS));
         }
 
         public static TrackProfile Build(TrackDef def)
@@ -155,14 +162,100 @@ namespace KareraSpec
             var cp = new Vector3[n];
             var cpw = new float[n];
             for (int i = 0; i < n; i++) { cp[i] = new Vector3(pts[i].x, pts[i].elevation, pts[i].z); cpw[i] = pts[i].widthScale; }
-            // Snakey-smooth sprint roads: Chaikin corner-cutting on the open
-            // control polyline (endpoints preserved) turns digitised-map
-            // apex kinks into flowing hairpin arcs before the spline runs.
-            // smoothPasses 5/6/7 => 1/2/3 cut iterations (loop tracks: never,
-            // their dense real-road points must stay accurate).
+            // Corner rounding at genuine bends (turn > 40 deg): replace the apex
+            // with tangent points at Rt*tan(turn/2) along both legs (clamped to
+            // 45% of each leg), so every hairpin/junction gets radius ~= Rt
+            // (13 m sprint hairpins, 14 m loop junctions) independent of leg
+            // length. Without this the interpolating spline concentrates the
+            // whole turn at the apex sample (measured R~4-5 m at 90-130 deg
+            // corners — inner asphalt edge folds over itself). The cut segment
+            // (Pin->Pout) is flagged so densification never chords across it.
+            var segCut = new List<bool>();
+            {
+                float Rt = prof.IsSprint ? 13f : 14f;
+                var cc = new List<Vector3>(n);
+                var cw = new List<float>(n);
+                for (int i = 0; i < n; i++)
+                {
+                    int prev = prof.IsSprint ? Mathf.Max(i - 1, 0) : (i - 1 + n) % n;
+                    int next = prof.IsSprint ? Mathf.Min(i + 1, n - 1) : (i + 1) % n;
+                    bool corner = false;
+                    Vector3 pIn = default, pOut = default;
+                    float wIn = 0f, wOut = 0f;
+                    if (prev != i && next != i)
+                    {
+                        Vector3 din = cp[i] - cp[prev];
+                        Vector3 dout = cp[next] - cp[i];
+                        float lenIn = din.magnitude, lenOut = dout.magnitude;
+                        if (lenIn > 4f && lenOut > 4f)
+                        {
+                            float cosA = Mathf.Clamp(Vector3.Dot(din, dout) / (lenIn * lenOut), -1f, 1f);
+                            float phi = Mathf.Acos(cosA); // turn angle
+                            if (phi > 40f * Mathf.Deg2Rad)
+                            {
+                                float d = Rt * Mathf.Tan(phi * 0.5f);
+                                float dIn = Mathf.Min(d, 0.45f * lenIn);
+                                float dOut = Mathf.Min(d, 0.45f * lenOut);
+                                if (dIn > 2f && dOut > 2f)
+                                {
+                                    corner = true;
+                                    pIn = cp[i] - din / lenIn * dIn;
+                                    pOut = cp[i] + dout / lenOut * dOut;
+                                    float tIn = (lenIn - dIn) / lenIn, tOut = dOut / lenOut;
+                                    wIn = cpw[prev] + (cpw[i] - cpw[prev]) * tIn;
+                                    wOut = cpw[i] + (cpw[next] - cpw[i]) * tOut;
+                                }
+                            }
+                        }
+                    }
+                    if (corner)
+                    {
+                        cc.Add(pIn); cw.Add(wIn); segCut.Add(true);
+                        cc.Add(pOut); cw.Add(wOut); segCut.Add(false);
+                    }
+                    else { cc.Add(cp[i]); cw.Add(cpw[i]); segCut.Add(false); }
+                }
+                cp = cc.ToArray(); cpw = cw.ToArray();
+                n = cp.Length;
+            }
+            // Pre-densify long legs to a uniform grid (sprint 15 m, loop 30 m,
+            // linear-interpolated elevation/width) so spline corner rounding is
+            // governed by spacing — uniform hairpin radii — instead of by
+            // whichever leg happened to be longest. On the loop this also stops
+            // the spline cutting real street junctions by tens of metres where
+            // the digitised leg was 200-450 m (verified vs OSM centreline).
+            {
+                float maxSeg = prof.IsSprint ? 20f : 30f;
+                var dc = new List<Vector3>(n * 2);
+                var dw = new List<float>(n * 2);
+                int segN = prof.IsSprint ? n - 1 : n;
+                for (int i = 0; i < segN; i++)
+                {
+                    int j = prof.IsSprint ? i + 1 : (i + 1) % n;
+                    dc.Add(cp[i]); dw.Add(cpw[i]);
+                    float segLen = cp[i].DistanceTo(cp[j]);
+                    // Never chord across a corner-cut segment: its straight
+                    // midpoint would flatten the rounded arc back into a kink.
+                    int steps = (segCut != null && i < segCut.Count && segCut[i]) ? 1
+                        : Mathf.Max(1, Mathf.CeilToInt(segLen / maxSeg));
+                    for (int k = 1; k < steps; k++)
+                    {
+                        float t = (float)k / steps;
+                        dc.Add(Vector3.Lerp(cp[i], cp[j], t));
+                        dw.Add(cpw[i] + (cpw[j] - cpw[i]) * t);
+                    }
+                }
+                if (prof.IsSprint) { dc.Add(cp[n - 1]); dw.Add(cpw[n - 1]); }
+                cp = dc.ToArray(); cpw = dw.ToArray();
+                n = cp.Length;
+            }
+            // Snakey-smooth sprint roads: one Chaikin pass on the (now uniform)
+            // sprint polyline lightly pre-smooths the corner arcs before the
+            // spline runs. Endpoints preserved.
+            // (Loop tracks: never — their points are exact OSM nodes.)
             if (prof.IsSprint && def.smoothPasses > 4)
             {
-                int cuts = Mathf.Min(3, def.smoothPasses - 4);
+                int cuts = 1;
                 for (int c = 0; c < cuts; c++)
                 {
                     var nc = new List<Vector3>(cp.Length * 2);
@@ -254,7 +347,16 @@ namespace KareraSpec
             // isolated direction spikes over a few metres, so the road mesh,
             // physics and AI all get a rounder, drivable corner instead of a
             // pinch. Four passes; wrap-around keeps the loop seam continuous.
-            int IdxB(int i) => prof.IsSprint ? Mathf.Clamp(i, 0, count - 1) : ((i % count) + count) % count;
+            // Sprint endpoints mirror instead of clamp: clamping replicated the
+            // end sample and bunched spacing to 0.33 m at A/B (and pulled the
+            // endpoint ~2 m off the design point).
+            int IdxB(int i)
+            {
+                if (!prof.IsSprint) return ((i % count) + count) % count;
+                if (i < 0) return Mathf.Min(-i, count - 1);
+                if (i >= count) return Mathf.Min(2 * (count - 1) - i, count - 1);
+                return i;
+            }
             int smoothPasses = def.smoothPasses > 0 ? def.smoothPasses : 4;
             for (int pass = 0; pass < smoothPasses; pass++)
             {
@@ -266,30 +368,83 @@ namespace KareraSpec
                 }
                 System.Array.Copy(sm, xs, count);
             }
+            // Second uniform arc-length resample AFTER smoothing: binomial
+            // smoothing bunches samples at corners (0.69 m spacing there) and
+            // shrinks total length, so FrameAt(s) would drift metres behind
+            // nominal s. Re-resample to uniform ds and recompute Length/Ds.
+            {
+                int segN2 = prof.IsSprint ? count - 1 : count;
+                var cum2 = new double[segN2 + 1];
+                for (int i = 0; i < segN2; i++)
+                {
+                    int a = prof.IsSprint ? i : i % count;
+                    int b = prof.IsSprint ? i + 1 : (i + 1) % count;
+                    cum2[i + 1] = cum2[i] + xs[a].DistanceTo(xs[b]);
+                }
+                float len2 = (float)cum2[segN2];
+                float ds2 = prof.IsSprint ? len2 / (count - 1) : len2 / count;
+                var xs2 = new Vector3[count];
+                var ws2 = new float[count];
+                int cur2 = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    float target = i * ds2;
+                    while (cur2 < segN2 - 1 && cum2[cur2 + 1] < target) cur2++;
+                    double sl = cum2[cur2 + 1] - cum2[cur2];
+                    float t = sl > 1e-6 ? (float)((target - cum2[cur2]) / sl) : 0f;
+                    int a = prof.IsSprint ? cur2 : cur2 % count;
+                    int b = prof.IsSprint ? Mathf.Min(cur2 + 1, count - 1) : (cur2 + 1) % count;
+                    xs2[i] = Vector3.Lerp(xs[a], xs[b], t);
+                    ws2[i] = Mathf.Lerp(ws[a], ws[b], t);
+                }
+                xs = xs2; ws = ws2; length = len2; ds = ds2;
+            }
+            // Heading by central difference (no half-sample lag), one-sided at
+            // sprint ends.
+            int IdxC(int i) => prof.IsSprint ? Mathf.Clamp(i, 0, count - 1) : ((i % count) + count) % count;
             var heading = new float[count];
             var hw = new float[count];
             for (int i = 0; i < count; i++)
             {
-                if (prof.IsSprint && i == count - 1) heading[i] = heading[i - 1];
-                else
-                {
-                    int nxt = prof.IsSprint ? i + 1 : (i + 1) % count;
-                    heading[i] = Mathf.Atan2(xs[nxt].x - xs[i].x, xs[nxt].z - xs[i].z);
-                }
+                var pn = xs[IdxC(i + 1)] - xs[IdxC(i - 1)];
+                heading[i] = Mathf.Atan2(pn.x, pn.z);
                 hw[i] = def.halfWidth * ws[i];
             }
+            // Curvature from heading change over +/-1 sample divided by actual
+            // arc distance, Gaussian-blurred (sigma 2.5 samples) instead of the
+            // old flat-top box blur that hid apex spikes from bots/ground.
             var curvRaw = new float[count];
-            for (int i = 0; i < count; i++) curvRaw[i] = WrapAngle(heading[IdxB(i + 1)] - heading[i]) / ds;
+            for (int i = 0; i < count; i++)
+            {
+                int p = IdxC(i - 1), q = IdxC(i + 1);
+                // Unwrapped step count between p and q around i (2 normally, 1 at sprint ends).
+                int span = prof.IsSprint ? (q - p) : 2;
+                curvRaw[i] = WrapAngle(heading[q] - heading[p]) / Mathf.Max(span, 1) / ds;
+            }
             var curv = new float[count];
-            const int R = 6;
+            const int GR = 7;
+            float gsig = 2.5f;
+            var gw = new float[2 * GR + 1];
+            float gwSum = 0f;
+            for (int k = -GR; k <= GR; k++) { gw[k + GR] = Mathf.Exp(-(k * k) / (2f * gsig * gsig)); gwSum += gw[k + GR]; }
             for (int i = 0; i < count; i++)
             {
                 float sum = 0f;
-                for (int k = -R; k <= R; k++) sum += curvRaw[IdxB(i + k)];
-                curv[i] = sum / (2 * R + 1);
+                for (int k = -GR; k <= GR; k++) sum += curvRaw[IdxB(i + k)] * gw[k + GR];
+                curv[i] = sum / gwSum;
+            }
+            // Bank: wide (+/-10 m) average of the blurred curvature x1.5,
+            // clamped at the 8% rural maximum. Stored once; road, base grid
+            // and clearance all consume this same array.
+            var bankArr = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                float sum = 0f;
+                for (int k = -10; k <= 10; k++) sum += curv[IdxB(i + k)];
+                bankArr[i] = Mathf.Clamp(sum / 21f * 1.5f, -0.08f, 0.08f);
             }
             prof.Length = length; prof.Count = count; prof.Ds = ds;
-            prof.Points = xs; prof.HalfWidth = hw; prof.Curvature = curv; prof.Heading = heading;
+            prof.Points = xs; prof.HalfWidth = hw; prof.Curvature = curv; prof.Heading = heading; prof.Bank = bankArr;
             prof.MinX = float.MaxValue; prof.MaxX = float.MinValue;
             prof.MinZ = float.MaxValue; prof.MaxZ = float.MinValue;
             prof.MinY = float.MaxValue; prof.MaxY = float.MinValue;
@@ -597,7 +752,8 @@ namespace KareraSpec
                             float hd = shd[i];
                             var right = new Vector3(Mathf.Cos(hd), 0f, -Mathf.Sin(hd));
                             float lat = Mathf.Clamp(Vector3.Dot(right, new Vector3(wx - sx[i], 0f, wz - sz[i])), -shw[i], shw[i]);
-                            float bank = Mathf.Clamp(Profile.Curvature[Mathf.Min(i * stride, Profile.Count - 1)] * 2f, -0.08f, 0.08f);
+                            float bank = Profile.Bank != null ? Profile.Bank[Mathf.Min(i * stride, Profile.Count - 1)]
+                                : Mathf.Clamp(Profile.Curvature[Mathf.Min(i * stride, Profile.Count - 1)] * 2f, -0.08f, 0.08f);
                             minSurf = Mathf.Min(minSurf, sy[i] - lat * bank);
                         }
                     }
@@ -1881,6 +2037,20 @@ namespace KareraSpec
                 }
                 return pos;
             }
+            // Arc position of the centreline sample nearest a real-world
+            // (game-frame) position — anchors landmarks to their actual OSM
+            // locations instead of stale hardcoded s values.
+            float NearestS(Vector3 world)
+            {
+                int bi = 0; float best = float.MaxValue;
+                for (int i = 0; i < roadSamples.Count; i++)
+                {
+                    var d = roadSamples[i].pos - world; d.y = 0f;
+                    float sq = d.sqrMagnitude;
+                    if (sq < best) { best = sq; bi = i; }
+                }
+                return roadSamples[bi].s;
+            }
             float BendSagitta(float s, float halfLen)
             {
                 float h1 = Profile.FrameAt(Profile.Wrap(s - 10f)).HeadingRad * Mathf.Rad2Deg;
@@ -1915,9 +2085,12 @@ namespace KareraSpec
             var wood = new Color(0.45f, 0.33f, 0.20f);
             float hw = Profile.FrameAt(0f).HalfWidth;
 
-            // Church (Gundaway, left side near start).
+            // Church (Gundaway, left side near start). Real Saint Mark Parish
+            // Church sits across the Maharlika corridor north of the loop's
+            // north edge — anchored to its OSM position (game 296,-1736).
             {
-                var r = RootAt(150f, -(hw + 13f), 0f, 12.5f);
+                float churchS = def.id == "quirino" ? NearestS(new Vector3(296f, 0f, -1736f)) : 150f;
+                var r = RootAt(churchS, -(hw + 13f), 0f, 12.5f);
                 Box(r, "ChurchNave", new Vector3(0f, 2.4f, 0f), new Vector3(8f, 4.8f, 16f), white, collide: true);
                 Box(r, "ChurchRoofL", new Vector3(-2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, 38f));
                 Box(r, "ChurchRoofR", new Vector3(2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, -38f));
@@ -1927,9 +2100,11 @@ namespace KareraSpec
                 Box(r, "CrossV", new Vector3(0f, 14.0f, 9.2f), new Vector3(0.18f, 1.9f, 0.18f), gold);
                 Box(r, "CrossH", new Vector3(0f, 14.3f, 9.2f), new Vector3(1.15f, 0.18f, 0.18f), gold);
             }
-            // School / municipal hall (right side, Zamora segment).
+            // School / municipal hall. Real Zamora Elementary School is east
+            // of the west leg (game 121,-993) — anchored there, east side.
             {
-                var r = RootAt(330f, hw + 12f, 0f, 11f);
+                float schoolS = def.id == "quirino" ? NearestS(new Vector3(121f, 0f, -993f)) : 330f;
+                var r = RootAt(schoolS, def.id == "quirino" ? -(hw + 12f) : hw + 12f, 0f, 11f);
                 Box(r, "Hall", new Vector3(0f, 3f, 0f), new Vector3(16f, 6f, 9f), new Color(0.88f, 0.82f, 0.68f), collide: true);
                 Box(r, "HallRoof", new Vector3(0f, 6.3f, 0f), new Vector3(17f, 0.4f, 10f), new Color(0.5f, 0.22f, 0.16f));
                 var glass = new Color(0.15f, 0.18f, 0.22f);
@@ -1975,7 +2150,9 @@ namespace KareraSpec
             // Town circle (like the real Dr. B. Cu Circle in Cabarroguis):
             // round plaza, central monument, flag and hedge ring.
             {
-                float circleS = def.id == "quirino" ? 6113f : Profile.Length * 0.30f;
+                // Real Dr. B. Cu Circle: game (325,-1233), just south of the
+                // north edge — NOT on the east leg where 6113f put it.
+                float circleS = def.id == "quirino" ? NearestS(new Vector3(325f, 0f, -1233f)) : Profile.Length * 0.30f;
                 float hwHere = Profile.FrameAt(Profile.Wrap(circleS)).HalfWidth;
                 var r = RootAt(circleS, hwHere + 15f, 0f, 15f);
                 var pave = new Color(0.72f, 0.70f, 0.66f);
@@ -2819,21 +2996,50 @@ namespace KareraSpec
             Debug.Log($"TrackBuilder: scenery side roads on {def.id}: {built} OSM ways, {totalLen:0} m");
         }
 
+        // Adaptive ribbon stations: ~2 m on straights, down to 0.5 m where the
+        // road bends (heading change per quad held near 3 deg), so hairpin
+        // edges/lines stay smooth instead of faceting at a fixed 2 m step.
+        List<float> RoadStations()
+        {
+            var ss = new List<float>();
+            float s = 0f;
+            ss.Add(0f);
+            while (s < Profile.Length - 0.01f)
+            {
+                var f = Profile.FrameAt(s);
+                float c = Mathf.Abs(f.Curvature);
+                float step = c > 1e-4f ? Mathf.Clamp(0.05f / c, 0.5f, 2f) : 2f;
+                s += step;
+                if (s >= Profile.Length) { ss.Add(Profile.Length); break; }
+                ss.Add(s);
+            }
+            return ss;
+        }
+
         void BuildRoad(PaletteDef pal)
         {
             var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
-            int n = Mathf.CeilToInt(Profile.Length / 2f);
-            for (int i = 0; i < n; i++)
+            // Shared-vertex strip (one vertex pair per station): normals
+            // interpolate across quads instead of flat per-quad facets, both in
+            // shading and in the driving collider. Asphalt/concrete spans the
+            // full 1.18xHalfWidth (former kerb zone): no red-white kerb strips,
+            // plain road edge like real highways.
+            var stations = RoadStations();
+            for (int i = 0; i < stations.Count; i++)
             {
-                var f0 = Profile.FrameAt(i * 2f);
-                var f1 = Profile.FrameAt((i + 1) * 2f);
-                // Asphalt/concrete spans the full 1.18xHalfWidth (former kerb zone):
-                // no red-white kerb strips, plain road edge like real highways.
-                Quad(v, t, P(f0, -1.18f, 0.02f), P(f1, -1.18f, 0.02f), P(f1, 1.18f, 0.02f), P(f0, 1.18f, 0.02f));
-                // UVs: across the road 0..1, along it tiled every ~12 m.
-                float v0 = i * 2f / 12f, v1 = (i + 1) * 2f / 12f;
-                uv.Add(new Vector2(0f, v0)); uv.Add(new Vector2(0f, v1));
-                uv.Add(new Vector2(1f, v1)); uv.Add(new Vector2(1f, v0));
+                var f = Profile.FrameAt(stations[i]);
+                v.Add(P(f, -1.18f, 0.02f));
+                v.Add(P(f, 1.18f, 0.02f));
+                float vv = stations[i] / 12f;
+                uv.Add(new Vector2(0f, vv));
+                uv.Add(new Vector2(1f, vv));
+                if (i > 0)
+                {
+                    int a = (i - 1) * 2, b = a + 1, c2 = i * 2, d = c2 + 1;
+                    // Same winding as Quad(): (left_i, left_next, right_next), (left_i, right_next, right_i)
+                    t.Add(a); t.Add(c2); t.Add(d);
+                    t.Add(a); t.Add(d); t.Add(b);
+                }
             }
             var roadMat = RoadMaterial(pal);
             var roadGo = MeshObj("Road", v, t, roadMat, true);
@@ -2848,12 +3054,17 @@ namespace KareraSpec
             var vDash = new List<Vector3>(); var tDash = new List<int>();
             var vYellow = new List<Vector3>(); var tYellow = new List<int>();
             var vBike = new List<Vector3>(); var tBike = new List<int>();
-            int clsNarrow = 0, clsMedium = 0, clsWide = 0;
-            int n = Mathf.CeilToInt(Profile.Length / 2f);
-            for (int i = 0; i < n; i++)
+            float clsNarrow = 0f, clsMedium = 0f, clsWide = 0f;
+            var stations = RoadStations();
+            for (int i = 0; i < stations.Count - 1; i++)
             {
-                var f0 = Profile.FrameAt(i * 2f);
-                var f1 = Profile.FrameAt((i + 1) * 2f);
+                float s0 = stations[i], s1 = stations[i + 1];
+                var f0 = Profile.FrameAt(s0);
+                var f1 = Profile.FrameAt(s1);
+                float segLen = s1 - s0;
+                // Dashes: 4 m on / 4 m off by arc position (segments are
+                // adaptive now, so the old fixed 2 m index pattern is gone).
+                bool dashOn = ((s0 + s1) * 0.5f % 8f) < 4f;
                 // (Red-white kerb strips removed: the concrete road surface now
                 // spans the full width to 1.18xHalfWidth, plain edge like real roads.)
                 // Edge lines: absolute 0.12 m bands inset 0.15-0.27 m from the
@@ -2872,14 +3083,14 @@ namespace KareraSpec
                     // Thresholds are absolute metres: Malico's 9.7 m hairpin aprons
                     // stay "narrow" mountain road; Quirino mixes all three classes.
                     float hwAvg = 0.5f * (hw0 + hw1);
-                    if (hwAvg >= 6.9f) clsWide++;
-                    else if (hwAvg >= 5.0f) clsMedium++;
-                    else clsNarrow++;
+                    if (hwAvg >= 6.9f) clsWide += segLen;
+                    else if (hwAvg >= 5.0f) clsMedium += segLen;
+                    else clsNarrow += segLen;
                     if (hwAvg >= 6.9f)
                     {
                         Quad(vYellow, tYellow, P(f0, -0.24f / hw0, 0.055f), P(f1, -0.24f / hw1, 0.055f), P(f1, -0.10f / hw1, 0.055f), P(f0, -0.10f / hw0, 0.055f));
                         Quad(vYellow, tYellow, P(f0, 0.10f / hw0, 0.055f), P(f1, 0.10f / hw1, 0.055f), P(f1, 0.24f / hw1, 0.055f), P(f0, 0.24f / hw0, 0.055f));
-                        if (i % 4 < 2)
+                        if (dashOn)
                         {
                             Quad(vDash, tDash, P(f0, -0.5f, 0.05f), P(f1, -0.5f, 0.05f), P(f1, -0.5f + 0.12f / hw1, 0.05f), P(f0, -0.5f + 0.12f / hw0, 0.05f));
                             Quad(vDash, tDash, P(f0, 0.5f - 0.12f / hw0, 0.05f), P(f1, 0.5f - 0.12f / hw1, 0.05f), P(f1, 0.5f, 0.05f), P(f0, 0.5f, 0.05f));
@@ -2887,7 +3098,7 @@ namespace KareraSpec
                     }
                     else
                     {
-                        if (i % 4 < 2)
+                        if (dashOn)
                         {
                             float c0 = 0.09f / hw0, c1 = 0.09f / hw1;
                             Quad(vDash, tDash, P(f0, -c0, 0.05f), P(f1, -c1, 0.05f), P(f1, c1, 0.05f), P(f0, c0, 0.05f));
@@ -2907,7 +3118,7 @@ namespace KareraSpec
             MeshObj("CentreDashes", vDash, tDash, white, false);
             if (vYellow.Count > 0) MeshObj("CentreYellow", vYellow, tYellow, Mat(new Color(0.85f, 0.62f, 0.15f), true), false);
             if (vBike.Count > 0) MeshObj("BikeLines", vBike, tBike, white, false);
-            Debug.Log($"TrackBuilder: road classes on {Profile.Def?.id}: narrow {clsNarrow * 2}m, medium(bike) {clsMedium * 2}m, wide(4-lane) {clsWide * 2}m");
+            Debug.Log($"TrackBuilder: road classes on {Profile.Def?.id}: narrow {clsNarrow:0}m, medium(bike) {clsMedium:0}m, wide(4-lane) {clsWide:0}m");
         }
 
         float GroundBaseY => Profile.MinY - 0.45f;
@@ -3003,7 +3214,7 @@ namespace KareraSpec
                 // Clamp at the kerb: never extrapolate the banked surface past
                 // the road edge (that caused ~1 m errors at hairpins).
                 float lat = Mathf.Clamp(Vector3.Dot(right, world - cp), -Profile.HalfWidth[idx], Profile.HalfWidth[idx]);
-                float bank = Mathf.Clamp(Profile.Curvature[idx] * 2f, -0.08f, 0.08f);
+                float bank = Profile.Bank != null ? Profile.Bank[idx] : Mathf.Clamp(Profile.Curvature[idx] * 2f, -0.08f, 0.08f);
                 float surf = cp.y - lat * bank;
                 result = Mathf.Min(result, Mathf.Lerp(y, Mathf.Min(y, surf - 0.22f), w));
             }
@@ -3261,15 +3472,35 @@ namespace KareraSpec
             for (int i = 1; i <= lastCp; i++)
             {
                 float s = Profile.Length * i / count;
+                // Nudge the checkpoint to the flattest sample within +-30 m so
+                // lines/gantries never straddle a hairpin apex (the old fixed
+                // fractions landed Malico's exactly on its tightest apex).
+                // Sprint finish at B stays exactly at Length.
+                bool isSprintFinish = Profile.IsSprint && i == lastCp;
+                if (!isSprintFinish)
+                {
+                    float bestS = s, bestC = float.MaxValue;
+                    for (float ds2 = -30f; ds2 <= 30f; ds2 += 2f)
+                    {
+                        float cand = Profile.Wrap(s + ds2);
+                        float ac = Mathf.Abs(Profile.FrameAt(cand).Curvature);
+                        if (ac < bestC) { bestC = ac; bestS = cand; }
+                    }
+                    s = bestS;
+                }
                 var f = Profile.FrameAt(s);
                 float yaw = f.HeadingRad * Mathf.Rad2Deg;
+                // Full road frame orientation (pitch from grade, roll from
+                // banking): a yaw-only flat cube floats/buries its ends by
+                // ~0.4 m where the checkpoint sits on banked asphalt.
+                var frameRot = Quaternion.LookRotation(f.Forward, Vector3.up + f.Right * f.BankSlope);
                 // Ground line across the road marking the checkpoint.
                 var line = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 line.name = $"Checkpoint{i}Line";
                 line.transform.SetParent(group.transform, false);
                 line.transform.position = f.Position + Vector3.up * 0.06f;
-                line.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-                line.transform.localScale = new Vector3(f.HalfWidth * 2f, 0.04f, 0.55f);
+                line.transform.rotation = frameRot;
+                line.transform.localScale = new Vector3(f.HalfWidth * 2.36f, 0.04f, 0.55f);
                 line.GetComponent<MeshRenderer>().sharedMaterial = lineMat;
                 var lc = line.GetComponent<Collider>(); if (lc != null) Destroy(lc);
                 // Poles (collidable, bounce off them realistically) with a flag
@@ -3301,7 +3532,7 @@ namespace KareraSpec
                 banner.name = $"Checkpoint{i}Banner";
                 banner.transform.SetParent(group.transform, false);
                 banner.transform.position = f.Position + Vector3.up * 4.15f;
-                banner.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                banner.transform.rotation = frameRot;
                 banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 8.6f, 0.55f, 0.18f);
                 banner.GetComponent<MeshRenderer>().sharedMaterial = bannerMat;
                 var bc = banner.GetComponent<Collider>(); if (bc != null) Destroy(bc);
@@ -3313,7 +3544,7 @@ namespace KareraSpec
                     var bflag = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     bflag.name = $"Checkpoint{i}Bunting";
                     bflag.transform.SetParent(group.transform, false);
-                    bflag.transform.position = f.Position + f.Right * off + Vector3.up * 3.55f;
+                    bflag.transform.position = f.Position + f.Right * off + Vector3.up * (3.55f - off * f.BankSlope);
                     float tilt = k % 2 == 0 ? 9f : -9f;
                     bflag.transform.rotation = Quaternion.Euler(0f, yaw, tilt);
                     bflag.transform.localScale = new Vector3(0.62f, 0.68f, 0.04f);
@@ -3341,6 +3572,7 @@ namespace KareraSpec
         {
             var f = Profile.FrameAt(0f);
             float yaw = f.HeadingRad * Mathf.Rad2Deg;
+            var frameRot = Quaternion.LookRotation(f.Forward, Vector3.up + f.Right * f.BankSlope);
             var black = Mat(new Color(0.08f, 0.08f, 0.08f));
             var white = Mat(Color.white);
             int cols = 8;
@@ -3351,21 +3583,43 @@ namespace KareraSpec
                     var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     cube.name = "StartLine";
                     cube.transform.SetParent(Root.transform, false);
-                    var p = f.Position + f.Right * (-f.HalfWidth + (c + 0.5f) * w) + f.ForwardXZ * ((r - 0.5f) * 1.1f);
-                    cube.transform.position = p + Vector3.up * 0.07f;
-                    cube.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                    float offC = -f.HalfWidth + (c + 0.5f) * w;
+                    var p = f.Position + f.Right * offC + f.ForwardXZ * ((r - 0.5f) * 1.1f);
+                    cube.transform.position = p + Vector3.up * (0.07f - offC * f.BankSlope);
+                    cube.transform.rotation = frameRot;
                     cube.transform.localScale = new Vector3(w * 0.96f, 0.05f, 1.05f);
                     cube.GetComponent<MeshRenderer>().sharedMaterial = (r + c) % 2 == 0 ? black : white;
                     var col = cube.GetComponent<Collider>(); if (col != null) Destroy(col);
                 }
-            // Gantry banner.
+            // Gantry banner. Posts are pushed clear of the asphalt on any arm
+            // (the start can sit near a bend whose inner leg runs close by).
             var postMat = Mat(new Color(0.25f, 0.26f, 0.28f));
             foreach (float side in new[] { -1f, 1f })
             {
                 var post = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 post.name = "GantryPost";
                 post.transform.SetParent(Root.transform, false);
-                post.transform.position = f.Position + f.Right * (side * (f.HalfWidth + 2.6f)) + Vector3.up * 2.6f;
+                var postPos = f.Position + f.Right * (side * (f.HalfWidth + 2.6f));
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    float bestD2 = float.MaxValue; int bestIdx = 0;
+                    for (int pi = 0; pi < Profile.Count; pi++)
+                    {
+                        var cp2 = Profile.Points[pi];
+                        float dx = postPos.x - cp2.x, dz = postPos.z - cp2.z;
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 < bestD2) { bestD2 = d2; bestIdx = pi; }
+                    }
+                    float need = Profile.HalfWidth[bestIdx] * 1.18f + 0.8f;
+                    float dist = Mathf.Sqrt(bestD2);
+                    if (dist >= need) break;
+                    var away = postPos - Profile.Points[bestIdx]; away.y = 0f;
+                    if (away.sqrMagnitude < 1e-4f) away = f.Right * side;
+                    postPos += away.normalized * (need - dist + 0.05f);
+                }
+                float postLat = Vector3.Dot(f.Right, postPos - f.Position);
+                float postY = TerrainHeightAt(f, postLat, 0f);
+                post.transform.position = new Vector3(postPos.x, postY + 2.6f, postPos.z);
                 post.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
                 post.transform.localScale = new Vector3(0.35f, 5.2f, 0.35f);
                 post.GetComponent<MeshRenderer>().sharedMaterial = postMat;
@@ -3375,7 +3629,7 @@ namespace KareraSpec
             banner.name = "GantryBanner";
             banner.transform.SetParent(Root.transform, false);
             banner.transform.position = f.Position + Vector3.up * 5.1f;
-            banner.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            banner.transform.rotation = frameRot;
             banner.transform.localScale = new Vector3(f.HalfWidth * 2f + 5.8f, 0.9f, 0.3f);
             banner.GetComponent<MeshRenderer>().sharedMaterial = Mat(pal.Accent());
             var bcol = banner.GetComponent<Collider>(); if (bcol != null) Destroy(bcol);

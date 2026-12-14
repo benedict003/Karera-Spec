@@ -46,26 +46,35 @@ namespace KareraSpec
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
-            // Corner speed from the tightest curvature in the next ~45 m.
-            float worst = 0f;
-            float curvAhead = 0f;
-            for (int k = 1; k <= 3; k++)
-            {
-                var fr = Track.FrameAt(Distance + 12f * k);
-                if (k == 1) curvAhead = fr.Curvature;
-                if (Mathf.Abs(fr.Curvature) > Mathf.Abs(worst)) worst = fr.Curvature;
-            }
             var here = Track.FrameAt(Distance);
-            float gripA = Mathf.Max(Def != null ? Def.grip : 1f, 0.5f) * 1.20f; // matches player tyre +20% mu
-            float cornerSpeed = Mathf.Abs(worst) > 0.001f
-                ? Mathf.Sqrt(gripA * 11f / Mathf.Abs(worst))
-                : float.MaxValue;
-            float top = (Def != null ? Def.topSpeed : 60f) * Skill;
-            float target = Mathf.Min(top, cornerSpeed);
-            target = Mathf.Max(target, 9f);
-
             float accel = Def != null ? Def.accel * 0.8f : 7f;
             float brake = (Def != null ? Def.brake : 24f) * 0.8f;
+            float gripA = Mathf.Max(Def != null ? Def.grip : 1f, 0.5f) * 1.20f; // matches player tyre +20% mu
+            float top = (Def != null ? Def.topSpeed : 60f) * Skill;
+
+            // Braking-aware target speed: scan the curvature profile ahead
+            // (every ~2 m out to braking distance + margin) and for each
+            // candidate corner require v^2 <= vCorner^2 + 2*brake*d. This
+            // replaces the old 3-sample/36 m check, which let bots arrive at
+            // junctions far too hot and then accelerate again mid-apex.
+            float target = top;
+            int ci = Mathf.RoundToInt(Track.Wrap(Distance) / Track.Ds);
+            float look = Mathf.Clamp(Speed * Speed / (2f * Mathf.Max(brake, 0.01f)) + 15f, 30f, 160f);
+            int stepsAhead = Mathf.Min(80, Mathf.CeilToInt(look / Track.Ds));
+            for (int k = 2; k <= stepsAhead; k += 2)
+            {
+                int idx = Track.IsSprint ? Mathf.Clamp(ci + k, 0, Track.Count - 1)
+                                         : ((ci + k) % Track.Count + Track.Count) % Track.Count;
+                float c = Track.Curvature[idx];
+                if (Mathf.Abs(c) < 0.001f) continue;
+                float vCorner = Mathf.Sqrt(gripA * 11f / Mathf.Abs(c));
+                float d = k * Track.Ds;
+                float vReq = Mathf.Sqrt(vCorner * vCorner + 2f * brake * d);
+                if (vReq < target) target = vReq;
+                if (Track.IsSprint && ci + k >= Track.Count - 1) break;
+            }
+            target = Mathf.Max(target, 4f);
+
             Speed = Speed < target
                 ? Mathf.Min(target, Speed + accel * dt)
                 : Mathf.Max(target, Speed - brake * dt);
@@ -75,11 +84,22 @@ namespace KareraSpec
             if (Track.IsSprint && Distance >= Track.Length) { Distance = Track.Length; Speed = 0f; }
 
             // Racing line: lean into the corner (curvature sign = inside), plus a slow weave for life.
+            // Curvature is read at a speed-dependent lookahead; the lean gain
+            // saturates near R~70 m (not the old binary R260) and lateral
+            // motion is rate-limited so the car is already settled at turn-in.
             float hw = here.HalfWidth;
-            float targetLane = Mathf.Clamp(curvAhead * 260f, -1f, 1f) * 0.5f * hw * Track.Def.aiLine
-                               + Mathf.Sin(Distance * 0.008f + _phase) * 1.1f;
+            float laneLook = Mathf.Clamp(Speed * 0.8f, 10f, 40f);
+            int li = Track.IsSprint ? Mathf.Clamp(ci + Mathf.RoundToInt(laneLook / Track.Ds), 0, Track.Count - 1)
+                                    : ((ci + Mathf.RoundToInt(laneLook / Track.Ds)) % Track.Count + Track.Count) % Track.Count;
+            float curvAhead = Track.Curvature[li];
+            float weaveAmp = 1.1f * (1f - Mathf.Clamp01(Mathf.Abs(curvAhead) * 30f) * 0.8f);
+            float targetLane = Mathf.Clamp(curvAhead * 70f, -1f, 1f) * 0.5f * hw * Track.Def.aiLine
+                               + Mathf.Sin(Distance * 0.008f + _phase) * weaveAmp;
             targetLane = Mathf.Clamp(targetLane, -hw * 0.72f, hw * 0.72f);
+            float laneBefore = Lane;
             Lane = Mathf.Lerp(Lane, targetLane, 1f - Mathf.Exp(-1.2f * dt));
+            float maxLatStep = 1.2f * dt;
+            Lane = laneBefore + Mathf.Clamp(Lane - laneBefore, -maxLatStep, maxLatStep);
 
             Place(dt);
         }
@@ -88,9 +108,19 @@ namespace KareraSpec
         {
             var fr = Track.FrameAt(Distance);
             Vector3 pos = fr.Position + fr.Right * Lane;
-            pos.y += 0.02f;
+            // Sit on the banked surface at this lane offset, roll with the
+            // superelevation, and yaw along the offset path tangent (sampled
+            // one wheelbase either side) instead of the centreline heading.
+            pos.y += 0.02f - Lane * fr.BankSlope;
+            var frA = Track.FrameAt(Distance - _wheelbase * 0.5f);
+            var frB = Track.FrameAt(Distance + _wheelbase * 0.5f);
+            var pA = frA.Position + frA.Right * Lane; pA.y -= Lane * frA.BankSlope;
+            var pB = frB.Position + frB.Right * Lane; pB.y -= Lane * frB.BankSlope;
+            Vector3 fwd = pB - pA;
+            if (fwd.sqrMagnitude < 1e-4f) fwd = fr.Forward;
+            var surfUp = Vector3.up + fr.Right * fr.BankSlope;
             Built.Root.transform.position = pos;
-            Built.Root.transform.rotation = Quaternion.LookRotation(fr.Forward, Vector3.up);
+            Built.Root.transform.rotation = Quaternion.LookRotation(fwd, surfUp);
 
             if (dt > 0f && Built.WheelRadius > 0.01f)
                 _spinDeg += Speed / Built.WheelRadius * Mathf.Rad2Deg * dt;

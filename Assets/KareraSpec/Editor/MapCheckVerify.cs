@@ -32,22 +32,23 @@ namespace KareraSpec.Editor
             catch (Exception e) { Check(name, false, $"unexpected {e.GetType().Name}: {e.Message}"); }
         }
 
-        // Malico POIs digitized from the reference pic (px coords, 1205x830).
-        static readonly (string name, float px, float py)[] MalicoPois =
+        // Malico POIs in game-frame world coords, from the swarm's verification
+        // against real OSM/Google positions (endpoint-anchored fit of the real
+        // N114 segment). The old screenshot-pixel expectations are obsolete:
+        // the corrected road legitimately moved up to ~170 m from them.
+        // Hingi Falls / Jhenfer / Sang-Atan / Cristina's could not be located
+        // on any map or web source, so they are not asserted here.
+        static readonly (string name, float wx, float wz)[] MalicoPois =
         {
-            ("CorlandiaFarm_A", 1150f, 330f),
-            ("HingiFalls", 1060f, 240f),
-            ("MalicoRockView", 825f, 220f),
-            ("MalicoViewpointInn", 640f, 375f),
-            ("CupOfStories_summit", 650f, 425f),
-            ("MalicoWaterfalls", 740f, 645f),
-            ("JhenferView", 590f, 700f),
-            ("SangAtanCafe", 395f, 695f),
-            ("CristinasGarden", 300f, 650f),
-            ("TamangDiKalit_B", 205f, 765f),
+            ("CorlandiaFarm_A", 856f, 144f),
+            ("MalicoRockView", 528f, 179f),
+            ("MalicoViewpoint", 370f, 253f),
+            ("CupOfStories", 91f, -105f),
+            ("MalicoWaterfalls", 224f, -368f),
+            ("TamangDiKalit", -698f, -592f),
         };
 
-        static Vector2 MalicoPxToWorld(float px, float py) => new Vector2((px - 600f) * 1.6f, -(py - 415f) * 1.6f);
+        static Vector2 MalicoPxToWorld(float px, float py) => new Vector2((px - 600f) * 1.6f, -(py - 415f) * 1.6f); // legacy: Corlandia start check only
 
         static void TestTrack(string id)
         {
@@ -142,8 +143,7 @@ namespace KareraSpec.Editor
                     float worst = 0f; string worstName = "";
                     foreach (var poi in MalicoPois)
                     {
-                        var w = MalicoPxToWorld(poi.px, poi.py);
-                        float d = NearestDist(new Vector3(w.x, 0f, w.y));
+                        float d = NearestDist(new Vector3(poi.wx, 0f, poi.wz));
                         if (d > worst) { worst = d; worstName = poi.name; }
                     }
                     // Start line sits at Corlandia (profile s=0 = first point).
