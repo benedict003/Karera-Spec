@@ -17,11 +17,11 @@ namespace KareraSpec
     {
         public GameManager Manager;
 
-        static readonly Color PanelDark = new Color(0.06f, 0.07f, 0.10f, 0.90f);
-        static readonly Color PanelMid = new Color(0.13f, 0.15f, 0.19f, 1f);
-        static readonly Color Accent = new Color(0.95f, 0.45f, 0.14f);
+        static readonly Color PanelDark = new Color(0.08f, 0.05f, 0.03f, 0.95f);
+        static readonly Color PanelMid = new Color(0.12f, 0.08f, 0.04f, 0.95f);
+        static readonly Color Accent = new Color(1f, 0.55f, 0.12f);
         static readonly Color Txt = Color.white;
-        static readonly Color TxtDim = new Color(0.72f, 0.75f, 0.8f);
+        static readonly Color TxtDim = new Color(0.65f, 0.7f, 0.8f);
 
         static readonly (string hex, string label)[] Paints =
         {
