@@ -15,6 +15,7 @@ namespace KareraSpec.Editor
         {
             Debug.Log("VERIFYALL START map/scene suite");
             MapCheckVerify.RunAll();
+            RoadGroundAudit.RunAll();
             HorizonVerify.RunAll();
             LightingVerify.RunAll();
             MinimapVerify.RunAll();

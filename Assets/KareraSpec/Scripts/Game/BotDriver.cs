@@ -10,6 +10,7 @@ namespace KareraSpec
     public class BotDriver : MonoBehaviour
     {
         public TrackProfile Track;
+        public TrackBuilder Builder; // set by GameManager; Full Map lifted-surface query
         public BuiltCar Built;
         public CarDef Def;
         public string DriverName;
@@ -95,7 +96,7 @@ namespace KareraSpec
             float weaveAmp = 1.1f * (1f - Mathf.Clamp01(Mathf.Abs(curvAhead) * 30f) * 0.8f);
             float targetLane = Mathf.Clamp(curvAhead * 70f, -1f, 1f) * 0.5f * hw * Track.Def.aiLine
                                + Mathf.Sin(Distance * 0.008f + _phase) * weaveAmp;
-            targetLane = Mathf.Clamp(targetLane, -hw * 0.72f, hw * 0.72f);
+            targetLane = Mathf.Clamp(targetLane, -hw * 0.60f, hw * 0.60f); // centre offset: + car half-width (~0.9 m) must stay on the asphalt (was 0.72: tyres off-edge on narrow roads)
             float laneBefore = Lane;
             Lane = Mathf.Lerp(Lane, targetLane, 1f - Mathf.Exp(-1.2f * dt));
             float maxLatStep = 1.2f * dt;
@@ -112,6 +113,11 @@ namespace KareraSpec
             // superelevation, and yaw along the offset path tangent (sampled
             // one wheelbase either side) instead of the centreline heading.
             pos.y += 0.02f - Lane * fr.BankSlope;
+            // Full Map: ride the LIFTED road mesh, not the bare profile Y
+            // (bots have no physics; an unlifted profile sinks them visibly
+            // into the road wherever the terrain lift fires).
+            if (Builder != null && Builder.IsFullMapTrack)
+                pos.y = Builder.FullMapLiftedY(pos.x, pos.z, pos.y);
             var frA = Track.FrameAt(Distance - _wheelbase * 0.5f);
             var frB = Track.FrameAt(Distance + _wheelbase * 0.5f);
             var pA = frA.Position + frA.Right * Lane; pA.y -= Lane * frA.BankSlope;

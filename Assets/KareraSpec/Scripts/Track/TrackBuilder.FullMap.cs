@@ -429,6 +429,12 @@ namespace KareraSpec
             if (ol < 1e-4f) return;
             ox /= ol; oz /= ol;
             float ta = FmHeightAt(ax, az), tb = FmHeightAt(bx, bz);
+            // Skirt tops must meet the LIFTED road edge the renderer draws:
+            // lift both ends to the same bilinear reference the road lift
+            // uses (_fmReady is not set yet during bucketing, so FmHeightAt
+            // is the tile DEM directly) instead of the source Y.
+            ay = Mathf.Max(ay, ta + 0.18f);
+            by = Mathf.Max(by, tb + 0.18f);
             float drop = Mathf.Max(0.35f, Mathf.Max(ay - ta, by - tb));
             float run = Mathf.Clamp(drop * 1.15f + 0.25f, 0.4f, 15f);
             float a2x = ax + ox * run, a2z = az + oz * run;
@@ -811,7 +817,10 @@ namespace KareraSpec
             {
                 // Mid-far landscape keeps roads, water, towns and sparse proxies
                 // visible out to 2.8 km so nothing pops out inside the fog.
+                // Skirts included: without them LOD2 roads floated as bare
+                // ribbons above the coarse grid on hillsides.
                 AddFmOverlay(d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, 2);
@@ -878,6 +887,27 @@ namespace KareraSpec
             return go;
         }
 
+        // Road lift reference: inside the cell use its rendered grid (so the
+        // road always sits above the terrain mesh being drawn); outside it
+        // (triangles bucketed by centroid can spill into neighbours) use the
+        // bilinear DEM instead of the grid's clamped edge height, which
+        // could be metres off at cell borders.
+        float FmRoadLiftY(Vector3 p, float[] gh, int n, float invX, float invZ, float x0, float z0, float spanX, float spanZ)
+        {
+            float refY;
+            if (p.x >= x0 && p.x <= x0 + spanX && p.z >= z0 && p.z <= z0 + spanZ)
+                refY = FmGridHeight(gh, n, (p.x - x0) * invX, (p.z - z0) * invZ);
+            else
+                refY = FmHeightAt(p.x, p.z);
+            return Mathf.Max(p.y, refY + 0.18f);
+        }
+
+        // LOD-invariant lifted road height for profile-anchored dressing
+        // (dashes, start strips, bots, respawns): binary road Y lifted to
+        // just above the bilinear DEM, matching the mesh lift closely.
+        public float FullMapLiftedY(float x, float z, float srcY)
+            => _fmReady ? Mathf.Max(srcY, FmHeightAt(x, z) + 0.18f) : srcY;
+
         // layer: 0 road top, 1 water, 2 parks, 3 trails, 4 road skirt
         void AddFmOverlay(List<float> src, int layer, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
             List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
@@ -895,35 +925,16 @@ namespace KareraSpec
                 default: c = FmCol(0.050f, 0.082f, 0.036f); drape = false; break; // grassy embankment
             }
             float invX = n / spanX, invZ = n / spanZ;
-            int count = src.Count;
-            for (int i = 0; i + 8 < count; i += 9)
+            float splitLen = Mathf.Max(spanX / Mathf.Max(n, 1), spanZ / Mathf.Max(n, 1)) * 1.5f;
+
+            void EmitTri(Vector3 q0, Vector3 q1, Vector3 q2)
             {
-                Vector3 p0 = new Vector3(src[i], src[i + 1], src[i + 2]);
-                Vector3 p1 = new Vector3(src[i + 3], src[i + 4], src[i + 5]);
-                Vector3 p2 = new Vector3(src[i + 6], src[i + 7], src[i + 8]);
-                if (layer == 4)
-                {
-                    // Skirt/collider-less: keep original top & bottom heights (already below terrain).
-                }
-                else if (layer == 0)
-                {
-                    // Keep the true smooth road grade where above terrain, lift only if buried.
-                    p0.y = Mathf.Max(p0.y, FmGridHeight(gh, n, (p0.x - x0) * invX, (p0.z - z0) * invZ) + 0.18f);
-                    p1.y = Mathf.Max(p1.y, FmGridHeight(gh, n, (p1.x - x0) * invX, (p1.z - z0) * invZ) + 0.18f);
-                    p2.y = Mathf.Max(p2.y, FmGridHeight(gh, n, (p2.x - x0) * invX, (p2.z - z0) * invZ) + 0.18f);
-                }
-                else if (drape)
-                {
-                    p0.y = FmGridHeight(gh, n, (p0.x - x0) * invX, (p0.z - z0) * invZ) + 0.16f;
-                    p1.y = FmGridHeight(gh, n, (p1.x - x0) * invX, (p1.z - z0) * invZ) + 0.16f;
-                    p2.y = FmGridHeight(gh, n, (p2.x - x0) * invX, (p2.z - z0) * invZ) + 0.16f;
-                }
                 Vector3 nn = layer == 4
-                    ? Vector3.Cross(p1 - p0, p2 - p0).normalized
+                    ? Vector3.Cross(q1 - q0, q2 - q0).normalized
                     : Vector3.up;
                 if (nn.sqrMagnitude < 0.01f) nn = Vector3.up;
                 int b = v.Count;
-                v.Add(p0); v.Add(p1); v.Add(p2);
+                v.Add(q0); v.Add(q1); v.Add(q2);
                 nrm.Add(nn); nrm.Add(nn); nrm.Add(nn);
                 col.Add(c); col.Add(c); col.Add(c);
                 // Source 3MF top faces use z-up CCW; mapping to Unity (x, z_up -> y, y_local -> z)
@@ -932,9 +943,66 @@ namespace KareraSpec
                 if (collectCollider && colV != null)
                 {
                     int cb = colV.Count;
-                    colV.Add(p0); colV.Add(p1); colV.Add(p2);
+                    colV.Add(q0); colV.Add(q1); colV.Add(q2);
                     colT.Add(cb); colT.Add(cb + 2); colT.Add(cb + 1);
                 }
+            }
+
+            // Long road triangles (source ribbons run to 100s of metres on
+            // straights) are subdivided toward the terrain grid spacing and
+            // each new vertex lifted - otherwise a terrain grid node inside
+            // a big triangle can poke through the road interior even though
+            // all three corners sit above the grid.
+            void EmitRoad(Vector3 q0, Vector3 q1, Vector3 q2, int depth)
+            {
+                if (depth < 3 && v.Count < 90000)
+                {
+                    float e01 = (q0.x - q1.x) * (q0.x - q1.x) + (q0.z - q1.z) * (q0.z - q1.z);
+                    float e12 = (q1.x - q2.x) * (q1.x - q2.x) + (q1.z - q2.z) * (q1.z - q2.z);
+                    float e20 = (q2.x - q0.x) * (q2.x - q0.x) + (q2.z - q0.z) * (q2.z - q0.z);
+                    if (Mathf.Max(e01, Mathf.Max(e12, e20)) > splitLen * splitLen)
+                    {
+                        Vector3 m01 = (q0 + q1) * 0.5f, m12 = (q1 + q2) * 0.5f, m20 = (q2 + q0) * 0.5f;
+                        m01.y = FmRoadLiftY(m01, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                        m12.y = FmRoadLiftY(m12, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                        m20.y = FmRoadLiftY(m20, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                        EmitRoad(q0, m01, m20, depth + 1);
+                        EmitRoad(m01, q1, m12, depth + 1);
+                        EmitRoad(m20, m12, q2, depth + 1);
+                        EmitRoad(m01, m12, m20, depth + 1);
+                        return;
+                    }
+                }
+                EmitTri(q0, q1, q2);
+            }
+
+            int count = src.Count;
+            for (int i = 0; i + 8 < count; i += 9)
+            {
+                Vector3 p0 = new Vector3(src[i], src[i + 1], src[i + 2]);
+                Vector3 p1 = new Vector3(src[i + 3], src[i + 4], src[i + 5]);
+                Vector3 p2 = new Vector3(src[i + 6], src[i + 7], src[i + 8]);
+                if (layer == 4)
+                {
+                    // Skirt/collider-less: keep original top & bottom heights (tops are
+                    // pre-lifted to the bilinear reference in BucketRoadSkirts).
+                }
+                else if (layer == 0)
+                {
+                    // Keep the true smooth road grade where above terrain, lift only if buried.
+                    p0.y = FmRoadLiftY(p0, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    p1.y = FmRoadLiftY(p1, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    p2.y = FmRoadLiftY(p2, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    EmitRoad(p0, p1, p2, 0);
+                    continue;
+                }
+                else if (drape)
+                {
+                    p0.y = FmGridHeight(gh, n, (p0.x - x0) * invX, (p0.z - z0) * invZ) + 0.16f;
+                    p1.y = FmGridHeight(gh, n, (p1.x - x0) * invX, (p1.z - z0) * invZ) + 0.16f;
+                    p2.y = FmGridHeight(gh, n, (p2.x - x0) * invX, (p2.z - z0) * invZ) + 0.16f;
+                }
+                EmitTri(p0, p1, p2);
             }
         }
 
@@ -1208,10 +1276,16 @@ namespace KareraSpec
                     {
                         float l0 = -hw + (2f * hw) * c / NC, l1 = -hw + (2f * hw) * (c + 1) / NC;
                         float s0 = -len * 0.5f + len * r / NR, s1 = -len * 0.5f + len * (r + 1) / NR;
-                        Vector3 p0 = f.Position + right * l0 + fwd * s0 + Vector3.up * 0.20f;
-                        Vector3 p1 = f.Position + right * l1 + fwd * s0 + Vector3.up * 0.20f;
-                        Vector3 p2 = f.Position + right * l1 + fwd * s1 + Vector3.up * 0.20f;
-                        Vector3 p3 = f.Position + right * l0 + fwd * s1 + Vector3.up * 0.20f;
+                        Vector3 p0 = f.Position + right * l0 + fwd * s0;
+                        Vector3 p1 = f.Position + right * l1 + fwd * s0;
+                        Vector3 p2 = f.Position + right * l1 + fwd * s1;
+                        Vector3 p3 = f.Position + right * l0 + fwd * s1;
+                        // On the lifted road surface, like the dashes (see
+                        // BuildFullMapRoadLines), not the bare profile Y.
+                        p0.y = FullMapLiftedY(p0.x, p0.z, f.Position.y) + 0.20f;
+                        p1.y = FullMapLiftedY(p1.x, p1.z, f.Position.y) + 0.20f;
+                        p2.y = FullMapLiftedY(p2.x, p2.z, f.Position.y) + 0.20f;
+                        p3.y = FullMapLiftedY(p3.x, p3.z, f.Position.y) + 0.20f;
                         Color32 col = ((r + c) & 1) == 0 ? light : dark;
                         int b = verts.Count;
                         verts.Add(p0); verts.Add(p1); verts.Add(p2); verts.Add(p3);
@@ -1263,10 +1337,16 @@ namespace KareraSpec
                 var f1 = Profile.FrameAt(s + dash);
                 Vector3 right = f0.Right;
                 Vector3 up = Vector3.up;
-                Vector3 p0 = f0.Position - right * halfW + up * 0.19f;
-                Vector3 p1 = f0.Position + right * halfW + up * 0.19f;
-                Vector3 p2 = f1.Position + right * halfW + up * 0.19f;
-                Vector3 p3 = f1.Position - right * halfW + up * 0.19f;
+                Vector3 p0 = f0.Position - right * halfW;
+                Vector3 p1 = f0.Position + right * halfW;
+                Vector3 p2 = f1.Position + right * halfW;
+                Vector3 p3 = f1.Position - right * halfW;
+                // Sit on the LIFTED road surface (the bare profile Y can be
+                // buried where the mesh lift fires): per-corner bilinear lift.
+                p0.y = FullMapLiftedY(p0.x, p0.z, f0.Position.y) + 0.19f;
+                p1.y = FullMapLiftedY(p1.x, p1.z, f0.Position.y) + 0.19f;
+                p2.y = FullMapLiftedY(p2.x, p2.z, f1.Position.y) + 0.19f;
+                p3.y = FullMapLiftedY(p3.x, p3.z, f1.Position.y) + 0.19f;
                 int b = verts.Count;
                 verts.Add(p0); verts.Add(p1); verts.Add(p2); verts.Add(p3);
                 for (int k = 0; k < 4; k++) { norms.Add(up); cols.Add(lineCol); }
@@ -1476,6 +1556,10 @@ namespace KareraSpec
             bestFwd.Normalize();
             if (preferredForward.sqrMagnitude > 0.01f && Vector3.Dot(bestFwd, preferredForward) < 0f) bestFwd = -bestFwd;
             pos = bestPos;
+            // Spawn on the LIFTED surface the collider draws, not the raw
+            // source-centroid Y (which can sit metres under the mesh where
+            // the terrain lift fires).
+            pos.y = FullMapLiftedY(pos.x, pos.z, pos.y);
             forward = bestFwd;
             return true;
         }

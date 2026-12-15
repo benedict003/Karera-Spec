@@ -174,6 +174,34 @@ namespace KareraSpec
             var segCut = new List<bool>();
             {
                 float Rt = prof.IsSprint ? 13f : 14f;
+                // Signed turns (deg) at the raw control points, for the arc
+                // exemption below: a point that turns moderately (40-50 deg)
+                // on a short leg while a neighbour turns the same way is a
+                // SAMPLE along a real bend (Malico GLB stations on R13-19 m
+                // hairpins), not an isolated corner - cutting it with an
+                // Rt tangent arc deletes measured centreline by 2-4 m.
+                // Sharp (>50 deg) coarse samples still round: skipping those
+                // let the spline pinch to R4.4 m (measured 2026-12-15), so
+                // the exemption is deliberately narrow.
+                var rawTurn = new float[n];
+                for (int i = 0; i < n; i++)
+                {
+                    int pv = prof.IsSprint ? Mathf.Max(i - 1, 0) : (i - 1 + n) % n;
+                    int nx = prof.IsSprint ? Mathf.Min(i + 1, n - 1) : (i + 1) % n;
+                    if (pv == i || nx == i) continue;
+                    Vector3 din0 = cp[i] - cp[pv], dout0 = cp[nx] - cp[i];
+                    float li = din0.magnitude, lo = dout0.magnitude;
+                    if (li < 1e-4f || lo < 1e-4f) continue;
+                    float cosA0 = Mathf.Clamp(Vector3.Dot(din0, dout0) / (li * lo), -1f, 1f);
+                    float phi0 = Mathf.Acos(cosA0) * Mathf.Rad2Deg;
+                    float crossY = din0.z * dout0.x - din0.x * dout0.z;
+                    rawTurn[i] = crossY >= 0f ? phi0 : -phi0;
+                }
+                bool SameSenseTurn(int j, float sign, float thresh)
+                {
+                    float t = rawTurn[j];
+                    return Mathf.Abs(t) > thresh && Mathf.Sign(t) == sign;
+                }
                 var cc = new List<Vector3>(n);
                 var cw = new List<float>(n);
                 for (int i = 0; i < n; i++)
@@ -192,7 +220,11 @@ namespace KareraSpec
                         {
                             float cosA = Mathf.Clamp(Vector3.Dot(din, dout) / (lenIn * lenOut), -1f, 1f);
                             float phi = Mathf.Acos(cosA); // turn angle
-                            if (phi > 40f * Mathf.Deg2Rad)
+                            float phiDeg = phi * Mathf.Rad2Deg;
+                            float signI = Mathf.Sign(rawTurn[i]);
+                            bool arcSample = phiDeg <= 50f && lenIn <= 25f && lenOut <= 25f
+                                && (SameSenseTurn(prev, signI, 35f) || SameSenseTurn(next, signI, 35f));
+                            if (phi > 40f * Mathf.Deg2Rad && !arcSample)
                             {
                                 // Equal tangent lengths both sides (a true tangent
                                 // arc). A bare Pin->Pout chord makes the spline
@@ -282,6 +314,22 @@ namespace KareraSpec
             // (Loop tracks: never — their points are exact OSM nodes.)
             if (prof.IsSprint && def.smoothPasses > 4)
             {
+                // Arc-aware Chaikin: where the polyline itself turns sharply
+                // (>35 deg at the far vertex) the source point is a sampled
+                // point ON a real bend (Malico hairpins - GLB stations every
+                // ~21 m on R13-19 m arcs) and must survive verbatim; cutting
+                // quarter-points there pulls the centreline ~0.5-1.6 m inside
+                // the measured road. Straights/gentle curves still get the
+                // quarter-point smoothing.
+                var chaikinTurn = new float[cp.Length];
+                for (int i = 1; i < cp.Length - 1; i++)
+                {
+                    Vector3 din = cp[i] - cp[i - 1], dout = cp[i + 1] - cp[i];
+                    float li = din.magnitude, lo = dout.magnitude;
+                    if (li < 1e-4f || lo < 1e-4f) continue;
+                    float cosA = Mathf.Clamp(Vector3.Dot(din, dout) / (li * lo), -1f, 1f);
+                    chaikinTurn[i] = Mathf.Acos(cosA) * Mathf.Rad2Deg;
+                }
                 int cuts = 1;
                 for (int c = 0; c < cuts; c++)
                 {
@@ -290,6 +338,11 @@ namespace KareraSpec
                     nc.Add(cp[0]); nw.Add(cpw[0]);
                     for (int i = 0; i < cp.Length - 1; i++)
                     {
+                        if (chaikinTurn[i + 1] > 35f)
+                        {
+                            nc.Add(cp[i + 1]); nw.Add(cpw[i + 1]);
+                            continue;
+                        }
                         nc.Add(cp[i] * 0.75f + cp[i + 1] * 0.25f);
                         nw.Add(cpw[i] * 0.75f + cpw[i + 1] * 0.25f);
                         nc.Add(cp[i] * 0.25f + cp[i + 1] * 0.75f);
@@ -384,6 +437,11 @@ namespace KareraSpec
                 if (i >= count) return Mathf.Min(2 * (count - 1) - i, count - 1);
                 return i;
             }
+            // NOTE: capping this at the commented 4 passes (tried
+            // 2026-12-15) improved centreline deviation ~0.4 m but let the
+            // spline pinch at coarse-sampled hairpins (Malico min radius
+            // 7.0 -> 5.3 m): the extra passes are load-bearing pinch
+            // protection at 21 m GLB sampling. Keep the data values.
             int smoothPasses = def.smoothPasses > 0 ? def.smoothPasses : 4;
             for (int pass = 0; pass < smoothPasses; pass++)
             {
@@ -1272,10 +1330,14 @@ namespace KareraSpec
                     for (int x = 0; x < _baseNX; x++)
                     {
                         int idx = z * _baseNX + x;
-                        // Fade in beyond 26 m from the centreline so no nearby
-                        // grid node picks up crag detail near the road bench or
-                        // the climbable return slope band.
-                        float mask = SmoothStepEdge(26f, 60f, _baseNear[idx]);
+                        // Fade in only beyond the terrain ribbon's maximum
+                        // reach from the centreline (edge ~8.5 m + 34 m ≈
+                        // 42.5 m): crags under the ribbon made its 2 m-station
+                        // chords diverge from the 10-16 m grid triangles by
+                        // more than the 0.9 m outer tuck could bury (seam
+                        // hover up to ~0.7 m, mesh-measured). Beyond the
+                        // ribbon the grid IS the surface, so crags are safe.
+                        float mask = SmoothStepEdge(44f, 80f, _baseNear[idx]);
                         if (mask <= 0.0001f) continue;
                         float wx = _baseOrigin.x + x * _baseCell;
                         float ridge = RidgedFbm(wx * 0.0135f + 7.3f, wz * 0.0135f - 2.9f, 3); // sharp crests
@@ -1460,6 +1522,12 @@ namespace KareraSpec
             {
                 var (smp, _) = NearestSample(wp, 5);
                 float latOff = Vector3.Dot(smp.frame.Right, wp - smp.frame.Position);
+                // Far from the playable road TerrainHeightAt would answer for
+                // the perpendicular FOOT on the frame line, not for wp (the
+                // foot can be 100s of m away along the road in open country,
+                // metres off in height). Beyond the ribbon reach the correct
+                // surface is the shared ground field at wp itself.
+                if (Mathf.Abs(latOff) > 40f) return BaseGroundY(wp);
                 return TerrainHeightAt(smp.frame, latOff, smp.s);
             }
 
@@ -1987,6 +2055,7 @@ namespace KareraSpec
             {
                 var (smp, _) = Nearest(wp, 5);
                 float latOff = Vector3.Dot(smp.frame.Right, wp - smp.frame.Position);
+                if (Mathf.Abs(latOff) > 40f) return BaseGroundY(wp); // far-field: see GroundYAt
                 return TerrainHeightAt(smp.frame, latOff, smp.s);
             }
             int placed = 0;
@@ -2169,6 +2238,7 @@ namespace KareraSpec
                         float cs = bestI * Profile.Ds;
                         var f = Profile.FrameAt(cs);
                         float latOff = Vector3.Dot(f.Right, wp - f.Position);
+                        if (Mathf.Abs(latOff) > 40f) return BaseGroundY(wp); // far-field: see GroundYAt
                         return TerrainHeightAt(f, latOff, cs);
                     }
                     foreach (var road in data.roads)
@@ -3553,7 +3623,12 @@ namespace KareraSpec
             group.transform.SetParent(Root.transform, false);
             _sceneryRoadPts.Clear();
             var mat = RoadMaterial(pal);
-            void RibbonWorld(string name, List<Vector3> centres, float halfW)
+            // edgeYAt (optional): per-edge ground height sampler. With it each
+            // ribbon EDGE vertex drapes to the ground at its own XZ instead of
+            // inheriting the centre height flat across the road - on a cross
+            // slope a flat ribbon floats one edge and buries the other by
+            // slope*halfWidth (measured up to metres on the side streets).
+            void RibbonWorld(string name, List<Vector3> centres, float halfW, Func<Vector3, float> edgeYAt = null)
             {
                 if (centres.Count < 2) return;
                 // Remember side-street centreline points so mountain rocks keep
@@ -3572,8 +3647,11 @@ namespace KareraSpec
                     Vector3 perp = new Vector3(-dir.z, 0f, dir.x);
                     if (i > 0) dist += Vector3.Distance(centres[i - 1], centres[i]);
                     float vv = dist / 12f;
-                    v.Add(centres[i] - perp * halfW);
-                    v.Add(centres[i] + perp * halfW);
+                    Vector3 eL = centres[i] - perp * halfW;
+                    Vector3 eR = centres[i] + perp * halfW;
+                    if (edgeYAt != null) { eL.y = edgeYAt(eL); eR.y = edgeYAt(eR); }
+                    v.Add(eL);
+                    v.Add(eR);
                     uv.Add(new Vector2(0f, vv));
                     uv.Add(new Vector2(1f, vv));
                     if (i > 0)
@@ -3626,6 +3704,7 @@ namespace KareraSpec
                         float cs = bestI * Profile.Ds;
                         var f = Profile.FrameAt(cs);
                         float latOff = Vector3.Dot(f.Right, wp - f.Position);
+                        if (Mathf.Abs(latOff) > 40f) return BaseGroundY(wp) + 0.015f; // far-field: see GroundYAt
                         return TerrainHeightAt(f, latOff, cs) + 0.015f;
                     }
                     foreach (var road in data.roads)
@@ -3657,7 +3736,7 @@ namespace KareraSpec
                         }
                         if (centres.Count >= 2)
                         {
-                            RibbonWorld("SceneryRoad", centres, Mathf.Max(road.width, 2f) * 0.5f);
+                            RibbonWorld("SceneryRoad", centres, Mathf.Max(road.width, 2f) * 0.5f, wp => GroundY(wp));
                             built++;
                             for (int i = 1; i < centres.Count; i++) totalLen += Vector3.Distance(centres[i - 1], centres[i]);
                         }
@@ -3793,6 +3872,13 @@ namespace KareraSpec
             {
                 y = BenchWallY(edgeY, farY, d, _cutSlope, _fillSlope, _cutWallWide);
                 y = Mathf.Lerp(y, farY, smooth);
+                // The ground grid releases its cut cone at 3-16 m while the
+                // ribbon cone-clamps over the full reach, so uphill the grid
+                // could sit ~2 m ABOVE the ribbon mid-band (grid poking
+                // through the shoulder). Never let the ribbon fall below
+                // the far grid: ride 3 cm over it mid-band, converging at
+                // the outer edge (smooth=1 already equals farY there).
+                if (y < farY) y = farY + 0.03f * (1f - smooth);
             }
             else
             {
@@ -3814,7 +3900,7 @@ namespace KareraSpec
             var fEnd = Profile.FrameAt(sEnd);
             float fsEnd = FarScale(fEnd.Curvature);
             float reach = 34f * fsEnd;
-            float[] extras = { 34f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f };
+            float[] extras = { 34f, 29f, 24f, 16f, 10f, 6f, 3f, 2f, 1.2f, 0f }; // 29: halve outer-band chord error vs grid; 2: resolve the bench kink at BenchShoulder=2
             float dirSign = forward ? 1f : -1f;
             var verts = new List<Vector3>();
             var cols = new List<Color>();
@@ -3841,6 +3927,10 @@ namespace KareraSpec
                 float edge = cf.HalfWidth * 1.18f;
                 float dB = Mathf.Max(0f, Mathf.Abs(signedOff) - edge);
                 p.y -= 0.06f * (1f - Mathf.Clamp01(dB / 2.5f));
+                // Same outer tuck as the main ribbon (see BuildTerrain TP):
+                // bury the last 10 m of reach under the far-ground grid.
+                float tuckT = Mathf.Clamp01((dB - (reach - 10f)) / 10f);
+                if (tuckT > 0f) p.y -= 0.9f * tuckT * tuckT * (3f - 2f * tuckT);
                 return p;
             }
             Color ColAt(TrackFrame cf, float signedOff, float sLabel, float edge)
@@ -4505,7 +4595,7 @@ namespace KareraSpec
         // Ribbon reach scale by curvature: on tight bends the far terrain
         // columns would fan across the neighbouring leg/road if they kept
         // full width, so the falloff compresses toward the road there.
-        static float FarScale(float curv)
+        public static float FarScale(float curv) // public for the editor road/ground audit
         {
             float c = Mathf.Clamp01((Mathf.Abs(curv) - 0.004f) / 0.022f);
             // Never compress below 70% reach (~24 m): the bench needs room to
@@ -4558,6 +4648,13 @@ namespace KareraSpec
                 // berm-and-cliff right beside the road.
                 y = BenchWallY(edgeY, farY, d, _cutSlope, _fillSlope, _cutWallWide);
                 y = Mathf.Lerp(y, farY, smooth);
+                // The ground grid releases its cut cone at 3-16 m while the
+                // ribbon cone-clamps over the full reach, so uphill the grid
+                // could sit ~2 m ABOVE the ribbon mid-band (grid poking
+                // through the shoulder). Never let the ribbon fall below
+                // the far grid: ride 3 cm over it mid-band, converging at
+                // the outer edge (smooth=1 already equals farY there).
+                if (y < farY) y = farY + 0.03f * (1f - smooth);
             }
             else
             {
@@ -4629,7 +4726,7 @@ namespace KareraSpec
             if (_terrainCol == null || Profile == null) return;
             var groundCol = GroundPlane != null ? GroundPlane.GetComponent<Collider>() : null;
             var groups = new[] { "Props", "PhilippineTrees", "VillageHouses", "TownBuildings",
-                "ParkedVehicles", "StreetProps", "BananaPlants", "GasStations" };
+                "ParkedVehicles", "StreetProps", "BananaPlants", "GasStations", "Landmarks", "Checkpoints" };
             int moved = 0;
             float maxDrop = 0f;
             string worst = "";
@@ -4665,7 +4762,7 @@ namespace KareraSpec
                     }
                     if (!found) continue;
                     float drop = p.y - surf;
-                    if (drop < 0.45f || drop > 12f) continue; // touching/sunk or suspicious: leave
+                    if (drop < 0.15f || drop > 12f) continue; // touching/sunk or suspicious: leave (0.15: analytic-vs-mesh chord residuals of 0.15-0.45 m read as floating)
                     ch.position = new Vector3(p.x, surf + 0.02f, p.z);
                     moved++;
                     if (drop > maxDrop) { maxDrop = drop; worst = $"{gname}/{ch.name} at ({p.x:F0},{p.z:F0}) dropped {drop:F1}m"; }
@@ -4708,7 +4805,7 @@ namespace KareraSpec
                 float lat = Mathf.Clamp(Vector3.Dot(right, world - cp), -Profile.HalfWidth[idx], Profile.HalfWidth[idx]);
                 float bank = Profile.Bank != null ? Profile.Bank[idx] : Mathf.Clamp(Profile.Curvature[idx] * 2f, -0.08f, 0.08f);
                 float surf = cp.y - lat * bank;
-                result = Mathf.Min(result, Mathf.Lerp(y, Mathf.Min(y, surf - 0.10f), w));
+                result = Mathf.Min(result, Mathf.Lerp(y, Mathf.Min(y, surf - 0.30f), w)); // matches the ground grid's minSurf-0.35 target (was -0.10: a ~0.25 m step where ribbon converges to grid on switchbacks)
             }
             return result;
         }
@@ -4794,7 +4891,7 @@ namespace KareraSpec
             // two meshes overlap and no crack can open at the seam; the asphalt
             // ends at 1.0 and the kerb covers 1.0..1.18, so this never touches
             // the driving surface.
-            float[] extras = { 34f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f };
+            float[] extras = { 34f, 29f, 24f, 16f, 10f, 6f, 3f, 2f, 1.2f, 0f }; // 29: halve outer-band chord error vs grid; 2: resolve the bench kink at BenchShoulder=2
             var verts = new List<Vector3>();
             var cols = new List<Color>();
             var uvs = new List<Vector2>();
@@ -4824,6 +4921,19 @@ namespace KareraSpec
                 float edge = f.HalfWidth * 1.18f;
                 float dB = Mathf.Max(0f, Mathf.Abs(signedOff) - edge);
                 p.y -= 0.06f * (1f - Mathf.Clamp01(dB / 2.5f));
+                // Tuck the outer columns UNDER the far-ground grid over the
+                // last 10 m of reach: the ribbon's outer verts sit exactly on
+                // the analytic grid, but its 2 m-station triangles and the
+                // grid's 10-16 m triangles triangulate the same surface
+                // differently, so the ribbon edge could hover up to ~0.7 m
+                // above the ground mesh along grid creases (measured
+                // mesh-exact, worst on Malico's craggy grid). Burying the
+                // edge overlaps the two surfaces - no crack, no floating
+                // lip - while the analytic field (props) is unchanged and
+                // columns inside 24 m past the kerb are untouched.
+                float reach = 34f * FarScale(f.Curvature);
+                float tuckT = Mathf.Clamp01((dB - (reach - 10f)) / 10f);
+                if (tuckT > 0f) p.y -= 0.9f * tuckT * tuckT * (3f - 2f * tuckT);
                 return p;
             }
             Color ColAt(TrackFrame f, float signedOff, float s, float edge, float reach)

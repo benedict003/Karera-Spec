@@ -674,6 +674,7 @@ namespace KareraSpec
                     float botStart = CurrentProfile.IsSprint ? (50f + i * 9f) : -behind;
                     PositionOnTrack(botGo.transform, CurrentProfile, botStart, lane);
                     bot.Init(CurrentProfile, built, botDef, BotNames[i % BotNames.Length], botStart, 0.86f + i * 0.022f, i * 1.7f);
+                    bot.Builder = _trackBuilder;
                     Bots.Add(bot);
                     _botFinished.Add(false);
                 }

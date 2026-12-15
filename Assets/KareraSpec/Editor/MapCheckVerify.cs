@@ -89,26 +89,37 @@ namespace KareraSpec.Editor
                 }
 
                 // A1: terrain mesh seam — far-from-road verts sit on the grid.
+                // Since the 2026-12-15 road-ground refinement the ribbon's
+                // outer columns are deliberately TUCKED up to 0.9 m under the
+                // far-ground grid (different triangulations of the same
+                // surface could otherwise leave the ribbon edge hovering
+                // ~0.7 m above the ground mesh along grid creases; see
+                // RoadGroundAudit seam33 mesh-exact check). The seam
+                // criterion is therefore one-sided: never ABOVE the grid
+                // (+0.06), never buried deeper than the tuck (-1.2).
                 Mesh terrainMesh = null;
                 foreach (var mf in tb.Root.GetComponentsInChildren<MeshFilter>(true))
                     if (mf.sharedMesh != null && mf.sharedMesh.name == "Terrain") { terrainMesh = mf.sharedMesh; break; }
-                float seamMax = 0f; int seamN = 0;
+                float seamMax = float.MinValue, seamMin = float.MaxValue; int seamN = 0;
                 if (terrainMesh != null)
                 {
                     // Ribbon reach is <=34m beyond the kerb (~41m from centreline
-                    // on straights): verts that far out sit on the grid (t=1).
+                    // on straights): verts that far out sit on the grid (t=1,
+                    // minus the outer tuck).
                     var verts = terrainMesh.vertices;
                     for (int i = 0; i < verts.Length; i += 4)
                     {
                         var v = verts[i];
                         if (NearestDist(v) < 38f) continue;
                         float gy = tb.BaseGroundY(new Vector3(v.x, 0f, v.z));
-                        seamMax = Mathf.Max(seamMax, Mathf.Abs(v.y - gy));
+                        float diff = v.y - gy;
+                        seamMax = Mathf.Max(seamMax, diff);
+                        seamMin = Mathf.Min(seamMin, diff);
                         seamN++;
                     }
                 }
-                Check($"A1.seam[{id}]", terrainMesh != null && seamN > 20 && seamMax < 0.06f,
-                    $"terrain={(terrainMesh != null)} outerVerts={seamN} maxSeamDiff={N(seamMax)}m (limit 0.06)");
+                Check($"A1.seam[{id}]", terrainMesh != null && seamN > 20 && seamMax <= 0.06f && seamMin >= -1.2f,
+                    $"terrain={(terrainMesh != null)} outerVerts={seamN} seamDiff [{N(seamMin)},{N(seamMax)}]m (want [-1.2,+0.06]: tucked under grid, never hovering)");
 
                 // A2: kerb step — terrain at kerb edge never above banked edge, no cliff.
                 float kerbAbove = float.MinValue, kerbBelow = float.MaxValue;

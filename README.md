@@ -57,8 +57,8 @@ Assets/KareraSpec/
                       FpsCounter, WindowIcon (runtime taskbar icon)
   Editor/             KareraSceneSetup (Build Game Scene / Test Scene /
                       Build Windows Player), VerifyAll + verification suites
-                      (MapCheck, Horizon, Lighting, Minimap, Grass, Camera,
-                      CarTuning, Topology, ...)
+                      (MapCheck, RoadGroundAudit, Horizon, Lighting, Minimap,
+                      Grass, Camera, CarTuning, Topology, ...)
 Models/               Source GLBs (trueno/civic) + Trueno studio sheet
 Tools/                export-fbx.py (Blender: Models/*.glb -> Resources FBX),
                       convert_fullmap.js (24 3MF tiles -> fullmap.bytes)

@@ -104,6 +104,66 @@ hash jitter ±. Footprints and road widths were already true OSM geometry.
 - Windows player build: **Succeeded**, 166,153,670 bytes.
 - Full Map converter re-run: byte-identical output (see above).
 
+## Road accuracy & ground-connection refinement (2026-12-15, later)
+
+A three-agent swarm (classic road builder, FullMap pipeline, verification
+suites) plus a new mesh-exact harness (`Editor/RoadGroundAudit.cs`, now in
+`VerifyAll`) measured the built meshes barycentrically. Fixes applied:
+
+**Classic tracks**
+- Scenery side roads floated up to **5.69 m** (Quirino) / 3.19 m (Malico):
+  their grounding used the perpendicular foot on the main road, up to
+  hundreds of metres from the point itself. Far-field points now use
+  `BaseGroundY(wp)` directly (4 call sites), and scenery ribbon edges drape
+  to their own ground height instead of inheriting centre height flat.
+  Measured after: Quirino scenery float p95 0.64 → **0.022 m**, max 0.25 m;
+  Malico p95 2.14 → **0.015 m**.
+- Terrain ribbon could sit **below** the far-ground grid uphill (grid
+  releases its cut cone at 3–16 m, ribbon clamped over full reach) — grid
+  poked through the shoulder. Ribbon now never falls below `farY`
+  (+3 cm mid-band). Ribbon/grid clearance targets aligned (−0.30 vs −0.35).
+- Ribbon outer edge hovered over the ground mesh along grid creases:
+  outer columns now tuck up to 0.9 m **under** the grid over the last
+  10 m of reach (main + continuation ribbons), crag detail fades in only
+  beyond ribbon reach (44 m), and ribbon columns gained 29 m / 2 m stops.
+  Mesh-exact seam now: median −0.82 m (buried by design), worst hover
+  +0.53 m at 3/5611 samples (Quirino) / +0.22 m at 1/2221 (Malico), all at
+  documented tight-bend fan overlaps.
+- Centreline vs source: arc-aware Chaikin (sharp-turn points preserved
+  verbatim on Malico hairpins) + a narrow corner-rounding exemption for
+  40–50° short-leg arc samples. Deviation vs source polyline: Malico max
+  3.09 → **2.68 m**, p95 0.67 m; elevation deviation ≤0.055 m both tracks.
+  (Capping binomial smoothing at 4 passes was measured and reverted: it
+  pinched Malico's tightest hairpin 7.0 → 5.3 m; with it restored the
+  hairpin is 6.0 m, Quirino unchanged at 9.5 m — see TrackGeometryReport,
+  whose 12 m bar remains a diagnostic, not an accuracy gate.)
+- Kerb seam was already mesh-exact (terrain 6.6–9.3 cm below road edge
+  everywhere, 7,700 samples) and is now gated mesh-exactly instead of by
+  the old analytic identity check. Snap-to-terrain pass drops floaters
+  from 0.15 m (was 0.45) and now covers Landmarks/Checkpoints too.
+
+**Full Map**
+- Long road triangles (up to 965 m) are subdivided toward terrain-grid
+  spacing with per-vertex lift, so terrain can no longer poke through
+  road interiors (previously to −2.0 m at LOD0 interiors).
+- Lift reference outside the centroid cell now uses bilinear DEM instead
+  of the clamped grid edge (border-vertex errors up to 5.35 m).
+- Skirt tops are pre-lifted to the same reference as the road (they
+  previously kept source Y and detached where lift fired); skirts now
+  also build at LOD2 (previously bare floating ribbons at distance).
+- Dashes, start/finish strips, bots and respawns now sit on the lifted
+  road surface (`FullMapLiftedY`) instead of the bare profile Y; bot lane
+  clamp tightened 0.72 → 0.60 × half-width so tyres stay on narrow roads.
+- Measured: route vs road collider p95 0.039 m, max 0.094 m; road above
+  terrain mesh at centreline always ≥ +0.23 m (never buried).
+
+**Verification:** `VerifyAll` now **56/56** (44 previous + 12 RoadGround);
+player build succeeded (166,157,254 bytes). Known residuals: the two
+tight-corner min-radius diagnostics above, and FullMap centreline XZ
+still inherits the converter's vertical re-grading vs the raw DEM
+(road Y is the solver's smoothed grade by design; XZ is sub-metre vs OSM
+per `Docs/FullMapTileAudit.md`).
+
 ## Deliberately unchanged (artistic, not scale errors)
 
 - Quirino's procedural rolling hills and the horizon ridge ring: the real
