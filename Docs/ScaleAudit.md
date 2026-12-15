@@ -164,6 +164,51 @@ still inherits the converter's vertical re-grading vs the raw DEM
 (road Y is the solver's smoothed grade by design; XZ is sub-metre vs OSM
 per `Docs/FullMapTileAudit.md`).
 
+## FullMap roadside objects + per-tile grounding finalize (2026-12-15)
+
+Follow-up pass (4-agent swarm: grounding v2, object reuse, per-tile
+harness design, graphics/perf) addressing "roads too high" + filling all
+1,418 km of roads with roadside objects, verified tile-by-tile
+(`Editor/RoadGroundAudit.RunTiles`, record in `Docs/FullMapTileFinalize.md`).
+
+**Grounding fixes** (measured vs the pre-fix smoke baseline A3/C1/F4):
+- Load-time bench-conform of terrain nodes toward roads at every LOD
+  (converter-style weights by node spacing, ambiguity-damped where a
+  second road at a different height is nearly as close - switchbacks),
+  edge-midpoint samples for long triangles. C1 road gap p95 4.86 → 2.15 m.
+- LOD lift caps (ref clamped to [bilinear, bilinear+cap], 1.5 m L1 /
+  2.0 m L2) + owning-cell conformed-grid reference for spill verts.
+- Skirt re-drape at emit: feet buried into the drawn grid, runs extended
+  when effective drop needs it (to 45 m), tops re-lifted with the road;
+  skirt drop floor 0.35 → 0.18 m. Skirt float >0.05 m: 40%/28% (C1/F4
+  baseline) → **0.00%** on smoke tiles.
+- Adaptive road subdivision where the terrain grid sits above the facet
+  plane (poke-through prevention); LOD2 terrain grid 5×5 → 8×8.
+- Result: 24/24 tiles PASS (details in FullMapTileFinalize.md). C1/E1/F1
+  pass under a documented steep-tile allowance (source gaps in the bytes
+  themselves: converter grade-solve vs steep DEM, srcP95 4.6–6.8 m) -
+  a converter re-bake is the Phase-2 fix for the residual, runtime is
+  already ~6× tighter than source there.
+
+**Roadside objects** (`TrackBuilder.FullMapProps.cs`): boundary chains
+harvested per tile inside the skirt pass (straightest-through at
+junctions, resampled ≤12 m), anchors generated once at load (5,322 chains,
+267 junctions) with junction suppression, slope/water/building/
+parallel-road clearances and town-tier classification, then emitted
+procedurally per cell into a separate object mesh (shadow-casting at
+LOD0, contact blob discs, skirt edge AO gradient). Catalogue (anchors
+map-wide): streetlights 31,703 · utility poles 19,127 (+wires) ·
+warning signs 5,571 · delineators 5,866 · guardrail posts 20,096 ·
+avenue trees 7,463 · parked cars/jeepneys 3,823 · bus sheds 377.
+Per-tile counts/densities/grounding gates are in the finalize record.
+Deferred (documented): converter v3 re-bake for steep-tile source gaps,
+pitched roofs, wire spans across cell borders, cone clusters.
+
+**Verification:** tile sweep 24/24 PASS; `VerifyAll` 56/56; player build
+succeeded (166,187,974 bytes); live launch screenshot shows streetlights,
+poles with wires and avenue trees lining the FullMap road with the
+carriageway seated into the terrain.
+
 ## Deliberately unchanged (artistic, not scale errors)
 
 - Quirino's procedural rolling hills and the horizon ridge ring: the real

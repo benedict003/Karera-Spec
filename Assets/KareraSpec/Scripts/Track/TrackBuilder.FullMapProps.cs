@@ -1,0 +1,889 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace KareraSpec
+{
+    // FullMap roadside system (see Docs/ScaleAudit.md "Roadside objects"):
+    //  - ChainRoadBoundary: per-tile boundary polylines harvested inside
+    //    BucketRoadSkirts from the welded indexed tile mesh (straightest-
+    //    through at junctions, U-turn caps split), resampled to <=12 m.
+    //  - BuildFmRoadAnchors: once at load, anchors (streetlights, utility
+    //    poles, bend signs, delineators, guardrail posts, avenue trees,
+    //    parked cars, bus sheds) are generated per chain with junction
+    //    suppression, slope/water/building/parallel-road clearances and
+    //    town-tier classification, bucketed into FmCellData.anchors.
+    //  - AddFmRoadsideProps: per cell build, anchors become procedural
+    //    merged geometry in a separate object mesh (shadow-casting at
+    //    LOD0). Deterministic: anchors are fixed at load; LOD only filters.
+    public partial class TrackBuilder
+    {
+        sealed class FmChain
+        {
+            public int id;
+            public readonly List<FmChainPt> pts = new List<FmChainPt>();
+            public float length;
+        }
+
+        readonly List<FmChain> _fmChains = new List<FmChain>();
+        readonly List<Vector3> _fmJunctions = new List<Vector3>();
+
+        // ---------------- boundary chaining (per tile, at bucket time) ----------------
+
+        void ChainRoadBoundary(FmMesh roads, Dictionary<ulong, FmEdgeInfo> edges)
+        {
+            if (roads == null || roads.tris == null || edges == null) return;
+            var v = roads.verts;
+            var adj = new Dictionary<int, List<int>>();
+            var edgeOut = new Dictionary<ulong, Vector2>();
+            var edgeList = new List<(int a, int b, ulong key)>();
+            foreach (var kv in edges)
+            {
+                if (kv.Value.count != 1) continue;
+                int a = (int)(kv.Key >> 32), b = (int)(kv.Key & 0xffffffffu);
+                if (a < 0 || b < 0 || a * 3 + 2 >= v.Length || b * 3 + 2 >= v.Length) continue;
+                float mx = (v[a * 3] + v[b * 3]) * 0.5f, mz = (v[a * 3 + 2] + v[b * 3 + 2]) * 0.5f;
+                float ox = mx - kv.Value.cx, oz = mz - kv.Value.cz;
+                float ol = Mathf.Sqrt(ox * ox + oz * oz);
+                if (ol < 1e-4f) continue;
+                edgeOut[kv.Key] = new Vector2(ox / ol, oz / ol);
+                edgeList.Add((a, b, kv.Key));
+                if (!adj.TryGetValue(a, out var la)) { la = new List<int>(); adj[a] = la; }
+                la.Add(b);
+                if (!adj.TryGetValue(b, out var lb)) { lb = new List<int>(); adj[b] = lb; }
+                lb.Add(a);
+            }
+            if (edgeList.Count == 0) return;
+            foreach (var kv in adj)
+                if (kv.Value.Count >= 3)
+                {
+                    int i = kv.Key;
+                    _fmJunctions.Add(new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]));
+                }
+            edgeList.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+
+            Vector3 P(int idx) => new Vector3(v[idx * 3], v[idx * 3 + 1], v[idx * 3 + 2]);
+            ulong EKey(int a, int b) => a < b ? ((ulong)(uint)a << 32) | (uint)b : ((ulong)(uint)b << 32) | (uint)a;
+
+            var used = new HashSet<ulong>();
+            foreach (var e in edgeList)
+            {
+                if (used.Contains(e.key)) continue;
+                var chainIdx = new List<int> { e.a, e.b };
+                used.Add(e.key);
+                // extend tail (straightest continuation, U-turns split chains)
+                int prev = e.a, cur = e.b;
+                while (true)
+                {
+                    if (!adj.TryGetValue(cur, out var nb)) break;
+                    Vector3 dirIn = P(cur) - P(prev); dirIn.y = 0f;
+                    float dl = dirIn.magnitude; if (dl < 1e-5f) break; dirIn /= dl;
+                    int best = -1; float bestDot = -2f;
+                    foreach (int n in nb)
+                    {
+                        if (used.Contains(EKey(cur, n))) continue;
+                        Vector3 d = P(n) - P(cur); d.y = 0f;
+                        float l = d.magnitude; if (l < 1e-5f) continue;
+                        float dot = Vector3.Dot(dirIn, d / l);
+                        if (dot > bestDot) { bestDot = dot; best = n; }
+                    }
+                    if (best < 0 || bestDot < -0.5f) break;
+                    used.Add(EKey(cur, best));
+                    chainIdx.Add(best);
+                    prev = cur; cur = best;
+                    if (cur == chainIdx[0]) break;
+                }
+                // extend head backwards
+                prev = chainIdx.Count > 1 ? chainIdx[1] : e.b;
+                cur = chainIdx[0];
+                while (true)
+                {
+                    if (!adj.TryGetValue(cur, out var nb)) break;
+                    Vector3 dirIn = P(cur) - P(prev); dirIn.y = 0f;
+                    float dl = dirIn.magnitude; if (dl < 1e-5f) break; dirIn /= dl;
+                    int best = -1; float bestDot = -2f;
+                    foreach (int n in nb)
+                    {
+                        if (used.Contains(EKey(cur, n))) continue;
+                        Vector3 d = P(n) - P(cur); d.y = 0f;
+                        float l = d.magnitude; if (l < 1e-5f) continue;
+                        float dot = Vector3.Dot(dirIn, d / l);
+                        if (dot > bestDot) { bestDot = dot; best = n; }
+                    }
+                    if (best < 0 || bestDot < -0.5f) break;
+                    used.Add(EKey(cur, best));
+                    chainIdx.Insert(0, best);
+                    prev = cur; cur = best;
+                    if (cur == chainIdx[chainIdx.Count - 1]) break;
+                }
+                BuildChain(chainIdx, adj, edgeOut);
+            }
+
+            void BuildChain(List<int> idxs, Dictionary<int, List<int>> adjMap, Dictionary<ulong, Vector2> outMap)
+            {
+                if (idxs.Count < 2) return;
+                // raw points with per-point outward (avg of incident boundary edges)
+                var raw = new List<FmChainPt>(idxs.Count);
+                float sAcc = 0f;
+                Vector3 prevP = P(idxs[0]);
+                for (int i = 0; i < idxs.Count; i++)
+                {
+                    Vector3 p = P(idxs[i]);
+                    if (i > 0) sAcc += Mathf.Sqrt((p.x - prevP.x) * (p.x - prevP.x) + (p.z - prevP.z) * (p.z - prevP.z));
+                    float ox = 0f, oz = 0f;
+                    if (adjMap.TryGetValue(idxs[i], out var nbs))
+                    {
+                        foreach (int n in nbs)
+                            if (outMap.TryGetValue(EKey(idxs[i], n), out var ev)) { ox += ev.x; oz += ev.y; }
+                    }
+                    float ol = Mathf.Sqrt(ox * ox + oz * oz);
+                    if (ol < 1e-4f) { ox = 0f; oz = 1f; } else { ox /= ol; oz /= ol; }
+                    raw.Add(new FmChainPt { x = p.x, y = p.y, z = p.z, nx = ox, nz = oz, s = sAcc });
+                    prevP = p;
+                }
+                // resample to <=12 m steps
+                var pts = new List<FmChainPt>();
+                for (int i = 0; i + 1 < raw.Count; i++)
+                {
+                    var A = raw[i]; var B = raw[i + 1];
+                    float segLen = B.s - A.s;
+                    int steps = Mathf.Max(1, Mathf.CeilToInt(segLen / 12f));
+                    for (int k = 0; k < steps; k++)
+                    {
+                        float t = k / (float)steps;
+                        float nx = A.nx + (B.nx - A.nx) * t, nz = A.nz + (B.nz - A.nz) * t;
+                        float nl = Mathf.Sqrt(nx * nx + nz * nz);
+                        if (nl < 1e-4f) { nx = A.nx; nz = A.nz; } else { nx /= nl; nz /= nl; }
+                        pts.Add(new FmChainPt
+                        {
+                            x = A.x + (B.x - A.x) * t,
+                            y = A.y + (B.y - A.y) * t,
+                            z = A.z + (B.z - A.z) * t,
+                            nx = nx, nz = nz,
+                            s = A.s + segLen * t
+                        });
+                    }
+                }
+                if (raw.Count > 0) pts.Add(raw[raw.Count - 1]);
+                if (pts.Count < 2) return;
+                // bend-outside flags: heading change over a +-14 m window
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    var cur = pts[i];
+                    int ib = 0, ia = pts.Count - 1;
+                    for (int j = i; j >= 0; j--) { ib = j; if (pts[j].s <= cur.s - 14f) break; }
+                    for (int j = i; j < pts.Count; j++) { ia = j; if (pts[j].s >= cur.s + 14f) break; }
+                    if (ib == i || ia == i) continue;
+                    var pb = pts[ib]; var pa = pts[ia];
+                    Vector3 h1 = new Vector3(cur.x - pb.x, 0f, cur.z - pb.z);
+                    Vector3 h2 = new Vector3(pa.x - cur.x, 0f, pa.z - cur.z);
+                    if (h1.sqrMagnitude < 9f || h2.sqrMagnitude < 9f) continue;
+                    h1.Normalize(); h2.Normalize();
+                    float ang = Mathf.Acos(Mathf.Clamp(Vector3.Dot(h1, h2), -1f, 1f)) * Mathf.Rad2Deg;
+                    if (ang < 25f) continue;
+                    Vector3 in1 = new Vector3(pb.x - cur.x, 0f, pb.z - cur.z);
+                    Vector3 in2 = new Vector3(pa.x - cur.x, 0f, pa.z - cur.z);
+                    if (in1.sqrMagnitude < 1e-6f || in2.sqrMagnitude < 1e-6f) continue;
+                    in1.Normalize(); in2.Normalize();
+                    Vector3 inside = in1 + in2;
+                    if (inside.sqrMagnitude < 1e-6f) continue;
+                    inside.Normalize();
+                    float dotOut = cur.nx * inside.x + cur.nz * inside.z;
+                    if (dotOut < -0.25f)
+                    {
+                        var c2 = cur; c2.bendOut = true; pts[i] = c2;
+                    }
+                }
+                var chain = new FmChain { id = _fmChainSeq++ };
+                chain.pts.AddRange(pts);
+                chain.length = pts[pts.Count - 1].s;
+                _fmChains.Add(chain);
+            }
+        }
+
+        // ---------------- anchor generation (once at load) ----------------
+
+        void BuildFmRoadAnchors()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (_fmChains == null || _fmChains.Count == 0) { _fmChains.Clear(); _fmJunctions.Clear(); return; }
+
+            // spatial hashes (point buckets)
+            Dictionary<long, List<Vector3>> HashOf(IEnumerable<Vector3> pts, float cell)
+            {
+                var h = new Dictionary<long, List<Vector3>>();
+                foreach (var p in pts)
+                {
+                    long k = ((long)(Mathf.FloorToInt(p.x / cell) + 20000) << 32) | (uint)(Mathf.FloorToInt(p.z / cell) + 20000);
+                    if (!h.TryGetValue(k, out var l)) { l = new List<Vector3>(); h[k] = l; }
+                    l.Add(p);
+                }
+                return h;
+            }
+            bool Near(Dictionary<long, List<Vector3>> h, float cell, float x, float z, float rad)
+            {
+                if (h == null) return false;
+                float r2 = rad * rad;
+                int gx = Mathf.FloorToInt(x / cell), gz = Mathf.FloorToInt(z / cell);
+                int rr = Mathf.CeilToInt(rad / cell);
+                for (int dx = -rr; dx <= rr; dx++)
+                for (int dz = -rr; dz <= rr; dz++)
+                {
+                    long k = ((long)(gx + dx + 20000) << 32) | (uint)(gz + dz + 20000);
+                    if (!h.TryGetValue(k, out var l)) continue;
+                    for (int i = 0; i < l.Count; i++)
+                    {
+                        float ddx = l[i].x - x, ddz = l[i].z - z;
+                        if (ddx * ddx + ddz * ddz < r2) return true;
+                    }
+                }
+                return false;
+            }
+            int CountNear(Dictionary<long, List<Vector3>> h, float cell, float x, float z, float rad)
+            {
+                if (h == null) return 0;
+                float r2 = rad * rad; int cnt = 0;
+                int gx = Mathf.FloorToInt(x / cell), gz = Mathf.FloorToInt(z / cell);
+                int rr = Mathf.CeilToInt(rad / cell);
+                for (int dx = -rr; dx <= rr; dx++)
+                for (int dz = -rr; dz <= rr; dz++)
+                {
+                    long k = ((long)(gx + dx + 20000) << 32) | (uint)(gz + dz + 20000);
+                    if (!h.TryGetValue(k, out var l)) continue;
+                    for (int i = 0; i < l.Count; i++)
+                    {
+                        float ddx = l[i].x - x, ddz = l[i].z - z;
+                        if (ddx * ddx + ddz * ddz < r2) cnt++;
+                    }
+                }
+                return cnt;
+            }
+
+            var bldPts = new List<Vector3>(52000);
+            var waterPts = new List<Vector3>(20000);
+            var roadPts = new List<Vector3>(90000);
+            var roadSeen = new HashSet<long>();
+            for (int ci2 = 0; ci2 < _fmCellData.Length; ci2++)
+            {
+                var cd = _fmCellData[ci2];
+                if (cd == null) continue;
+                for (int bi = 0; bi < cd.buildings.Count; bi++)
+                {
+                    var b = cd.buildings[bi];
+                    float cx = 0f, cz = 0f; int hn = b.hull.Length / 2;
+                    if (hn == 0) continue;
+                    for (int k = 0; k < hn; k++) { cx += b.hull[k * 2]; cz += b.hull[k * 2 + 1]; }
+                    bldPts.Add(new Vector3(cx / hn, 0f, cz / hn));
+                }
+                var w = cd.water;
+                for (int i = 0; i + 2 < w.Count; i += 3) waterPts.Add(new Vector3(w[i], w[i + 1], w[i + 2]));
+                var r = cd.roadTop;
+                for (int i = 0; i + 2 < r.Count; i += 3)
+                {
+                    long tk = ((long)(Mathf.FloorToInt(r[i] / 10f) + 20000) << 32) | (uint)(Mathf.FloorToInt(r[i + 2] / 10f) + 20000);
+                    if (!roadSeen.Add(tk)) continue;
+                    roadPts.Add(new Vector3(r[i], r[i + 1], r[i + 2]));
+                }
+            }
+            var bldHash = HashOf(bldPts, 20f);
+            var waterHash = HashOf(waterPts, 20f);
+            var roadHash = HashOf(roadPts, 10f);
+            var juncHash = HashOf(_fmJunctions, 20f);
+
+            var caps = new int[FM_COLS * FM_ROWS * 8];
+            var capMax = new[] { 80, 30, 8, 40, 400, 14, 12, 4 }; // per cell by kind
+            var totalByKind = new int[8];
+
+            float SlopeY(float x, float z)
+            {
+                float gx = FmHeightAt(x + 4f, z) - FmHeightAt(x - 4f, z);
+                float gz = FmHeightAt(x, z + 4f) - FmHeightAt(x, z - 4f);
+                Vector3 nrm = new Vector3(-gx / 8f, 1f, -gz / 8f);
+                float l = nrm.magnitude;
+                return l > 1e-6f ? 1f / l : 1f;
+            }
+
+            void SampleAt(FmChain ch, float s, out float x, out float y, out float z, out float nx, out float nz, out float dx, out float dz)
+            {
+                var pts = ch.pts;
+                int lo = 0, hi = pts.Count - 1;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi + 1) / 2;
+                    if (pts[mid].s <= s) lo = mid; else hi = mid - 1;
+                }
+                int i = Mathf.Clamp(lo, 0, pts.Count - 2);
+                var A = pts[i]; var B = pts[i + 1];
+                float segLen = Mathf.Max(B.s - A.s, 1e-4f);
+                float t = Mathf.Clamp01((s - A.s) / segLen);
+                x = A.x + (B.x - A.x) * t; y = A.y + (B.y - A.y) * t; z = A.z + (B.z - A.z) * t;
+                float nnx = A.nx + (B.nx - A.nx) * t, nnz = A.nz + (B.nz - A.nz) * t;
+                float nl = Mathf.Sqrt(nnx * nnx + nnz * nnz);
+                if (nl < 1e-4f) { nx = A.nx; nz = A.nz; } else { nx = nnx / nl; nz = nnz / nl; }
+                float ddx = B.x - A.x, ddz = B.z - A.z;
+                float dl = Mathf.Sqrt(ddx * ddx + ddz * ddz);
+                if (dl < 1e-4f) { dx = 1f; dz = 0f; } else { dx = ddx / dl; dz = ddz / dl; }
+            }
+
+            float HeadingChangeAt(FmChain ch, float s)
+            {
+                SampleAt(ch, Mathf.Max(s - 14f, 0f), out float x1, out float _, out float z1, out float _, out float _, out float _, out float _);
+                SampleAt(ch, s, out float x2, out float _, out float z2, out float _, out float _, out float dx, out float dz);
+                SampleAt(ch, Mathf.Min(s + 14f, ch.length), out float x3, out float _, out float z3, out float _, out float _, out float _, out float _);
+                float ax = x2 - x1, az = z2 - z1, bx = x3 - x2, bz = z3 - z2;
+                float la = Mathf.Sqrt(ax * ax + az * az), lb = Mathf.Sqrt(bx * bx + bz * bz);
+                if (la < 1e-4f || lb < 1e-4f) return 0f;
+                float dot = (ax * bx + az * bz) / (la * lb);
+                return Mathf.Acos(Mathf.Clamp(dot, -1f, 1f)) * Mathf.Rad2Deg;
+            }
+
+            bool TryAnchor(FmChain ch, int kind, float s, float offset, float slopeMin, float bldRad, float juncRad, bool waterCheck, bool roadCheck, int yawMode, float minDrop)
+            {
+                SampleAt(ch, s, out float ex, out float ey, out float ez, out float nx, out float nz, out float dx, out float dz);
+                float ax = ex + nx * offset, az = ez + nz * offset;
+                int cellId = FmCellIndex(ax, az);
+                var cell = _fmCellData[cellId];
+                int bcount = cell.buildings.Count;
+                bool dense = bcount >= 80, town = bcount >= 40, village = bcount >= 15;
+                // tier gates by kind
+                if (kind == 0 && !(town || village)) return false;          // streetlights: settled only
+                if (kind == 1 && dense) return false;                        // poles: not in dense cores (lights instead)
+                if ((kind == 6 || kind == 7) && !town) return false;         // cars/sheds: town only
+                if (kind == 5 && !(town || village)) return false;           // avenue trees: settled only
+                if (kind == 3 && town) return false;                         // delineators: rural
+                if (SlopeY(ax, az) < slopeMin) return false;
+                if (juncRad > 0f && Near(juncHash, 20f, ax, az, juncRad)) return false;
+                if (bldRad > 0f && Near(bldHash, 20f, ax, az, bldRad)) return false;
+                if (waterCheck && Near(waterHash, 20f, ax, az, 2.5f)) return false;
+                if (roadCheck && Near(roadHash, 10f, ax, az, 1.0f)) return false;
+                float edgeLiftY = Mathf.Max(ey, FmHeightAt(ex, ez) + 0.18f);
+                if (minDrop > -100f)
+                {
+                    float terr6 = FmHeightAt(ex + nx * 6f, ez + nz * 6f);
+                    float drop = edgeLiftY - terr6;
+                    if (kind == 4)
+                    {
+                        float head = HeadingChangeAt(ch, s);
+                        if (!(drop >= 2.2f || (drop >= 1.2f && head >= 28f))) return false;
+                    }
+                    else if (kind == 3)
+                    {
+                        float head = HeadingChangeAt(ch, s);
+                        if (!(drop >= 1.2f || (drop >= 0.5f && head >= 20f))) return false;
+                    }
+                    else if (drop < minDrop) return false;
+                }
+                if (kind == 7 && CountNear(bldHash, 20f, ax, az, 25f) < 3) return false;
+                int capIdx = cellId * 8 + kind;
+                if (capMax[kind] > 0 && caps[capIdx] >= capMax[kind]) return false;
+                caps[capIdx]++;
+                float dropE = Mathf.Max(0.18f, edgeLiftY - FmHeightAt(ex, ez));
+                float run = Mathf.Clamp(dropE * 1.15f + 0.25f, 0.4f, 15f);
+                float fx2 = ex + nx * run, fz2 = ez + nz * run;
+                float footY = Mathf.Min(edgeLiftY - 0.25f, FmHeightAt(fx2, fz2) - 0.45f);
+                uint seed = FmHash((uint)(ch.id * 40503) ^ (uint)(s * 10f) ^ (uint)(kind * 7919));
+                float yawDeg = yawMode == 0 ? Mathf.Atan2(-nx, -nz) * Mathf.Rad2Deg
+                             : yawMode == 2 ? seed % 360u
+                             : Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                if (kind == 6 && (seed & 2u) != 0u) yawDeg += 180f;
+                cell.anchors.Add(new FmAnchor
+                {
+                    x = ax, z = az, edgeX = ex, edgeZ = ez, edgeY = ey,
+                    footY = footY, run = run, offset = offset,
+                    nx = nx, nz = nz, yawDeg = yawDeg, dirX = dx, dirZ = dz,
+                    sAlong = s, kind = kind, chainId = ch.id, seed = seed, town = town || village
+                });
+                totalByKind[kind]++;
+                return true;
+            }
+
+            foreach (var ch in _fmChains)
+            {
+                if (ch.pts.Count < 2 || ch.length < 8f) continue;
+                uint rs = FmHash((uint)(ch.id * 2654435761u + 0x9e3779b9u));
+                if (rs == 0u) rs = 1u;
+                float Next01()
+                {
+                    rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+                    return (rs & 0xffffffu) / 16777216f;
+                }
+                bool poleChain = (FmHash((uint)ch.id * 374761393u) % 3u) != 0u;
+
+                // streetlights (town/village, both sides via separate chains)
+                { float s = Next01() * 44f; while (s < ch.length) { TryAnchor(ch, 0, s, 1.7f, 0.60f, 2.5f, 8f, true, true, 0, -999f); s += 44f; } }
+                // utility poles (one side per road statistically)
+                if (poleChain) { float s = Next01() * 42f; while (s < ch.length) { TryAnchor(ch, 1, s, 2.0f, 0.78f, 2.5f, 8f, true, true, 1, -999f); s += 38f + Next01() * 10f; } }
+                // delineators (rural drop/bend)
+                { float s = Next01() * 25f; while (s < ch.length) { TryAnchor(ch, 3, s, 0.8f, 0.50f, 1.5f, 8f, false, true, 0, 0f); s += 25f; } }
+                // guardrail posts (6 m stations, drop/bend gated inside)
+                { float s = Next01() * 6f; while (s < ch.length) { TryAnchor(ch, 4, s, 0.55f, 0.35f, 0f, 4f, false, true, 1, 0f); s += 6f; } }
+                // warning signs at bend-outside apexes
+                {
+                    float lastSign = -999f;
+                    for (int i = 0; i < ch.pts.Count; i++)
+                    {
+                        var pt = ch.pts[i];
+                        if (!pt.bendOut) continue;
+                        if (pt.s - lastSign < 60f) continue;
+                        lastSign = pt.s;
+                        TryAnchor(ch, 2, pt.s, 2.5f, 0.50f, 2.5f, 12f, false, true, 0, -999f);
+                    }
+                }
+                // avenue trees (settled only)
+                { float s = Next01() * 22f; while (s < ch.length) { if (Next01() > 0.3f) TryAnchor(ch, 5, s, 5f + Next01() * 3f, 0.78f, 3.5f, 8f, true, true, 2, -999f); s += 22f; } }
+                // parked cars (town only)
+                { float s = Next01() * 34f; while (s < ch.length) { if (Next01() > 0.35f) TryAnchor(ch, 6, s, 1.35f, 0.85f, 3.5f, 12f, false, false, 1, -999f); s += 34f + Next01() * 30f; } }
+                // bus sheds (town only, sparse)
+                { float s = Next01() * 500f; while (s < ch.length) { if (Next01() > 0.35f) TryAnchor(ch, 7, s, 2.8f, 0.78f, 2.0f, 10f, true, true, 0, -999f); s += 500f + Next01() * 400f; } }
+            }
+            sw.Stop();
+            UnityEngine.Debug.Log($"TrackBuilder: fullmap roadside anchors built in {sw.ElapsedMilliseconds} ms chains={_fmChains.Count} junctions={_fmJunctions.Count} lights={totalByKind[0]} poles={totalByKind[1]} signs={totalByKind[2]} delineators={totalByKind[3]} guardPosts={totalByKind[4]} trees={totalByKind[5]} cars={totalByKind[6]} sheds={totalByKind[7]}");
+            _fmChains.Clear();
+            _fmJunctions.Clear();
+        }
+
+        public List<FmPlacement> FullMapPlacementsForCell(int ci, int cz)
+        {
+            if (_fmCellData == null || ci < 0 || cz < 0 || ci >= FM_COLS || cz >= FM_ROWS) return null;
+            return _fmCellData[cz * FM_COLS + ci].placements;
+        }
+
+        // ---------------- emission (per cell build) ----------------
+
+        static void FmAddBox(List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
+            Vector3 centre, Vector3 size, Quaternion q, Color32 c)
+        {
+            float hx = size.x * 0.5f, hy = size.y * 0.5f, hz = size.z * 0.5f;
+            var corn = new[]
+            {
+                new Vector3(-hx, -hy, -hz), new Vector3(hx, -hy, -hz), new Vector3(hx, hy, -hz), new Vector3(-hx, hy, -hz),
+                new Vector3(-hx, -hy, hz), new Vector3(hx, -hy, hz), new Vector3(hx, hy, hz), new Vector3(-hx, hy, hz)
+            };
+            var faces = new (int a, int b, int cc, int d, Vector3 n)[]
+            {
+                (1, 5, 6, 2, new Vector3(1, 0, 0)), (4, 0, 3, 7, new Vector3(-1, 0, 0)),
+                (3, 2, 6, 7, new Vector3(0, 1, 0)), (0, 1, 5, 4, new Vector3(0, -1, 0)),
+                (5, 4, 7, 6, new Vector3(0, 0, 1)), (0, 1, 2, 3, new Vector3(0, 0, -1))
+            };
+            foreach (var f in faces)
+            {
+                int b = v.Count;
+                Vector3 nn = q * f.n;
+                var idx = new[] { f.a, f.b, f.cc, f.d };
+                for (int k = 0; k < 4; k++)
+                {
+                    v.Add(centre + q * corn[idx[k]]);
+                    nrm.Add(nn);
+                    col.Add(c);
+                }
+                tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
+                tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
+            }
+        }
+
+        static void FmAddBoxCollider(List<Vector3> cv, List<int> ct, Vector3 centre, Vector3 size, Quaternion q)
+        {
+            float hx = size.x * 0.5f, hy = size.y * 0.5f, hz = size.z * 0.5f;
+            var corn = new[]
+            {
+                new Vector3(-hx, -hy, -hz), new Vector3(hx, -hy, -hz), new Vector3(hx, hy, -hz), new Vector3(-hx, hy, -hz),
+                new Vector3(-hx, -hy, hz), new Vector3(hx, -hy, hz), new Vector3(hx, hy, hz), new Vector3(-hx, hy, hz)
+            };
+            var faces = new[] { (1, 5, 6, 2), (4, 0, 3, 7), (3, 2, 6, 7), (0, 1, 5, 4), (5, 4, 7, 6), (0, 1, 2, 3) };
+            int b = cv.Count;
+            for (int i = 0; i < 8; i++) cv.Add(centre + q * corn[i]);
+            foreach (var f in faces)
+            {
+                ct.Add(b + f.Item1); ct.Add(b + f.Item2); ct.Add(b + f.Item3);
+                ct.Add(b + f.Item1); ct.Add(b + f.Item3); ct.Add(b + f.Item4);
+            }
+        }
+
+        static void FmAddPrismY(List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
+            Vector3 basePos, float rBot, float rTop, float height, float yawDeg, int segs, Color32 c)
+        {
+            float yaw = yawDeg * Mathf.Deg2Rad;
+            float cs = Mathf.Cos(yaw), sn = Mathf.Sin(yaw);
+            Vector3 Rot(float x, float y, float z) => new Vector3(basePos.x + x * cs + z * sn, basePos.y + y, basePos.z - x * sn + z * cs);
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = (i / (float)segs) * Mathf.PI * 2f, a1 = ((i + 1) / (float)segs) * Mathf.PI * 2f;
+                float am = (a0 + a1) * 0.5f;
+                Vector3 nrmSide = new Vector3(Mathf.Cos(am) * cs + Mathf.Sin(am) * sn, 0f, -Mathf.Cos(am) * sn + Mathf.Sin(am) * cs).normalized;
+                Vector3 p00 = Rot(Mathf.Cos(a0) * rBot, 0f, Mathf.Sin(a0) * rBot);
+                Vector3 p10 = Rot(Mathf.Cos(a1) * rBot, 0f, Mathf.Sin(a1) * rBot);
+                Vector3 p11 = Rot(Mathf.Cos(a1) * rTop, height, Mathf.Sin(a1) * rTop);
+                Vector3 p01 = Rot(Mathf.Cos(a0) * rTop, height, Mathf.Sin(a0) * rTop);
+                int b = v.Count;
+                v.Add(p00); v.Add(p10); v.Add(p11); v.Add(p01);
+                for (int k = 0; k < 4; k++) { nrm.Add(nrmSide); col.Add(c); }
+                tris.Add(b); tris.Add(b + 2); tris.Add(b + 1);
+                tris.Add(b); tris.Add(b + 3); tris.Add(b + 2);
+            }
+            // top cap fan
+            int cb = v.Count;
+            Vector3 topC = Rot(0f, height, 0f);
+            v.Add(topC); nrm.Add(Vector3.up); col.Add(c);
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = (i / (float)segs) * Mathf.PI * 2f, a1 = ((i + 1) / (float)segs) * Mathf.PI * 2f;
+                v.Add(Rot(Mathf.Cos(a0) * rTop, height, Mathf.Sin(a0) * rTop)); nrm.Add(Vector3.up); col.Add(c);
+                v.Add(Rot(Mathf.Cos(a1) * rTop, height, Mathf.Sin(a1) * rTop)); nrm.Add(Vector3.up); col.Add(c);
+                int bi = cb + 1 + i * 2;
+                tris.Add(cb); tris.Add(bi + 1); tris.Add(bi);
+            }
+        }
+
+        static void FmAddBeam(List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
+            Vector3 a, Vector3 b, float w, float hgt, Color32 c)
+        {
+            Vector3 dir = b - a;
+            if (dir.sqrMagnitude < 1e-8f) return;
+            dir.Normalize();
+            Vector3 side = Vector3.Cross(dir, Vector3.up);
+            if (side.sqrMagnitude < 1e-6f) side = Vector3.Cross(dir, Vector3.forward);
+            side.Normalize();
+            Vector3 up2 = Vector3.Cross(side, dir).normalized;
+            float hw = w * 0.5f, hh = hgt * 0.5f;
+            var corn = new[]
+            {
+                a - side * hw - up2 * hh, a + side * hw - up2 * hh, a + side * hw + up2 * hh, a - side * hw + up2 * hh,
+                b - side * hw - up2 * hh, b + side * hw - up2 * hh, b + side * hw + up2 * hh, b - side * hw + up2 * hh
+            };
+            var faces = new (int a2, int b2, int c2, int d2, Vector3 n)[]
+            {
+                (3, 2, 6, 7, up2), (1, 0, 4, 5, -up2), (2, 1, 5, 6, side), (0, 3, 7, 4, -side),
+                (7, 6, 5, 4, dir), (0, 1, 2, 3, -dir)
+            };
+            foreach (var f in faces)
+            {
+                int bb = v.Count;
+                var idx = new[] { f.a2, f.b2, f.c2, f.d2 };
+                for (int k = 0; k < 4; k++) { v.Add(corn[idx[k]]); nrm.Add(f.n); col.Add(c); }
+                tris.Add(bb); tris.Add(bb + 1); tris.Add(bb + 2);
+                tris.Add(bb); tris.Add(bb + 2); tris.Add(bb + 3);
+            }
+        }
+
+        static void FmAddQuad(List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
+            Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Vector3 nrmq, Color32 c)
+        {
+            int b = v.Count;
+            v.Add(p0); v.Add(p1); v.Add(p2); v.Add(p3);
+            for (int k = 0; k < 4; k++) { nrm.Add(nrmq); col.Add(c); }
+            tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
+            tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
+        }
+
+        void AddFmRoadsideProps(FmCellData d, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
+            List<Vector3> ov, List<Vector3> onrm, List<Color32> oc, List<int> ot,
+            List<Vector3> colV, List<int> colT, int lod)
+        {
+            d.placements = new List<FmPlacement>();
+            if (d.anchors == null || d.anchors.Count == 0) return;
+            float invX = n / spanX, invZ = n / spanZ;
+            bool detail = lod == 0;
+            float TerrY(float x, float z)
+                => (x >= x0 && x <= x0 + spanX && z >= z0 && z <= z0 + spanZ)
+                    ? FmGridHeight(gh, n, (x - x0) * invX, (z - z0) * invZ)
+                    : FmHeightAt(x, z);
+
+            var cPole = FmCol(0.30f, 0.25f, 0.20f);
+            var cCross = FmCol(0.22f, 0.17f, 0.12f);
+            var cGalv = FmCol(0.38f, 0.40f, 0.42f);
+            var cDark = FmCol(0.12f, 0.12f, 0.13f);
+            var cYellow = FmCol(0.85f, 0.62f, 0.06f);
+            var cWhite = FmCol(0.75f, 0.75f, 0.72f);
+            var cRed = FmCol(0.65f, 0.07f, 0.05f);
+            var cWood = FmCol(0.28f, 0.19f, 0.11f);
+            var cLens = FmCol(0.90f, 0.88f, 0.75f);
+            var cBlob = FmCol(0.02f, 0.03f, 0.015f);
+            var cRail = FmCol(0.45f, 0.47f, 0.48f);
+            var cRailPost = FmCol(0.42f, 0.40f, 0.36f);
+
+            void BlobDisc(float cx, float cz, float r)
+            {
+                int b = ov.Count;
+                ov.Add(new Vector3(cx, TerrY(cx, cz) + 0.06f, cz)); onrm.Add(Vector3.up); oc.Add(cBlob);
+                for (int i = 0; i < 8; i++)
+                {
+                    float a = i / 8f * Mathf.PI * 2f;
+                    float px = cx + Mathf.Cos(a) * r, pz = cz + Mathf.Sin(a) * r;
+                    ov.Add(new Vector3(px, TerrY(px, pz) + 0.04f, pz)); onrm.Add(Vector3.up); oc.Add(cBlob);
+                }
+                for (int i = 0; i < 8; i++)
+                {
+                    int i2 = (i + 1) % 8;
+                    ot.Add(b); ot.Add(b + 1 + i2); ot.Add(b + 1 + i);
+                }
+            }
+
+            var prevPoleTips = new Dictionary<int, Vector3[]>();
+            var prevPoleS = new Dictionary<int, float>();
+            var prevRailTop = new Dictionary<int, Vector3>();
+            var prevRailS = new Dictionary<int, float>();
+
+            foreach (var a in d.anchors)
+            {
+                if (ov.Count > 28000) break;
+                if (lod == 2 && a.kind != 0 && a.kind != 5) continue;
+                if (lod == 1 && a.kind == 3) continue;
+
+                Vector3 edgePt = new Vector3(a.edgeX, a.edgeY, a.edgeZ);
+                float edgeLiftY = FmRoadLiftY(edgePt, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                float terrY = TerrY(a.x, a.z);
+                // Effective drawn-skirt surface at this offset: mirror
+                // EmitSkirtQuad's re-drape (feet buried to the raw grid,
+                // run extended when the effective drop needs it) instead of
+                // interpolating the load-time stored foot/run, which the
+                // emit-time extension can differ from by metres on steep
+                // embankments.
+                float footX0 = a.edgeX + a.nx * a.run, footZ0 = a.edgeZ + a.nz * a.run;
+                float effDrop = edgeLiftY - TerrY(footX0, footZ0);
+                float wantRun = Mathf.Clamp(effDrop * 1.3f + 0.5f, a.run, 45f);
+                float drawnFootY;
+                if (wantRun > a.run + 0.05f)
+                {
+                    float fx2 = a.edgeX + a.nx * wantRun, fz2 = a.edgeZ + a.nz * wantRun;
+                    drawnFootY = Mathf.Min(TerrY(fx2, fz2), FmHeightAt(fx2, fz2)) - 0.40f;
+                }
+                else drawnFootY = Mathf.Min(a.footY, TerrY(footX0, footZ0) - 0.40f);
+                float skirtY = a.offset < wantRun && wantRun > 0.01f ? Mathf.Lerp(edgeLiftY, drawnFootY, a.offset / wantRun) : drawnFootY;
+                float surfY = a.kind == 6 ? edgeLiftY : Mathf.Max(terrY, skirtY);
+                // Deep embeds: post geometries extend well below the computed
+                // surface point, so skirt-interpolation residuals on steep
+                // embankments (up to ~2 m) can never leave a post floating -
+                // the extra length is underground and invisible.
+                float embed = a.kind == 1 ? 2.6f : a.kind == 5 ? 1.5f : a.kind == 6 ? 0.05f : a.kind == 3 ? 2.45f : 2.2f;
+                Vector3 basePos = new Vector3(a.x, surfY - embed, a.z);
+                Quaternion qYaw = Quaternion.Euler(0f, a.yawDeg, 0f);
+                float lenM = 0f;
+                bool emitted = true;
+
+                switch (a.kind)
+                {
+                    case 0: // streetlight
+                    {
+                        FmAddPrismY(ov, onrm, oc, ot, basePos, 0.09f, 0.07f, 7.0f + embed, a.yawDeg, detail ? 6 : 5, cGalv);
+                        if (lod < 2)
+                        {
+                            Vector3 top = new Vector3(a.x, surfY + 6.9f, a.z);
+                            Vector3 headC = new Vector3(a.x - a.nx * 2.0f, surfY + 7.15f, a.z - a.nz * 2.0f);
+                            FmAddBeam(ov, onrm, oc, ot, top, headC, 0.07f, 0.07f, cGalv);
+                            FmAddBox(ov, onrm, oc, ot, headC, new Vector3(0.26f, 0.11f, 0.72f), qYaw, cDark);
+                            float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
+                            float sx2 = fz, sz2 = -fx;
+                            Vector3 lc = headC + new Vector3(0f, -0.07f, 0f);
+                            FmAddQuad(ov, onrm, oc, ot,
+                                lc - new Vector3(sx2, 0f, sz2) * 0.12f - new Vector3(fx, 0f, fz) * 0.3f,
+                                lc + new Vector3(sx2, 0f, sz2) * 0.12f - new Vector3(fx, 0f, fz) * 0.3f,
+                                lc + new Vector3(sx2, 0f, sz2) * 0.12f + new Vector3(fx, 0f, fz) * 0.3f,
+                                lc - new Vector3(sx2, 0f, sz2) * 0.12f + new Vector3(fx, 0f, fz) * 0.3f,
+                                Vector3.up, cLens);
+                        }
+                        if (lod < 2) BlobDisc(a.x, a.z, 1.1f);
+                        break;
+                    }
+                    case 1: // utility pole (+ wires between consecutive same-chain poles)
+                    {
+                        FmAddPrismY(ov, onrm, oc, ot, basePos, 0.17f, 0.11f, 9.5f + embed, a.yawDeg, detail ? 6 : 5, cPole);
+                        float yawR = a.yawDeg * Mathf.Deg2Rad;
+                        Vector3 perp = new Vector3(Mathf.Cos(yawR), 0f, -Mathf.Sin(yawR));
+                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY + 8.3f, a.z), new Vector3(2.4f, 0.14f, 0.14f), qYaw, cCross);
+                        if (detail)
+                        {
+                            FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY + 7.5f, a.z), new Vector3(1.7f, 0.12f, 0.12f), qYaw, cCross);
+                            if (a.seed % 6u == 0u)
+                                FmAddPrismY(ov, onrm, oc, ot, new Vector3(a.x + perp.x * 0.5f, surfY + 7.55f, a.z + perp.z * 0.5f), 0.32f, 0.32f, 0.8f, 0f, 6, cGalv);
+                        }
+                        var tips = new[]
+                        {
+                            new Vector3(a.x - perp.x * 1.0f, surfY + 8.35f, a.z - perp.z * 1.0f),
+                            new Vector3(a.x, surfY + 8.45f, a.z),
+                            new Vector3(a.x + perp.x * 1.0f, surfY + 8.35f, a.z + perp.z * 1.0f)
+                        };
+                        if (prevPoleTips.TryGetValue(a.chainId, out var prevTips) && prevPoleS.TryGetValue(a.chainId, out float ps) && a.sAlong - ps <= 90f)
+                        {
+                            if (detail) { for (int wi = 0; wi < 3; wi++) FmAddBeam(ov, onrm, oc, ot, prevTips[wi], tips[wi], 0.035f, 0.035f, cDark); }
+                            else FmAddBeam(ov, onrm, oc, ot, prevTips[1], tips[1], 0.04f, 0.04f, cDark);
+                        }
+                        prevPoleTips[a.chainId] = tips;
+                        prevPoleS[a.chainId] = a.sAlong;
+                        if (lod < 2) BlobDisc(a.x, a.z, 0.9f);
+                        break;
+                    }
+                    case 2: // warning sign
+                    {
+                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY + 0.2f, a.z), new Vector3(0.09f, 4.8f, 0.09f), qYaw, cGalv); // post spans surfY-2.2 .. +2.6
+                        Vector3 plateC = new Vector3(a.x, surfY + 2.3f, a.z);
+                        FmAddBox(ov, onrm, oc, ot, plateC, new Vector3(0.95f, 0.95f, 0.05f), qYaw, cYellow);
+                        float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
+                        Vector3 stripeC = plateC + new Vector3(fx, 0f, fz) * 0.045f;
+                        FmAddBox(ov, onrm, oc, ot, stripeC, new Vector3(0.68f, 0.16f, 0.02f), qYaw, cDark);
+                        if (lod < 2) BlobDisc(a.x, a.z, 0.7f);
+                        break;
+                    }
+                    case 3: // delineator
+                    {
+                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY - 0.72f, a.z), new Vector3(0.12f, 3.45f, 0.12f), qYaw, cWhite); // spans surfY-2.45 .. +1.0
+                        float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
+                        float sx2 = fz, sz2 = -fx;
+                        Vector3 rc = new Vector3(a.x + fx * 0.07f, surfY + 0.88f, a.z + fz * 0.07f);
+                        Vector3 side = new Vector3(sx2, 0f, sz2);
+                        FmAddQuad(ov, onrm, oc, ot,
+                            rc - side * 0.05f - Vector3.up * 0.05f, rc + side * 0.05f - Vector3.up * 0.05f,
+                            rc + side * 0.05f + Vector3.up * 0.05f, rc - side * 0.05f + Vector3.up * 0.05f,
+                            new Vector3(fx, 0f, fz), cRed);
+                        break;
+                    }
+                    case 4: // guardrail post (+ beams to previous post on same chain)
+                    {
+                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY - 0.6f, a.z), new Vector3(0.15f, 3.2f, 0.15f), qYaw, cRailPost); // spans surfY-2.2 .. +1.0
+                        Vector3 topPt = new Vector3(a.x, edgeLiftY + 0.55f, a.z);
+                        if (prevRailTop.TryGetValue(a.chainId, out var prevTop) && prevRailS.TryGetValue(a.chainId, out float prs) && a.sAlong - prs <= 7.5f)
+                        {
+                            float dy = (a.sAlong - prs);
+                            lenM = dy;
+                            if (lod == 0)
+                            {
+                                FmAddBeam(ov, onrm, oc, ot, prevTop + new Vector3(0f, -0.19f, 0f), topPt + new Vector3(0f, -0.19f, 0f), 0.05f, 0.30f, cRail);
+                                FmAddBeam(ov, onrm, oc, ot, prevTop + new Vector3(0f, 0.17f, 0f), topPt + new Vector3(0f, 0.17f, 0f), 0.05f, 0.30f, cRail);
+                            }
+                            else
+                            {
+                                FmAddBeam(ov, onrm, oc, ot, prevTop, topPt, 0.05f, 0.30f, cRail);
+                            }
+                        }
+                        prevRailTop[a.chainId] = topPt;
+                        prevRailS[a.chainId] = a.sAlong;
+                        break;
+                    }
+                    case 5: // avenue tree (NaturePack species, detail or proxy)
+                    {
+                        uint rs = a.seed == 0u ? 1u : a.seed;
+                        float Next01()
+                        {
+                            rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+                            return (rs & 0xffffffu) / 16777216f;
+                        }
+                        float roll = Next01();
+                        NatureSpecies sp = roll < 0.38f ? _fmPine : roll < 0.60f ? _fmCypress : roll < 0.86f ? _fmColumnar : _fmBroadleaf;
+                        if (sp == null) { emitted = false; break; }
+                        bool useProxy = lod >= 1 && sp.Proxy != null;
+                        Vector3[] sv = useProxy ? sp.PVerts : sp.DVerts;
+                        Vector3[] sn = useProxy ? sp.PNormals : sp.DNormals;
+                        Color[] sc = useProxy ? sp.PColors : sp.DColors;
+                        int[] st = useProxy ? sp.PTris : sp.DTris;
+                        if (sv == null || st == null || st.Length == 0) { emitted = false; break; }
+                        float hMin = sp == _fmBroadleaf ? 7f : sp == _fmPine ? 9f : 8f;
+                        float hMax = sp == _fmBroadleaf ? 12f : sp == _fmPine ? 15f : 14f;
+                        float targetH = Mathf.Lerp(hMin, hMax, Mathf.Pow(Next01(), 1.2f));
+                        float scale = targetH / Mathf.Max(sp.Height, 0.1f);
+                        float stretch = 0.92f + Next01() * 0.18f;
+                        float yawT = Next01() * 360f;
+                        float br = 0.86f + Next01() * 0.22f;
+                        Quaternion rot = Quaternion.Euler(0f, yawT, 0f);
+                        Vector3 tpos = new Vector3(a.x, surfY - embed, a.z);
+                        int baseIdx = ov.Count;
+                        Matrix4x4 m = Matrix4x4.TRS(tpos, rot, new Vector3(scale, scale * stretch, scale));
+                        for (int i = 0; i < sv.Length; i++)
+                        {
+                            ov.Add(m.MultiplyPoint3x4(sv[i]));
+                            Vector3 nn = sn != null && i < sn.Length ? rot * sn[i] : Vector3.up;
+                            onrm.Add(nn.sqrMagnitude > 1e-6f ? nn.normalized : Vector3.up);
+                            Color cc = sc != null && i < sc.Length ? sc[i] : Color.white;
+                            oc.Add(FmCol(cc.r * br, cc.g * br, cc.b * br));
+                        }
+                        for (int i = 0; i < st.Length; i++) ot.Add(baseIdx + st[i]);
+                        if (lod < 2) BlobDisc(a.x, a.z, 1.8f);
+                        break;
+                    }
+                    case 6: // parked car / jeepney (on the carriageway edge)
+                    {
+                        bool jeep = a.seed % 6u == 0u;
+                        var carCols = new[]
+                        {
+                            FmCol(0.35f, 0.10f, 0.10f), FmCol(0.10f, 0.17f, 0.42f), FmCol(0.55f, 0.55f, 0.52f),
+                            FmCol(0.17f, 0.17f, 0.19f), FmCol(0.42f, 0.34f, 0.20f), FmCol(0.09f, 0.28f, 0.20f),
+                            FmCol(0.62f, 0.58f, 0.50f), FmCol(0.25f, 0.09f, 0.28f)
+                        };
+                        Color32 bodyCol = carCols[a.seed % 8u];
+                        Vector3 carC = new Vector3(a.x, surfY, a.z);
+                        if (!jeep)
+                        {
+                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.35f, 0f), new Vector3(1.80f, 0.40f, 4.35f), qYaw, cDark);
+                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.62f, 0f), new Vector3(1.75f, 0.55f, 4.30f), qYaw, bodyCol);
+                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.08f, -0.15f), new Vector3(1.60f, 0.50f, 2.15f), qYaw, FmCol(0.07f, 0.09f, 0.12f));
+                            Vector3 bodyC = carC + new Vector3(0f, 0.62f, 0f);
+                            if (lod == 0)
+                            {
+                                // wheels (detail only)
+                                float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
+                                float sx2 = fz, sz2 = -fx;
+                                foreach (float wx in new[] { -0.82f, 0.82f })
+                                foreach (float wz in new[] { -1.45f, 1.45f })
+                                {
+                                    Vector3 wp2 = carC + new Vector3(sx2, 0f, sz2) * wx + new Vector3(fx, 0f, fz) * wz + new Vector3(0f, 0.28f, 0f);
+                                    FmAddBox(ov, onrm, oc, ot, wp2, new Vector3(0.28f, 0.55f, 0.55f), qYaw, cDark);
+                                }
+                                if (colV != null && colT != null)
+                                {
+                                    FmAddBoxCollider(colV, colT, bodyC, new Vector3(1.75f, 0.55f, 4.30f), qYaw);
+                                    FmAddBoxCollider(colV, colT, carC + new Vector3(0f, 1.08f, -0.15f), new Vector3(1.60f, 0.50f, 2.15f), qYaw);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.30f, 0f), new Vector3(2.20f, 0.40f, 6.90f), qYaw, cDark);
+                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.05f, -0.4f), new Vector3(2.15f, 1.35f, 5.20f), qYaw, bodyCol);
+                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.35f, 2.55f), new Vector3(2.0f, 0.70f, 1.50f), qYaw, bodyCol);
+                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.45f, -0.4f), new Vector3(2.20f, 0.55f, 5.20f), qYaw, FmCol(0.07f, 0.09f, 0.12f));
+                            if (lod == 0 && colV != null && colT != null)
+                                FmAddBoxCollider(colV, colT, carC + new Vector3(0f, 1.05f, -0.4f), new Vector3(2.15f, 1.35f, 5.20f), qYaw);
+                        }
+                        break;
+                    }
+                    case 7: // bus-stop shed
+                    {
+                        float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
+                        float sx2 = fz, sz2 = -fx;
+                        Vector3 sideV = new Vector3(sx2, 0f, sz2), fwdV = new Vector3(fx, 0f, fz);
+                        foreach (float lx in new[] { -1.9f, 1.9f })
+                        foreach (float lz in new[] { -0.75f, 0.75f })
+                        {
+                            Vector3 pc = new Vector3(a.x, surfY - embed, a.z) + sideV * lx + fwdV * lz;
+                            FmAddPrismY(ov, onrm, oc, ot, pc, 0.06f, 0.06f, 2.6f + embed, a.yawDeg, 5, cWood);
+                        }
+                        var roofCol = a.seed % 2u == 0u ? FmCol(0.35f, 0.42f, 0.48f) : FmCol(0.45f, 0.22f, 0.14f);
+                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY + 2.62f, a.z), new Vector3(4.2f, 0.08f, 1.9f), qYaw, roofCol);
+                        Vector3 backC = new Vector3(a.x, surfY + 1.5f, a.z) - fwdV * 0.85f;
+                        FmAddBox(ov, onrm, oc, ot, backC, new Vector3(4.0f, 1.5f, 0.06f), qYaw, cWood);
+                        Vector3 benchC = new Vector3(a.x, surfY + 0.55f, a.z) - fwdV * 0.45f;
+                        FmAddBox(ov, onrm, oc, ot, benchC, new Vector3(3.6f, 0.12f, 0.45f), qYaw, cWood);
+                        if (lod < 2) BlobDisc(a.x, a.z, 2.2f);
+                        break;
+                    }
+                    default:
+                        emitted = false;
+                        break;
+                }
+                if (emitted)
+                {
+                    d.placements.Add(new FmPlacement
+                    {
+                        kind = a.kind,
+                        pos = new Vector3(a.x, surfY, a.z),
+                        yawDeg = a.yawDeg,
+                        chainId = a.chainId,
+                        sAlong = a.sAlong,
+                        town = a.town,
+                        lenM = lenM,
+                        nx = a.nx, nz = a.nz, offset = a.offset,
+                        baseY = surfY - embed
+                    });
+                }
+            }
+        }
+    }
+}
