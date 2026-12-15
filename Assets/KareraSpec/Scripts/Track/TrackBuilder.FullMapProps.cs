@@ -580,6 +580,7 @@ namespace KareraSpec
             List<Vector3> colV, List<int> colT, int lod)
         {
             d.placements = new List<FmPlacement>();
+            var thProp = FmThemeOf(d);
             if (d.anchors == null || d.anchors.Count == 0) return;
             float invX = n / spanX, invZ = n / spanZ;
             bool detail = lod == 0;
@@ -625,7 +626,7 @@ namespace KareraSpec
 
             foreach (var a in d.anchors)
             {
-                if (ov.Count > 28000) break;
+                if (ov.Count > 60000) break;
                 if (lod == 2 && a.kind != 0 && a.kind != 5) continue;
                 if (lod == 1 && a.kind == 3) continue;
 
@@ -659,6 +660,7 @@ namespace KareraSpec
                 Quaternion qYaw = Quaternion.Euler(0f, a.yawDeg, 0f);
                 float lenM = 0f;
                 bool emitted = true;
+                float placeBaseY = surfY - embed;
 
                 switch (a.kind)
                 {
@@ -670,7 +672,20 @@ namespace KareraSpec
                             Vector3 top = new Vector3(a.x, surfY + 6.9f, a.z);
                             Vector3 headC = new Vector3(a.x - a.nx * 2.0f, surfY + 7.15f, a.z - a.nz * 2.0f);
                             FmAddBeam(ov, onrm, oc, ot, top, headC, 0.07f, 0.07f, cGalv);
-                            FmAddBox(ov, onrm, oc, ot, headC, new Vector3(0.26f, 0.11f, 0.72f), qYaw, cDark);
+                            bool lampModel = false;
+                            if (_fmDressReady && _fmmLamps != null && _fmmLamps.Length > 0)
+                            {
+                                var lm = _fmmLamps[a.seed % 2u];
+                                if (lm != null && lm.Size.y > 0.01f)
+                                {
+                                    FmEmitModel(lm, headC + new Vector3(0f, -0.55f, 0f), a.yawDeg,
+                                        new Vector3(0.42f / Mathf.Max(lm.Size.x, 0.02f), 1.7f / lm.Size.y, 0.62f / Mathf.Max(lm.Size.z, 0.02f)),
+                                        5, FmCol(0.14f, 0.15f, 0.17f), FmWhite(), ov, onrm, oc, ot);
+                                    lampModel = true;
+                                }
+                            }
+                            if (!lampModel)
+                                FmAddBox(ov, onrm, oc, ot, headC, new Vector3(0.26f, 0.11f, 0.72f), qYaw, cDark);
                             float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
                             float sx2 = fz, sz2 = -fx;
                             Vector3 lc = headC + new Vector3(0f, -0.07f, 0f);
@@ -712,14 +727,37 @@ namespace KareraSpec
                         if (lod < 2) BlobDisc(a.x, a.z, 0.9f);
                         break;
                     }
-                    case 2: // warning sign
+                    case 2: // warning / stop / street sign (imported sign model, procedural fallback)
                     {
-                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY + 0.2f, a.z), new Vector3(0.09f, 4.8f, 0.09f), qYaw, cGalv); // post spans surfY-2.2 .. +2.6
-                        Vector3 plateC = new Vector3(a.x, surfY + 2.3f, a.z);
-                        FmAddBox(ov, onrm, oc, ot, plateC, new Vector3(0.95f, 0.95f, 0.05f), qYaw, cYellow);
-                        float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
-                        Vector3 stripeC = plateC + new Vector3(fx, 0f, fz) * 0.045f;
-                        FmAddBox(ov, onrm, oc, ot, stripeC, new Vector3(0.68f, 0.16f, 0.02f), qYaw, cDark);
+                        bool signDone = false;
+                        if (_fmDressReady && _fmmSigns != null && _fmmSigns.Length >= 3)
+                        {
+                            int si = (int)(a.seed % 3u);
+                            var sm = _fmmSigns[si];
+                            if (sm != null && sm.Size.y > 0.01f)
+                            {
+                                // Imported sign model sits on a thin procedural post
+                                // that extends down to surfY-embed so steep-skirt
+                                // residuals can never leave it floating visually or
+                                // in the grounding audit (baseY = post bottom).
+                                float sc = 2.45f / sm.Size.y;
+                                Vector3 sp = new Vector3(a.x, surfY - 0.15f, a.z);
+                                Color32 plate = si == 0 ? FmCol(0.60f, 0.06f, 0.05f) : si == 1 ? FmCol(0.10f, 0.24f, 0.48f) : cYellow;
+                                FmEmitModel(sm, sp, a.yawDeg, new Vector3(sc * 1.05f, sc, sc * 1.05f), 4, plate, FmWhite(), ov, onrm, oc, ot);
+                                FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY + 0.2f, a.z), new Vector3(0.07f, 4.8f, 0.07f), qYaw, cGalv);
+                                placeBaseY = surfY - embed;
+                                signDone = true;
+                            }
+                        }
+                        if (!signDone)
+                        {
+                            FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY + 0.2f, a.z), new Vector3(0.09f, 4.8f, 0.09f), qYaw, cGalv);
+                            Vector3 plateC = new Vector3(a.x, surfY + 2.3f, a.z);
+                            FmAddBox(ov, onrm, oc, ot, plateC, new Vector3(0.95f, 0.95f, 0.05f), qYaw, cYellow);
+                            float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
+                            Vector3 stripeC = plateC + new Vector3(fx, 0f, fz) * 0.045f;
+                            FmAddBox(ov, onrm, oc, ot, stripeC, new Vector3(0.68f, 0.16f, 0.02f), qYaw, cDark);
+                        }
                         if (lod < 2) BlobDisc(a.x, a.z, 0.7f);
                         break;
                     }
@@ -798,7 +836,7 @@ namespace KareraSpec
                         if (lod < 2) BlobDisc(a.x, a.z, 1.8f);
                         break;
                     }
-                    case 6: // parked car / jeepney (on the carriageway edge)
+                    case 6: // parked car / jeepney (imported models, procedural fallback)
                     {
                         bool jeep = a.seed % 6u == 0u;
                         var carCols = new[]
@@ -809,38 +847,51 @@ namespace KareraSpec
                         };
                         Color32 bodyCol = carCols[a.seed % 8u];
                         Vector3 carC = new Vector3(a.x, surfY, a.z);
-                        if (!jeep)
+                        bool carDone = false;
+                        if (_fmDressReady && _fmmCars != null && _fmmCars.Length >= 6)
                         {
-                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.35f, 0f), new Vector3(1.80f, 0.40f, 4.35f), qYaw, cDark);
-                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.62f, 0f), new Vector3(1.75f, 0.55f, 4.30f), qYaw, bodyCol);
-                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.08f, -0.15f), new Vector3(1.60f, 0.50f, 2.15f), qYaw, FmCol(0.07f, 0.09f, 0.12f));
-                            Vector3 bodyC = carC + new Vector3(0f, 0.62f, 0f);
-                            if (lod == 0)
+                            int ci2 = jeep ? 3 : (int)((a.seed >> 3) % 6u);
+                            var cm = _fmmCars[ci2];
+                            if (cm != null && cm.Size.x > 0.02f && cm.Size.y > 0.02f && cm.Size.z > 0.05f)
                             {
-                                // wheels (detail only)
-                                float fx = Mathf.Sin(a.yawDeg * Mathf.Deg2Rad), fz = Mathf.Cos(a.yawDeg * Mathf.Deg2Rad);
-                                float sx2 = fz, sz2 = -fx;
-                                foreach (float wx in new[] { -0.82f, 0.82f })
-                                foreach (float wz in new[] { -1.45f, 1.45f })
-                                {
-                                    Vector3 wp2 = carC + new Vector3(sx2, 0f, sz2) * wx + new Vector3(fx, 0f, fz) * wz + new Vector3(0f, 0.28f, 0f);
-                                    FmAddBox(ov, onrm, oc, ot, wp2, new Vector3(0.28f, 0.55f, 0.55f), qYaw, cDark);
-                                }
-                                if (colV != null && colT != null)
+                                float[] carW = { 1.80f, 1.90f, 1.98f, 2.35f, 2.10f, 1.78f };
+                                float[] carL = { 4.45f, 4.60f, 4.95f, 6.40f, 5.40f, 4.10f };
+                                float[] carH = { 1.44f, 1.70f, 2.05f, 2.65f, 2.40f, 1.30f };
+                                float targetW = jeep ? 2.05f : carW[ci2];
+                                float targetLen = jeep ? 5.20f : carL[ci2];
+                                float targetH = jeep ? 2.10f : carH[ci2];
+                                Vector3 csc = new Vector3(targetW / cm.Size.x, targetH / cm.Size.y, targetLen / cm.Size.z);
+                                Vector3 cpos = new Vector3(a.x, surfY - 0.02f, a.z);
+                                FmEmitModel(cm, cpos, a.yawDeg, csc, 0, bodyCol, FmWhite(), ov, onrm, oc, ot);
+                                placeBaseY = surfY - embed;
+                                if (lod == 0 && colV != null && colT != null)
+                                    FmAddBoxCollider(colV, colT, carC + new Vector3(0f, targetH * 0.5f, 0f), new Vector3(targetW * 0.95f, targetH, targetLen * 0.95f), qYaw);
+                                carDone = true;
+                            }
+                        }
+                        if (!carDone)
+                        {
+                            if (!jeep)
+                            {
+                                FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.35f, 0f), new Vector3(1.80f, 0.40f, 4.35f), qYaw, cDark);
+                                FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.62f, 0f), new Vector3(1.75f, 0.55f, 4.30f), qYaw, bodyCol);
+                                FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.08f, -0.15f), new Vector3(1.60f, 0.50f, 2.15f), qYaw, FmCol(0.07f, 0.09f, 0.12f));
+                                Vector3 bodyC = carC + new Vector3(0f, 0.62f, 0f);
+                                if (lod == 0 && colV != null && colT != null)
                                 {
                                     FmAddBoxCollider(colV, colT, bodyC, new Vector3(1.75f, 0.55f, 4.30f), qYaw);
                                     FmAddBoxCollider(colV, colT, carC + new Vector3(0f, 1.08f, -0.15f), new Vector3(1.60f, 0.50f, 2.15f), qYaw);
                                 }
                             }
-                        }
-                        else
-                        {
-                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.30f, 0f), new Vector3(2.20f, 0.40f, 6.90f), qYaw, cDark);
-                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.05f, -0.4f), new Vector3(2.15f, 1.35f, 5.20f), qYaw, bodyCol);
-                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.35f, 2.55f), new Vector3(2.0f, 0.70f, 1.50f), qYaw, bodyCol);
-                            FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.45f, -0.4f), new Vector3(2.20f, 0.55f, 5.20f), qYaw, FmCol(0.07f, 0.09f, 0.12f));
-                            if (lod == 0 && colV != null && colT != null)
-                                FmAddBoxCollider(colV, colT, carC + new Vector3(0f, 1.05f, -0.4f), new Vector3(2.15f, 1.35f, 5.20f), qYaw);
+                            else
+                            {
+                                FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 0.30f, 0f), new Vector3(2.20f, 0.40f, 6.90f), qYaw, cDark);
+                                FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.05f, -0.4f), new Vector3(2.15f, 1.35f, 5.20f), qYaw, bodyCol);
+                                FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.35f, 2.55f), new Vector3(2.0f, 0.70f, 1.50f), qYaw, bodyCol);
+                                FmAddBox(ov, onrm, oc, ot, carC + new Vector3(0f, 1.45f, -0.4f), new Vector3(2.20f, 0.55f, 5.20f), qYaw, FmCol(0.07f, 0.09f, 0.12f));
+                                if (lod == 0 && colV != null && colT != null)
+                                    FmAddBoxCollider(colV, colT, carC + new Vector3(0f, 1.05f, -0.4f), new Vector3(2.15f, 1.35f, 5.20f), qYaw);
+                            }
                         }
                         break;
                     }
@@ -880,8 +931,75 @@ namespace KareraSpec
                         town = a.town,
                         lenM = lenM,
                         nx = a.nx, nz = a.nz, offset = a.offset,
-                        baseY = surfY - embed
+                        baseY = placeBaseY
                     });
+                }
+            }
+
+            // Sparse road-works dressing (construction models from Downloads):
+            // one cluster per road-bearing cell where theme.roadWorks passes,
+            // anchored beside an existing roadside anchor so it never lands on
+            // the carriageway. Emitted as negative-chain guardrail-kind
+            // placements (lenM=0) so the per-tile object grounding audit still
+            // checks every prop as a post.
+            if (_fmDressReady && thProp != null && thProp.roadWorks > 0.01f && lod == 0 && d.anchors != null && d.anchors.Count > 0)
+            {
+                uint wh = FmHash((uint)(d.id * 1597334677u + 0x3d9a7f13u));
+                float wr = (wh & 0xffff) / 65535f;
+                if (wr < thProp.roadWorks)
+                {
+                    FmAnchor wa = default; bool haveW = false;
+                    for (int ai = 0; ai < d.anchors.Count; ai++)
+                    {
+                        var aa = d.anchors[ai];
+                        if (aa.kind != 2 && aa.kind != 3 && aa.kind != 7 && aa.kind != 0) continue;
+                        if (aa.offset > 16f) continue;
+                        wa = aa; haveW = true; break;
+                    }
+                    if (haveW)
+                    {
+                        float yawR = wa.yawDeg * Mathf.Deg2Rad;
+                        Vector3 fwd = new Vector3(Mathf.Sin(yawR), 0f, Mathf.Cos(yawR));
+                        Vector3 outN = new Vector3(wa.nx, 0f, wa.nz);
+                        Vector3 side = new Vector3(fwd.z, 0f, -fwd.x);
+                        var rng = new FmRng(wh | 1u);
+                        int propId = 0;
+                        void WorkProp(FmModel mdl, Vector3 p, float yaw, Vector3 size, int mode, Color32 paint, Color32 paint2)
+                        {
+                            if (mdl == null || mdl.Size.y < 0.005f) return;
+                            float ty = TerrY(p.x, p.z);
+                            Vector3 bp = new Vector3(p.x, Mathf.Min(ty, FmHeightAt(p.x, p.z)) - 0.05f, p.z);
+                            var sc = new Vector3(size.x / Mathf.Max(mdl.Size.x, 0.005f), size.y / mdl.Size.y, size.z / Mathf.Max(mdl.Size.z, 0.005f));
+                            FmEmitModel(mdl, bp, yaw, sc, mode, paint, paint2, ov, onrm, oc, ot);
+                            d.placements.Add(new FmPlacement
+                            {
+                                kind = 4,
+                                pos = new Vector3(p.x, ty, p.z),
+                                yawDeg = yaw,
+                                chainId = -100000 - d.id * 16 - propId,
+                                sAlong = 0f,
+                                town = wa.town,
+                                lenM = 0f,
+                                nx = wa.nx, nz = wa.nz, offset = wa.offset,
+                                baseY = bp.y,
+                            });
+                            propId++;
+                        }
+                        Color32 orange = FmCol(0.82f, 0.32f, 0.06f);
+                        Color32 white = FmCol(0.82f, 0.80f, 0.74f);
+                        Vector3 c0 = new Vector3(wa.x, 0f, wa.z) + fwd * 4.5f + outN * 1.6f;
+                        WorkProp(_fmmBarrier, c0, wa.yawDeg, new Vector3(1.5f, 0.85f, 0.45f), 3, orange, white);
+                        WorkProp(_fmmFence, c0 + fwd * 2.9f, wa.yawDeg, new Vector3(1.7f, 1.05f, 0.35f), 3, orange, white);
+                        WorkProp(_fmmSideBarrier, c0 - fwd * 1.5f, wa.yawDeg, new Vector3(1.5f, 0.55f, 0.75f), 3, FmCol(0.62f, 0.60f, 0.56f), white);
+                        Vector3 c1 = new Vector3(wa.x, 0f, wa.z) + fwd * 2.0f + outN * 0.75f;
+                        WorkProp(_fmmCone, c1, 0f, new Vector3(0.42f, 0.55f, 0.42f), 6, orange, white);
+                        WorkProp(_fmmConeRt, c1 + fwd * 1.6f, 0f, new Vector3(0.46f, 0.60f, 0.46f), 6, orange, white);
+                        if (_fmmConeRtBand != null)
+                            WorkProp(_fmmConeRtBand, c1 + fwd * 1.6f, 0f, new Vector3(0.44f, 0.50f, 0.44f), 6, FmCol(0.70f, 0.08f, 0.05f), white);
+                        WorkProp(_fmmCone, c1 + fwd * 3.1f - side * 0.3f, 0f, new Vector3(0.42f, 0.55f, 0.42f), 6, orange, white);
+                        if (rng.Next() < 0.6f)
+                            WorkProp(_fmmBarrier, c0 + fwd * 1.5f + outN * 0.55f, wa.yawDeg, new Vector3(1.3f, 0.7f, 0.4f), 3, orange, white);
+                    }
                 }
             }
         }

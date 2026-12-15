@@ -219,3 +219,19 @@ carriageway seated into the terrain.
   asphalt): that is how the real mountain road is benched.
 - Malico terrain outside the DEM rect falls back to procedural ridges;
   the DEM rect covers the road corridor and most of the ground grid.
+## FullMap dressing + recovery (2026-12-15)
+
+- FullMap now consumes the downloaded object packs via the per-tile theme
+  config (`Assets/KareraSpec/Resources/Data/fullmap_tiles.json`) and a new
+  `TrackBuilder.FullMapDressing` partial: HousesPack atlas houses replace a
+  budgeted subset of hull prisms, BuildingFactory / gas_station landmarks,
+  TreesPack gradient trees, mango/banana cutout (URP Lit alpha-cutout), GrassPack
+  tufts (Karera/Lite wind via vertex alpha), Nature Pack understory, Props
+  yard trees/rocks, imported cars/signs/lamp heads, and sparse roadwork
+  clusters.
+- Recovery: `TryNearestRoadPoint` finds the exact nearest road point
+  (ring-by-ring, `ClosestOnTriXZ`), nudges it toward the triangle centroid
+  (lane interior) and orients the car along the best road edge; `RespawnPlayer`
+  uses it for the FullMap in race and free drive; `UpdateRaceProgress`
+  auto-returns a car >70 m from any road after 2.5 s (or immediately past
+  90 m). Workflow notes: `AGENTS.md`, `Docs/AgentsCookbook.md`.

@@ -93,6 +93,12 @@ namespace KareraSpec
         bool _paidOut;
         float _farTimer;
         bool _farWarned;
+        // FullMap time-sliced off-road safety net (nearest-road scan is too
+        // heavy per frame; sampled every ~0.3 s).
+        float _fmOffRoadScan;
+        float _fmOffRoadTimer;
+        float _fmOffRoadDist;
+        bool _fmOffRoadWarned;
         readonly List<bool> _botFinished = new List<bool>();
 
         void Awake()
@@ -690,6 +696,10 @@ namespace KareraSpec
             _paidOut = false;
             _farTimer = 0f;
             _farWarned = false;
+            _fmOffRoadScan = 0f;
+            _fmOffRoadTimer = 0f;
+            _fmOffRoadDist = 0f;
+            _fmOffRoadWarned = false;
             RaceTimeSec = 0f;
             LastLapSec = 0f;
             BestLapSecSession = 0f;
@@ -752,8 +762,8 @@ namespace KareraSpec
             if (_playerBuilt == null || _playerBuilt.Root == null || CurrentProfile == null) return;
             var carPos = _playerBuilt.Root.transform.position;
             bool fm = _trackBuilder != null && _trackBuilder.IsFullMapTrack;
-            if (fm && !IsRaceMode
-                && _trackBuilder.TryNearestRoadPoint(carPos, _playerBuilt.Root.transform.forward, out Vector3 rp, out Vector3 rf))
+            _fmOffRoadScan = 0f; _fmOffRoadTimer = 0f; _fmOffRoadDist = 0f; _fmOffRoadWarned = false;
+            if (fm && _trackBuilder.TryNearestRoadPoint(carPos, _playerBuilt.Root.transform.forward, out Vector3 rp, out Vector3 rf))
             {
                 _playerBuilt.Root.transform.position = rp + Vector3.up * 0.25f;
                 _playerBuilt.Root.transform.rotation = Quaternion.LookRotation(rf, Vector3.up);
@@ -818,6 +828,33 @@ namespace KareraSpec
                 { RespawnPlayer("Returned to the road"); return; }
                 if (pos.y < _trackBuilder.FullMapHeightAt(pos) - 8f)
                 { RespawnPlayer("Returned to the road"); return; }
+                // Off-road recovery: if the car wanders far from any road,
+                // warn and return it after 2.5 s (or immediately past 90 m).
+                // Distance to the nearest road triangle is sampled ~3x/s.
+                _fmOffRoadScan -= dt;
+                if (_fmOffRoadScan <= 0f)
+                {
+                    _fmOffRoadScan = 0.30f;
+                    if (_trackBuilder.TryNearestRoadPoint(pos, _playerBuilt.Root.transform.forward, out Vector3 nrp, out Vector3 _))
+                    {
+                        float ddx = pos.x - nrp.x, ddz = pos.z - nrp.z;
+                        _fmOffRoadDist = Mathf.Sqrt(ddx * ddx + ddz * ddz);
+                    }
+                    else _fmOffRoadDist = 0f;
+                }
+                if (_fmOffRoadDist > 70f)
+                {
+                    if (!_fmOffRoadWarned) { _fmOffRoadWarned = true; _ui.Notify("Far from road - returning to road soon"); }
+                    _fmOffRoadTimer += dt;
+                }
+                else { _fmOffRoadTimer = 0f; _fmOffRoadWarned = false; }
+                if (_fmOffRoadDist > 90f || _fmOffRoadTimer > 2.5f)
+                {
+                    _fmOffRoadTimer = 0f;
+                    _fmOffRoadWarned = false;
+                    RespawnPlayer("Returned to the road");
+                    return;
+                }
             }
             // The distant ground is a fixed topology mesh now (it follows the
             // road elevation), so it is never recentred under the player; the

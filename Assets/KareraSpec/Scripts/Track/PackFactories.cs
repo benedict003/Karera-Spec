@@ -61,15 +61,25 @@ namespace KareraSpec
     public static class HousePackFactory
     {
         static PineVariant[] _variants;
+        static Material _mat;
+
+        // Shared house-atlas material (also used by the FullMap per-cell
+        // textured batch mesh; same instance so the submesh material matches).
+        public static Material AtlasMat()
+        {
+            if (_mat != null) return _mat;
+            var tex = Resources.Load<Texture2D>("Textures/house_colormap_1024");
+            _mat = MatUtil.Create(Color.white, 0f, 0.35f);
+            _mat.name = "HousePackAtlas";
+            if (tex != null) MatUtil.SetMainTex(_mat, tex);
+            _mat.enableInstancing = true;
+            return _mat;
+        }
 
         public static PineVariant[] GetVariants()
         {
             if (_variants != null) return _variants;
-            var tex = Resources.Load<Texture2D>("Textures/house_colormap_1024");
-            var mat = MatUtil.Create(Color.white, 0f, 0.35f);
-            mat.name = "HousePackAtlas";
-            if (tex != null) MatUtil.SetMainTex(mat, tex);
-            mat.enableInstancing = true;
+            var mat = AtlasMat();
             var mats = new[] { mat };
             var list = new List<PineVariant>();
             for (int n = 1; n <= 20; n++)
@@ -91,6 +101,22 @@ namespace KareraSpec
     {
         static PineVariant _variant;
         static bool _tried;
+        static Material _mat;
+
+        public static Material Mat()
+        {
+            if (_mat != null) return _mat;
+            var tex = Resources.Load<Texture2D>("Textures/Banana_Plants_BaseColor");
+            _mat = MatUtil.Create(Color.white, 0f, 0.5f);
+            _mat.name = "BananaPlantMat";
+            if (tex != null) MatUtil.SetMainTex(_mat, tex);
+            _mat.EnableKeyword("_ALPHATEST_ON");
+            if (_mat.HasProperty("_Cutoff")) _mat.SetFloat("_Cutoff", 0.35f);
+            _mat.renderQueue = 2450;
+            if (_mat.HasProperty("_Cull")) _mat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off); // leaf cards are double-sided
+            _mat.enableInstancing = true;
+            return _mat;
+        }
 
         public static PineVariant GetVariant()
         {
@@ -102,15 +128,7 @@ namespace KareraSpec
                 Debug.LogWarning("BananaFactory: banana_plant prefab missing");
                 return null;
             }
-            var tex = Resources.Load<Texture2D>("Textures/Banana_Plants_BaseColor");
-            var mat = MatUtil.Create(Color.white, 0f, 0.5f);
-            mat.name = "BananaPlantMat";
-            if (tex != null) MatUtil.SetMainTex(mat, tex);
-            mat.EnableKeyword("_ALPHATEST_ON");
-            if (mat.HasProperty("_Cutoff")) mat.SetFloat("_Cutoff", 0.35f);
-            mat.renderQueue = 2450;
-            if (mat.HasProperty("_Cull")) mat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off); // leaf cards are double-sided
-            mat.enableInstancing = true;
+            var mat = Mat();
             _variant = PackVariantUtil.FromPrefab(prefab, new[] { mat });
             if (_variant != null)
                 Debug.Log($"BananaFactory: native {_variant.Size.x:F2} x {_variant.Size.y:F2} x {_variant.Size.z:F2} m");
@@ -241,7 +259,24 @@ namespace KareraSpec
             return _gradMat;
         }
 
+        public static Material GradientMat() => GradMat();
+        public static Material MangoLeavesMaterial() => MangoLeavesMat();
+        public static Material MangoBarkMaterial() => MangoBarkMat();
+
         static Material _flowerWhiteMat;
+
+        public static Material FlowerWhiteMat()
+        {
+            if (_flowerWhiteMat == null)
+            {
+                _flowerWhiteMat = new Material(GradMat()) { name = "FlowerWhiteMat" };
+                var tint = new Color(0.55f, 0.68f, 0.50f);
+                if (_flowerWhiteMat.HasProperty("_BaseColor")) _flowerWhiteMat.SetColor("_BaseColor", tint);
+                if (_flowerWhiteMat.HasProperty("_Color")) _flowerWhiteMat.SetColor("_Color", tint);
+                _flowerWhiteMat.color = tint;
+            }
+            return _flowerWhiteMat;
+        }
 
         public static PineVariant Get(string name)
         {
@@ -252,17 +287,7 @@ namespace KareraSpec
             // tinted clone of the gradient material (deepens whites to green).
             Material[] mats = new[] { GradMat() };
             if (name == "Flower_bush_white")
-            {
-                if (_flowerWhiteMat == null)
-                {
-                    _flowerWhiteMat = new Material(GradMat()) { name = "FlowerWhiteMat" };
-                    var tint = new Color(0.55f, 0.68f, 0.50f);
-                    if (_flowerWhiteMat.HasProperty("_BaseColor")) _flowerWhiteMat.SetColor("_BaseColor", tint);
-                    if (_flowerWhiteMat.HasProperty("_Color")) _flowerWhiteMat.SetColor("_Color", tint);
-                    _flowerWhiteMat.color = tint;
-                }
-                mats = new[] { _flowerWhiteMat };
-            }
+                mats = new[] { FlowerWhiteMat() };
             v = PackVariantUtil.FromPrefab(prefab, mats);
             if (v == null) Debug.LogWarning($"TreePackFactory: {name} missing");
             else Debug.Log($"TreePack {name}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m");

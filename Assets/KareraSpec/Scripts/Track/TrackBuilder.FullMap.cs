@@ -137,6 +137,8 @@ namespace KareraSpec
             public Mesh terrainColMesh, roadColMesh, bldColMesh;
             public GameObject objGo;   // roadside objects mesh (separate GO; castShadow at LOD0)
             public Mesh objMesh;
+            public GameObject texGo;    // textured dressing batch (houses/trees/grass cutout)
+            public Mesh texMesh;
         }
 
         FmTile[] _fmTiles;
@@ -148,6 +150,8 @@ namespace KareraSpec
         bool _fmReady;
         bool _fmNatureReady;
         NatureSpecies _fmPine, _fmCypress, _fmColumnar, _fmBroadleaf;
+        NatureSpecies _fmDead, _fmBigDead, _fmBush1, _fmBush2, _fmPlant2, _fmRosette, _fmLowLeaf, _fmFlower;
+        NatureSpecies _fmReeds, _fmGrasstuft, _fmStone1, _fmStone2, _fmStone3, _fmMushroom1, _fmMushroom2, _fmLog, _fmRoot;
         bool _fmDataLoaded;
         float _fmFloorY = 50f;
         Vector3 _fmLastFocus;
@@ -204,6 +208,7 @@ namespace KareraSpec
 
             LoadFullMapData();
             InitFullMapNature();
+            InitFullMapDressing();
             _fmReady = true;
             var spawn = Profile.FrameAt(0f).Position;
             _fmLastFocus = spawn;
@@ -253,6 +258,23 @@ namespace KareraSpec
                 _fmCypress = NaturePackFactory.Get("cypress");
                 _fmColumnar = NaturePackFactory.Get("columnar");
                 _fmBroadleaf = NaturePackFactory.Get("broadleaf");
+                _fmDead = NaturePackFactory.Get("dead");
+                _fmBigDead = NaturePackFactory.Get("bigdead");
+                _fmBush1 = NaturePackFactory.Get("bush1");
+                _fmBush2 = NaturePackFactory.Get("bush2");
+                _fmPlant2 = NaturePackFactory.Get("plant2");
+                _fmRosette = NaturePackFactory.Get("rosette");
+                _fmLowLeaf = NaturePackFactory.Get("lowleaf");
+                _fmFlower = NaturePackFactory.Get("flower");
+                _fmReeds = NaturePackFactory.Get("reeds");
+                _fmGrasstuft = NaturePackFactory.Get("grasstuft");
+                _fmStone1 = NaturePackFactory.Get("stone1");
+                _fmStone2 = NaturePackFactory.Get("stone2");
+                _fmStone3 = NaturePackFactory.Get("stone3");
+                _fmMushroom1 = NaturePackFactory.Get("mushroom1");
+                _fmMushroom2 = NaturePackFactory.Get("mushroom2");
+                _fmLog = NaturePackFactory.Get("log");
+                _fmRoot = NaturePackFactory.Get("root");
                 _fmNatureReady = _fmPine != null && _fmCypress != null && _fmColumnar != null && _fmBroadleaf != null;
             }
             catch (Exception e)
@@ -854,7 +876,10 @@ namespace KareraSpec
             if (cell.bldColMesh != null) DestroyFmObj(cell.bldColMesh, immediate);
             if (cell.objGo != null) DestroyFmObj(cell.objGo, immediate);
             if (cell.objMesh != null) DestroyFmObj(cell.objMesh, immediate);
+            if (cell.texGo != null) DestroyFmObj(cell.texGo, immediate);
+            if (cell.texMesh != null) DestroyFmObj(cell.texMesh, immediate);
             cell.go = null; cell.mesh = null; cell.filter = null; cell.renderer = null;
+            cell.texGo = null; cell.texMesh = null;
             cell.terrainColGo = null; cell.roadColGo = null; cell.bldColGo = null;
             cell.terrainColMesh = null; cell.roadColMesh = null; cell.bldColMesh = null;
             cell.objGo = null; cell.objMesh = null;
@@ -933,6 +958,8 @@ namespace KareraSpec
             if (cell.bldColMesh != null) { DestroyFmObj(cell.bldColMesh, false); cell.bldColMesh = null; }
             if (cell.objGo != null) { DestroyFmObj(cell.objGo, false); cell.objGo = null; }
             if (cell.objMesh != null) { DestroyFmObj(cell.objMesh, false); cell.objMesh = null; }
+            if (cell.texGo != null) { DestroyFmObj(cell.texGo, false); cell.texGo = null; }
+            if (cell.texMesh != null) { DestroyFmObj(cell.texMesh, false); cell.texMesh = null; }
 
             int n = lod == 0 ? 20 : (lod == 1 ? 10 : (lod == 2 ? 8 : 4));
             // Bench-conformed node heights (load-time, see
@@ -1020,6 +1047,7 @@ namespace KareraSpec
                 AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, bldColV, bldColT, lod == 0);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, bldColV, bldColT, lod);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, lod);
+                AddFmDressing(cell, d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, bldColV, bldColT, lod);
             }
             else if (lod == 2)
             {
@@ -1030,7 +1058,7 @@ namespace KareraSpec
                 AddFmOverlay(d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, false);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, null, null, 2);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, 2);
             }
@@ -1359,36 +1387,37 @@ namespace KareraSpec
             }
         }
 
-        // Deterministic low-poly trees from the Low-poly Nature Pack merged into
-        // each near/medium cell: full detail at LOD0, 5-16 tri proxies at LOD1.
-        // No GameObjects per tree; all vegetation is part of the cell's single
-        // merged mesh (keeps draw calls flat). Forest density follows broad
-        // noise patches + elevation; trees keep clear of roads/water/trails/
-        // buildings and steep slopes.
+        // Deterministic low-poly vegetation from the Low-poly Nature Pack merged
+        // into each near/medium cell (themed per tile via fullmap_tiles.json):
+        //  - canopy trees (pine/cypress/columnar/broadleaf/dead/bigdead) with
+        //    full detail + contact blob at LOD0, proxies at LOD1/LOD2
+        //  - understory (bush1/2, plant2, rosette, lowleaf, flower, reeds,
+        //    grasstuft, stone1-3, mushroom1/2, log, root) at LOD0 only
+        // Theme knobs: trees (canopy density), understory (ground cover).
         void AddFmVegetation(FmCellData d, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
             List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris, int lod)
         {
             if (!_fmNatureReady || lod > 2) return;
+            var th = FmThemeOf(d);
+            float treeMul = th != null ? th.trees : 1f;
+            float underMul = th != null ? th.understory : 1f;
+            string theme = th != null && th.theme != null ? th.theme : "valley";
+            bool highland = theme == "highland" || theme == "ridge";
             uint s = FmHash((uint)(d.id * 2654435761u + 0x9e3779b9u));
             if (s == 0u) s = 1u;
-            float Next()
-            {
-                s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-                return (s & 0xffffffu) / 16777216f;
-            }
-            int target = lod == 0 ? 38 : (lod == 1 ? 24 : 12);
-            int attemptsMax = lod == 0 ? 145 : (lod == 1 ? 95 : 55);
+            float Next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (s & 0xffffffu) / 16777216f; }
+            int target = lod == 0 ? Mathf.Clamp(Mathf.RoundToInt(34f * treeMul), 4, 64)
+                       : lod == 1 ? Mathf.Clamp(Mathf.RoundToInt(16f * treeMul), 2, 40)
+                       : Mathf.Clamp(Mathf.RoundToInt(10f * treeMul), 3, 18);
+            int attemptsMax = target * (lod == 0 ? 4 : 3);
             int placed = 0;
             float invX = n / spanX, invZ = n / spanZ;
+            FmBeginBlockGrid(d, x0, z0, spanX, spanZ, 9f, 7f, 2.5f, 3f);
             for (int att = 0; att < attemptsMax && placed < target; att++)
             {
                 float x = x0 + Next() * spanX;
                 float z = z0 + Next() * spanZ;
                 float h = FmGridHeight(gh, n, (x - x0) * invX, (z - z0) * invZ);
-                float hx1 = FmHeightAt(x + 4f, z), hx0 = FmHeightAt(x - 4f, z);
-                float hz1 = FmHeightAt(x, z + 4f), hz0 = FmHeightAt(x, z - 4f);
-                Vector3 tn = new Vector3(-(hx1 - hx0) / 8f, 1f, -(hz1 - hz0) / 8f).normalized;
-                if (tn.y < 0.80f) continue; // too steep (> ~37 deg)
                 float fnoise = FmNoise(x * 0.0018f + 9.1f, z * 0.0018f - 4.2f);
                 float f2 = FmNoise(x * 0.0065f - 2.2f, z * 0.0065f + 7.5f);
                 float forest = Mathf.SmoothStep(0.30f, 0.66f, fnoise);
@@ -1396,12 +1425,23 @@ namespace KareraSpec
                 float prob = (0.22f + 0.55f * forest + 0.35f * f2) * (0.55f + 0.55f * elevT);
                 if (Next() > prob) continue;
                 if (d.buildings.Count > 80 && Next() < 0.55f) continue;
-                if (FmNearTris(d.roadTop, x, z, 9f)) continue; // widened: avenue-tree rows now occupy the 5-9 m verge band
-                if (FmNearTris(d.water, x, z, 2.5f)) continue;
-                if (FmNearTris(d.trails, x, z, 2.5f)) continue;
-                if (FmNearBuildings(d.buildings, x, z, 3.0f)) continue;
+                float hx1 = FmHeightAt(x + 4f, z), hx0 = FmHeightAt(x - 4f, z);
+                float hz1 = FmHeightAt(x, z + 4f), hz0 = FmHeightAt(x, z - 4f);
+                Vector3 tn = new Vector3(-(hx1 - hx0) / 8f, 1f, -(hz1 - hz0) / 8f).normalized;
+                if (tn.y < 0.80f) continue;
+                byte blk = FmBlockAt(x, z);
+                if ((blk & 1) != 0 && FmNearTris(d.roadTop, x, z, 9f)) continue;
+                if ((blk & 2) != 0 && FmNearTris(d.water, x, z, 2.5f)) continue;
+                if ((blk & 4) != 0 && FmNearTris(d.trails, x, z, 2.5f)) continue;
+                if ((blk & 8) != 0 && FmNearBuildings(d.buildings, x, z, 3.0f)) continue;
                 float roll = Next();
-                NatureSpecies sp = roll < 0.38f ? _fmPine : roll < 0.60f ? _fmCypress : roll < 0.86f ? _fmColumnar : _fmBroadleaf;
+                NatureSpecies sp;
+                if (highland)
+                    sp = roll < 0.40f ? _fmPine : roll < 0.58f ? _fmCypress : roll < 0.72f ? _fmColumnar
+                       : roll < 0.88f ? _fmBroadleaf : roll < 0.95f ? _fmDead : _fmBigDead;
+                else
+                    sp = roll < 0.20f ? _fmPine : roll < 0.36f ? _fmCypress : roll < 0.58f ? _fmColumnar
+                       : roll < 0.86f ? _fmBroadleaf : roll < 0.93f ? _fmDead : _fmBigDead;
                 if (sp == null) continue;
                 bool useProxy = lod >= 1 && sp.Proxy != null;
                 Vector3[] sv = useProxy ? sp.PVerts : sp.DVerts;
@@ -1409,8 +1449,12 @@ namespace KareraSpec
                 Color[] sc = useProxy ? sp.PColors : sp.DColors;
                 int[] st = useProxy ? sp.PTris : sp.DTris;
                 if (sv == null || st == null || st.Length == 0) continue;
-                float hMin = sp == _fmBroadleaf ? 7f : sp == _fmPine ? 9f : 8f;
-                float hMax = sp == _fmBroadleaf ? 12f : sp == _fmPine ? 15f : 14f;
+                float hMin, hMax;
+                if (sp == _fmBroadleaf) { hMin = 7f; hMax = 12f; }
+                else if (sp == _fmPine) { hMin = 9f; hMax = 15f; }
+                else if (sp == _fmDead || sp == _fmBigDead) { hMin = 6f; hMax = 11f; }
+                else if (sp == _fmCypress) { hMin = 8f; hMax = 14f; }
+                else { hMin = 7f; hMax = 12f; }
                 float targetH = Mathf.Lerp(hMin, hMax, Mathf.Pow(Next(), 1.2f));
                 float scale = targetH / Mathf.Max(sp.Height, 0.1f);
                 float stretch = 0.92f + Next() * 0.18f;
@@ -1428,11 +1472,10 @@ namespace KareraSpec
                     v.Add(m.MultiplyPoint3x4(sv[i]));
                     Vector3 nn = sn != null && i < sn.Length ? rot * sn[i] : Vector3.up;
                     nrm.Add(nn.sqrMagnitude > 1e-6f ? nn.normalized : Vector3.up);
-                    Color c = sc != null && i < sc.Length ? sc[i] : Color.white;
-                    col.Add(FmCol(c.r * tint.r, c.g * tint.g, c.b * tint.b));
+                    Color cc = sc != null && i < sc.Length ? sc[i] : Color.white;
+                    col.Add(FmCol(cc.r * tint.r, cc.g * tint.g, cc.b * tint.b));
                 }
                 for (int i = 0; i < st.Length; i++) tris.Add(baseIdx + st[i]);
-                // Contact blob disc under LOD0 trees (grounds the canopy shadow-less look)
                 if (lod == 0)
                 {
                     var blobCol = FmCol(0.02f, 0.03f, 0.015f);
@@ -1453,6 +1496,72 @@ namespace KareraSpec
                     }
                 }
                 placed++;
+            }
+
+            // Understory ground cover (LOD0 only): bush / plant / flower /
+            // reeds / grasstuft / stone / mushroom / log / root species.
+            if (lod == 0 && underMul > 0.01f)
+            {
+                int uTarget = Mathf.Clamp(Mathf.RoundToInt(34f * underMul), 0, 72);
+                uint us = FmHash((uint)(d.id * 2246822519u + 0x85ebca6bu));
+                if (us == 0u) us = 1u;
+                float UNext() { us ^= us << 13; us ^= us >> 17; us ^= us << 5; return (us & 0xffffffu) / 16777216f; }
+                int uPlaced = 0;
+                for (int att = 0; att < uTarget * 3 && uPlaced < uTarget && v.Count < 110000; att++)
+                {
+                    float x = x0 + UNext() * spanX;
+                    float z = z0 + UNext() * spanZ;
+                    float cl = FmNoise(x * 0.016f + 21f, z * 0.016f - 13f);
+                    if (UNext() > 0.18f + 1.0f * cl) continue;
+                    float h = FmGridHeight(gh, n, (x - x0) * invX, (z - z0) * invZ);
+                    float hx1 = FmHeightAt(x + 3f, z), hx0 = FmHeightAt(x - 3f, z);
+                    float hz1 = FmHeightAt(x, z + 3f), hz0 = FmHeightAt(x, z - 3f);
+                    Vector3 tn = new Vector3(-(hx1 - hx0) / 6f, 1f, -(hz1 - hz0) / 6f).normalized;
+                    if (tn.y < 0.72f) continue;
+                    byte blkU = FmBlockAt(x, z);
+                    if ((blkU & 1) != 0 && FmNearTris(d.roadTop, x, z, 6.2f)) continue;
+                    if ((blkU & 2) != 0 && FmNearTris(d.water, x, z, 0.8f)) continue;
+                    if ((blkU & 4) != 0 && FmNearTris(d.trails, x, z, 1.2f)) continue;
+                    if ((blkU & 8) != 0 && FmNearBuildings(d.buildings, x, z, 2.0f)) continue;
+                    float ur = UNext();
+                    NatureSpecies sp;
+                    bool nearWater = (blkU & 2) != 0 && FmNearTris(d.water, x, z, 7f);
+                    if (ur < 0.15f) sp = _fmBush1;
+                    else if (ur < 0.28f) sp = _fmBush2;
+                    else if (ur < 0.38f) sp = _fmPlant2;
+                    else if (ur < 0.46f) sp = _fmRosette;
+                    else if (ur < 0.55f) sp = _fmLowLeaf;
+                    else if (ur < 0.64f) sp = _fmFlower;
+                    else if (ur < 0.70f) sp = nearWater || UNext() < 0.25f ? _fmReeds : _fmGrasstuft;
+                    else if (ur < 0.79f) sp = _fmGrasstuft;
+                    else if (ur < 0.85f) sp = _fmStone1;
+                    else if (ur < 0.89f) sp = _fmStone2;
+                    else if (ur < 0.92f) sp = _fmStone3;
+                    else if (ur < 0.94f) sp = _fmMushroom1;
+                    else if (ur < 0.96f) sp = _fmMushroom2;
+                    else if (ur < 0.985f) sp = _fmLog;
+                    else sp = _fmRoot;
+                    if (sp == null) continue;
+                    Vector3[] sv = sp.DVerts; Vector3[] sn = sp.DNormals; Color[] sc = sp.DColors; int[] st = sp.DTris;
+                    if (sv == null || st == null || st.Length == 0) continue;
+                    float uscale = sp == _fmBush1 || sp == _fmBush2 ? 0.55f + UNext() * 0.55f : 0.75f + UNext() * 0.65f;
+                    float yaw = UNext() * 360f;
+                    float br = 0.84f + UNext() * 0.30f;
+                    Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+                    Vector3 pos = new Vector3(x, h - 0.06f, z);
+                    int baseIdx = v.Count;
+                    Matrix4x4 m = Matrix4x4.TRS(pos, rot, new Vector3(uscale, uscale, uscale));
+                    for (int i = 0; i < sv.Length; i++)
+                    {
+                        v.Add(m.MultiplyPoint3x4(sv[i]));
+                        Vector3 nn = sn != null && i < sn.Length ? rot * sn[i] : Vector3.up;
+                        nrm.Add(nn.sqrMagnitude > 1e-6f ? nn.normalized : Vector3.up);
+                        Color cc = sc != null && i < sc.Length ? sc[i] : Color.white;
+                        col.Add(FmCol(cc.r * br, cc.g * br, cc.b * br));
+                    }
+                    for (int i = 0; i < st.Length; i++) tris.Add(baseIdx + st[i]);
+                    uPlaced++;
+                }
             }
         }
 
@@ -1523,15 +1632,25 @@ namespace KareraSpec
 
         void AddFmBuildings(FmCellData d, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
             List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
-            List<Vector3> colV, List<int> colT, bool collectCollider)
+            List<Vector3> colV, List<int> colT, bool collectCollider, bool allowUpgrade = true)
         {
             if (d.buildings == null || d.buildings.Count == 0) return;
             float invX = n / spanX, invZ = n / spanZ;
+            var thB = FmThemeOf(d);
+            var budB = new FmBldBudget();
             for (int bi = 0; bi < d.buildings.Count; bi++)
             {
                 var b = d.buildings[bi];
                 int hn = b.hull.Length / 2;
                 if (hn < 3) continue;
+                // Upgraded buildings (atlas house / landmark / gas station)
+                // skip the prism here; AddFmDressing emits their models and
+                // colliders with the identical budgeted selection.
+                if (_fmDressReady && allowUpgrade)
+                {
+                    var bplan = FmPlanBuilding(d, thB, budB, bi, b, gh, n, x0, z0, invX, invZ);
+                    if (bplan.kind != FmBldKind.Prism) continue;
+                }
                 float cx = 0f, cz = 0f;
                 float minH = float.MaxValue;
                 for (int k = 0; k < hn; k++)
@@ -1895,39 +2014,61 @@ namespace KareraSpec
             int pz = Mathf.Clamp(Mathf.FloorToInt((world.z - FM_MIN_Z) / FM_CELL), 0, FM_ROWS - 1);
             float bestD2 = float.MaxValue;
             bool found = false;
-            Vector3 bestPos = world, bestFwd = forward;
-            for (int cz = pz - 2; cz <= pz + 2; cz++)
+            Vector3 bestPos = world, bestCentroid = world, bestFwd = forward;
+            // Expand ring by ring; after ring r, any unscanned cell is at
+            // least r*FM_CELL away, so a nearest point closer than that is
+            // guaranteed global and we can stop early (fast respawn/runtime
+            // off-road scan).
+            for (int ring = 1; ring <= 4; ring++)
             {
-                if (cz < 0 || cz >= FM_ROWS) continue;
-                for (int ci = pc - 2; ci <= pc + 2; ci++)
+                for (int cz = pz - ring; cz <= pz + ring; cz++)
                 {
-                    if (ci < 0 || ci >= FM_COLS) continue;
-                    var data = _fmCellData[cz * FM_COLS + ci];
-                    var list = data.roadTop;
-                    for (int i = 0; i + 8 < list.Count; i += 9)
+                    if (cz < 0 || cz >= FM_ROWS) continue;
+                    for (int ci = pc - ring; ci <= pc + ring; ci++)
                     {
-                        Vector3 a = new Vector3(list[i], list[i + 1], list[i + 2]);
-                        Vector3 b = new Vector3(list[i + 3], list[i + 4], list[i + 5]);
-                        Vector3 c = new Vector3(list[i + 6], list[i + 7], list[i + 8]);
-                        // Spawn at the triangle centroid (inside the lane, never on
-                        // the road edge where one side could drop onto lower terrain).
-                        Vector3 cp = (a + b + c) / 3f;
-                        float dx = cp.x - world.x, dz = cp.z - world.z;
-                        float dist = dx * dx + dz * dz;
-                        if (dist < bestD2)
+                        if (ci < 0 || ci >= FM_COLS) continue;
+                        if (ring > 1 && Mathf.Abs(ci - pc) < ring && Mathf.Abs(cz - pz) < ring) continue; // shell only
+                        var data = _fmCellData[cz * FM_COLS + ci];
+                        if (data == null) continue;
+                        var list = data.roadTop;
+                        for (int i = 0; i + 8 < list.Count; i += 9)
                         {
-                            bestD2 = dist; bestPos = cp; found = true;
-                            Vector3 e1 = b - a, e2 = c - a, e3 = c - b;
-                            Vector3 bestEdge = e1.sqrMagnitude >= e2.sqrMagnitude ? (e1.sqrMagnitude >= e3.sqrMagnitude ? e1 : e3) : (e2.sqrMagnitude >= e3.sqrMagnitude ? e2 : e3);
-                            bestFwd = new Vector3(bestEdge.x, 0f, bestEdge.z);
+                            Vector3 a = new Vector3(list[i], list[i + 1], list[i + 2]);
+                            Vector3 b = new Vector3(list[i + 3], list[i + 4], list[i + 5]);
+                            Vector3 c = new Vector3(list[i + 6], list[i + 7], list[i + 8]);
+                            ClosestOnTriXZ(world, a, b, c, out Vector3 cp, out float distSq);
+                            if (distSq < bestD2)
+                            {
+                                bestD2 = distSq; bestPos = cp; found = true;
+                                bestCentroid = (a + b + c) / 3f;
+                                Vector3 e1 = b - a, e2 = c - a, e3 = c - b;
+                                Vector3 bestEdge = e1.sqrMagnitude >= e2.sqrMagnitude
+                                    ? (e1.sqrMagnitude >= e3.sqrMagnitude ? e1 : e3)
+                                    : (e2.sqrMagnitude >= e3.sqrMagnitude ? e2 : e3);
+                                bestFwd = new Vector3(bestEdge.x, 0f, bestEdge.z);
+                            }
                         }
                     }
                 }
+                float ringR = ring * FM_CELL;
+                if (found && bestD2 <= ringR * ringR) break;
             }
             if (!found) return false;
+            // Nudge the nearest-edge point toward the triangle centroid so a
+            // recovered car materialises inside the carriageway, not on the
+            // lip where one side drops onto the embankment.
+            Vector3 toC = bestCentroid - bestPos; toC.y = 0f;
+            float dC = toC.magnitude;
+            if (dC > 0.05f)
+            {
+                float nudge = Mathf.Min(0.45f, dC * 0.25f);
+                bestPos.x += toC.x / dC * nudge;
+                bestPos.z += toC.z / dC * nudge;
+            }
             if (bestFwd.sqrMagnitude < 0.01f) bestFwd = forward;
             bestFwd.Normalize();
-            if (preferredForward.sqrMagnitude > 0.01f && Vector3.Dot(bestFwd, preferredForward) < 0f) bestFwd = -bestFwd;
+            Vector3 pf = new Vector3(preferredForward.x, 0f, preferredForward.z);
+            if (pf.sqrMagnitude > 0.01f && Vector3.Dot(bestFwd, pf) < 0f) bestFwd = -bestFwd;
             pos = bestPos;
             // Spawn on the LIFTED surface the collider draws, not the raw
             // source-centroid Y (which can sit metres under the mesh where
@@ -1936,7 +2077,6 @@ namespace KareraSpec
             forward = bestFwd;
             return true;
         }
-
         static void ClosestOnTriXZ(Vector3 p, Vector3 a, Vector3 b, Vector3 c, out Vector3 cp, out float distSq)
         {
             // Closest point in XZ; Y interpolated on the triangle.
