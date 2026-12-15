@@ -1280,7 +1280,7 @@ namespace KareraSpec
                         // the kerb on tight bends where the fine ribbon is
                         // short, so leaving the road meant falling off a ledge.
                         float roadClampW = 1f - SmoothStepEdge(4f, 24f, nearest - bestHw);
-                        h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.35f), roadClampW);
+                        h = Mathf.Lerp(h, Mathf.Min(h, minSurf - 0.15f), roadClampW);
                     }
                     _baseH[z * _baseNX + x] = h;
                     _baseNat[z * _baseNX + x] = natY;
@@ -3742,8 +3742,8 @@ namespace KareraSpec
             for (int i = 0; i < stations.Count; i++)
             {
                 var f = Profile.FrameAt(stations[i]);
-                v.Add(P(f, -1.18f, 0.02f));
-                v.Add(P(f, 1.18f, 0.02f));
+                v.Add(P(f, -1.18f, 0.005f));
+                v.Add(P(f, 1.18f, 0.005f));
                 float vv = stations[i] / 12f;
                 uv.Add(new Vector2(0f, vv));
                 uv.Add(new Vector2(1f, vv));
@@ -4768,7 +4768,7 @@ namespace KareraSpec
                 float lat = Mathf.Clamp(Vector3.Dot(right, world - cp), -Profile.HalfWidth[idx], Profile.HalfWidth[idx]);
                 float bank = Profile.Bank != null ? Profile.Bank[idx] : Mathf.Clamp(Profile.Curvature[idx] * 2f, -0.08f, 0.08f);
                 float surf = cp.y - lat * bank;
-                result = Mathf.Min(result, Mathf.Lerp(y, Mathf.Min(y, surf - 0.30f), w)); // matches the ground grid's minSurf-0.35 target (was -0.10: a ~0.25 m step where ribbon converges to grid on switchbacks)
+                result = Mathf.Min(result, Mathf.Lerp(y, Mathf.Min(y, surf - 0.15f), w)); // matches the ground grid's minSurf-0.15 target (reduced from 0.35/0.30 to bring ground closer to road)
             }
             return result;
         }
