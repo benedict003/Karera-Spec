@@ -354,7 +354,7 @@ namespace KareraSpec
                 n = cp.Length;
             }
 
-            const int SPS = 64;
+            const int SPS = 128;
             var dense = new List<Vector3>(n * SPS);
             var denseW = new List<float>(n * SPS);
             if (prof.IsSprint)
