@@ -60,7 +60,7 @@ namespace KareraSpec
             var ta = Resources.Load<TextAsset>("Data/nature_pack");
             if (ta == null)
             {
-                Debug.LogWarning("NaturePackFactory: Resources/Data/nature_pack.txt missing - Malico nature pack disabled");
+                Debug.LogWarning("NaturePackFactory: Resources/Data/nature_pack.txt missing - nature pack disabled");
                 return;
             }
             var parsed = ParseObj(ta.text);

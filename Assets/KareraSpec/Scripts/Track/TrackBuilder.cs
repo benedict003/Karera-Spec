@@ -783,14 +783,14 @@ namespace KareraSpec
             BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildPhilippineTrees(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def);
             // Scenery side streets: Malico uses the village street network
             // from the attached TerraPrinter GLB tile, true to its map frame.
-            if (def.id == "malico") BuildSceneryRoads(def, pal);
+            
             // Stylized rock fields covering the mountain slopes/ridges (built
             // after the scenery roads so rocks keep clear of side streets).
             BuildMountainRocks(def);
             // Malico mountain nature: fill the slopes with the Low-poly Nature
             // Pack (trees, bushes, plants, stones, logs, mushrooms) and patchy
             // meadow grass, with near-detail / far-low-quality chunk LODs.
-            if (def.id == "malico") BuildMalicoNatureFill(def);
+            
             // Grounding pass: analytic TerrainHeightAt can sit metres off the
             // actual terrain triangles (ribbon chords between lateral columns,
             // 16 m base grid), which showed as props floating beside the road.
@@ -942,11 +942,7 @@ namespace KareraSpec
         /// <summary>Diagnostics for the topology harness: natural ground and
         /// raw Malico DEM (NaN outside the tile) at a world position.</summary>
         public float DebugNaturalY(Vector3 world) => NaturalGroundY(world);
-        public float DebugDemY(Vector3 world)
-        {
-            float demY = SampleMalicoDem(world.x, world.z, out float wgt);
-            return wgt > 0f ? demY : float.NaN;
-        }
+        public float DebugDemY(Vector3 world) => float.NaN;
 
         float SampleGroundGrid(float[] grid, Vector3 world)
         {
@@ -1059,7 +1055,7 @@ namespace KareraSpec
             // Real mountain topology: the DEM is the natural surface inside its
             // tile (feathered at the rect edges). True scale beside the road;
             // ridges grow farther out like the printed topology model.
-            if (Profile.Def != null && Profile.Def.id == "malico" && _demH != null)
+            
             {
                 float demY = SampleMalicoDem(wx, wz, out float demW);
                 if (demW > 0f)
@@ -1112,33 +1108,8 @@ namespace KareraSpec
 
         static void LoadMalicoDem()
         {
-            if (_demTried) return;
+            // Malico track removed; DEM loading is a no-op.
             _demTried = true;
-            var ta = Resources.Load<TextAsset>("Data/malico_dem_full");
-            if (ta == null) ta = Resources.Load<TextAsset>("Data/malico_dem");
-            if (ta == null) { Debug.LogWarning("TrackBuilder: malico_dem.txt missing — procedural mountains only"); return; }
-            try
-            {
-                var lines = ta.text.Split('\n');
-                var hdr = lines[1].Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-                var ci = System.Globalization.CultureInfo.InvariantCulture;
-                _demLon0 = double.Parse(hdr[0], ci); _demLat0 = double.Parse(hdr[1], ci);
-                _demLon1 = double.Parse(hdr[2], ci); _demLat1 = double.Parse(hdr[3], ci);
-                _demNX = int.Parse(hdr[4], ci); _demNZ = int.Parse(hdr[5], ci);
-                _demH = new float[_demNX * _demNZ];
-                int k = 0;
-                for (int li = 2; li < lines.Length && k < _demH.Length; li++)
-                {
-                    foreach (var tok in lines[li].Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        if (k >= _demH.Length) break;
-                        _demH[k++] = float.Parse(tok, ci);
-                    }
-                }
-                if (k < _demH.Length) { _demH = null; Debug.LogWarning("TrackBuilder: malico_dem.txt truncated"); }
-                else Debug.Log($"TrackBuilder: malico DEM loaded {_demNX}x{_demNZ} from {ta.name}");
-            }
-            catch (Exception e) { _demH = null; Debug.LogWarning($"TrackBuilder: malico_dem parse failed: {e.Message}"); }
         }
 
         // DEM height (game Y) at a world XZ, plus a 0..1 feather weight by
@@ -2405,7 +2376,7 @@ namespace KareraSpec
         {
             // Malico uses the attached Low-poly Nature Pack for ALL trees (the
             // mountain fill layer builds them in BuildMalicoNatureFill).
-            if (def.id == "malico") return;
+            
             var lush = TreePackFactory.Get("Tree_average_lush");
             var regular = TreePackFactory.Get("Tree_average_regular");
             var bare = TreePackFactory.Get("Tree_average_bare");
@@ -3067,7 +3038,7 @@ namespace KareraSpec
                 roadConeWhite = MatUtil.Create(new Color(0.95f, 0.94f, 0.90f), 0f, 0.30f);
                 roadConeWhite.name = "RoadConeWhite"; roadConeWhite.enableInstancing = true; _mats.Add(roadConeWhite);
             }
-            bool malicoNature = def.id == "malico";
+            bool malicoNature = false;
             var treeNames = new[] { "tree_palm", "tree_palmTall", "tree_palmBend", "tree_oak", "tree_default", "tree_fat", "tree_tall", "tree_simple" };
             var trees = new List<GameObject>();
             var rockNames = new[] { "rock_largeA", "rock_largeB", "rock_largeC", "rock_smallA", "rock_smallB", "rock_smallC" };
@@ -5414,7 +5385,7 @@ namespace KareraSpec
             // trees are replaced by the attached Low-poly Nature Pack species
             // (pine / cypress / columnar / broadleaf / dead trees), keeping the
             // same placement, TreeFall triggers and rock deconfliction.
-            bool malicoNature = def.id == "malico";
+            bool malicoNature = false;
             NatureSpecies nPine = null, nCypress = null, nColumnar = null, nBroadleaf = null, nDead = null, nBigDead = null;
             Material natureTreeMat = null;
             if (malicoNature)
