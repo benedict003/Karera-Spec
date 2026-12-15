@@ -66,10 +66,10 @@ new code, tunables as public fields. Vehicle physics untouched throughout.
 ## Track roster change (2026-12-13, later)
 
 Canyon Scramble, Coast and Peaks were removed. The game now ships exactly two
-tracks in `Resources/Data/tracks.json` (and the code-generated fallback track
-was deleted — missing JSON now logs an error instead of inventing a circuit):
+tracks in `Resources/Data/tracks.json` (Malico and Full Map); the Cabarroguis
+Loop (quirino) track and its code branches were removed in a later cleanup, so
+the small loop circuit is no longer playable:
 
-- **Cabarroguis Loop (quirino)** — unchanged real OSM loop, 7025 m.
 - **Malico (Corlandia-Kalit)** — new 5859 m mountain loop digitized from the
   Malico road (Villa Verde Trail, San Nicolas, Pangasinan): hero leg traces
   Corlandia Farm → Malico Rock View → Cup of Stories summit switchbacks →
@@ -79,7 +79,7 @@ was deleted — missing JSON now logs an error instead of inventing a circuit):
   hairpins like the real zigzag; `TrackGeometryReport` parity with Quirino).
   Theme `peaks` for full mountain horizon amplitude. Verified in-game:
   track builds, 1172 pines / 491 houses placed, clean drive log, minimap
-  texture passes (`MinimapVerify` now covers quirino + malico). Satellite
+  texture passes (`MinimapVerify` now covers malico + fullmap). Satellite
   check (Esri World Imagery, Malico 16.1573N 120.8267E): the real road is
   near-empty mountain with one village cluster (~73 households) amid deeply
   dissected brown/grey ridges — mountain tracks therefore use one summit

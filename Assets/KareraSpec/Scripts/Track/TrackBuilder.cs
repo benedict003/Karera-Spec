@@ -781,10 +781,9 @@ namespace KareraSpec
             // street props, parked vehicles, scenery side streets) runs on ALL
             // maps so every track has the same roadside topology.
             BuildVillageHouses(def); BuildTownBuildings(def); BuildGasStations(def); BuildBananaPlants(def); BuildPhilippineTrees(def); BuildRoadsideVegetation(def); BuildLandmarksAndGuides(def); BuildStreetProps(def); BuildParkedVehicles(def);
-            // Scenery side streets: Quirino uses OSM ways (Quirino world coords);
-            // Malico uses the village street network from the attached
-            // TerraPrinter GLB tile. Both are true to their own map frames.
-            if (def.id == "quirino" || def.id == "malico") BuildSceneryRoads(def, pal);
+            // Scenery side streets: Malico uses the village street network
+            // from the attached TerraPrinter GLB tile, true to its map frame.
+            if (def.id == "malico") BuildSceneryRoads(def, pal);
             // Stylized rock fields covering the mountain slopes/ridges (built
             // after the scenery roads so rocks keep clear of side streets).
             BuildMountainRocks(def);
@@ -1461,9 +1460,8 @@ namespace KareraSpec
         }
 
         // Roadside village houses (Kenney CC0 suburban/modular FBX in
-        // Resources/Models/Houses): placed along the village segments of
-        // the Quirino loop (Gundaway/Zamora near start, Burgos south,
-        // Santo Domingo east), sized to ~5-6.5 m tall with bounds-fitted
+        // Resources/Models/Houses): placed along the Malico village segments
+        // (and Full Map settlements), sized to ~5-6.5 m tall with bounds-fitted
         // box colliders so they cannot be driven through.
         // Village houses from the LowPoly House 20 Pack (fallback: Kenney houses).
         // Densified frontage in the village clusters + second rows behind, rural
@@ -1702,10 +1700,9 @@ namespace KareraSpec
             // 3) Scenery (non-playable) OSM side streets: houses fronting them,
             //    denser near the playable loop / village clusters, sparser far out.
             int sceneryPlaced = 0;
-            // Scenery side streets are Quirino OSM data — only front them with
-            // houses on Quirino itself (elsewhere they would scatter through
-            // unrelated mountain/interior terrain near the world origin).
-            var sceneryAsset = def.id == "quirino" ? Resources.Load<TextAsset>("Data/scenery_roads") : null;
+            // Scenery side streets were removed with the small loop circuit;
+            // only Malico fronts scenery roads with houses.
+            TextAsset sceneryAsset = null;
             if (sceneryAsset != null)
             {
                 var data = JsonUtility.FromJson<SceneryRoadData>(sceneryAsset.text);
@@ -1989,9 +1986,7 @@ namespace KareraSpec
             Debug.Log($"TrackBuilder: placed {placed} town buildings (fbx_files) on {def.id}");
         }
 
-        // Gas stations at real OSM locations around the Cabarroguis loop
-        // (amenity=fuel; game coords via the generator transform
-        // x=(lon-121.520)*106700, z=-(lat-16.487)*110574 at 1:1 scale).
+        // Gas stations at real OSM fuel locations (Malico / Full Map coords).
         // Pushed Euclidean-clear of the playable road by bounding radius.
         void BuildGasStations(TrackDef def)
         {
@@ -2603,13 +2598,10 @@ namespace KareraSpec
             Debug.Log($"TrackBuilder: Philippine trees on {def.id}: {placedFruit} fruit (mango/tamarind/duhat/star apple/kamanchile), {placedShade} shade (rain tree/mahogany), {placedPalm} coconut palms, {placedForest} native forest (narra/molave/almaciga/yakal/kamagong/banaba/dao/kalumpit/benegad), {placedBush} flower bushes");
         }
 
-        // Landmarks + guide props for the Quirino loop (procedural low-poly,
-        // shared lite materials): church at Gundaway, school, water tower at
-        // Santo Domingo, basketball court at Burgos, market stalls along the
-        // village segment, the town circle (Dr. B. Cu Circle in the real
-        // Cabarroguis map projects onto s~12228 on the 1:1 loop), a 7-Eleven-style
-        // convenience store (market side, s~2148). (Road-edge railings on bend
-        // outsides are built by BuildRailings from the road-tool railing models.)
+        // Landmarks + guide props (procedural low-poly, shared lite materials):
+        // church, school, water tower, basketball court, market stalls, town
+        // circle, convenience store. (Road-edge railings on bend outsides are
+        // built by BuildRailings from the road-tool railing models.)
         void BuildLandmarksAndGuides(TrackDef def)
         {
             var group = new GameObject("Landmarks");
@@ -2727,7 +2719,7 @@ namespace KareraSpec
             // Church sits across the Maharlika corridor north of the loop's
             // north edge — anchored to its OSM position (game 592,-3472).
             {
-                float churchS = def.id == "quirino" ? NearestS(new Vector3(592f, 0f, -3472f)) : 150f;
+                float churchS = 150f;
                 var r = RootAt(churchS, -(hw + 13f), 0f, 12.5f);
                 Box(r, "ChurchNave", new Vector3(0f, 2.4f, 0f), new Vector3(8f, 4.8f, 16f), white, collide: true);
                 Box(r, "ChurchRoofL", new Vector3(-2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, 38f));
@@ -2741,8 +2733,8 @@ namespace KareraSpec
             // School / municipal hall. Real Zamora Elementary School is east
             // of the west leg (game 242,-1986) — anchored there, east side.
             {
-                float schoolS = def.id == "quirino" ? NearestS(new Vector3(242f, 0f, -1986f)) : 330f;
-                var r = RootAt(schoolS, def.id == "quirino" ? -(hw + 12f) : hw + 12f, 0f, 11f);
+                float schoolS = 330f;
+                var r = RootAt(schoolS, hw + 12f, 0f, 11f);
                 Box(r, "Hall", new Vector3(0f, 3f, 0f), new Vector3(16f, 6f, 9f), new Color(0.88f, 0.82f, 0.68f), collide: true);
                 Box(r, "HallRoof", new Vector3(0f, 6.3f, 0f), new Vector3(17f, 0.4f, 10f), new Color(0.5f, 0.22f, 0.16f));
                 var glass = new Color(0.15f, 0.18f, 0.22f);
@@ -2785,12 +2777,12 @@ namespace KareraSpec
                     ai++;
                 }
             }
-            // Town circle (like the real Dr. B. Cu Circle in Cabarroguis):
+            // Town circle (round plaza, central monument, flag and hedge ring):
             // round plaza, central monument, flag and hedge ring.
             {
                 // Real Dr. B. Cu Circle: game (650,-2466), just south of the
                 // north edge — NOT on the east leg where 6113f put it.
-                float circleS = def.id == "quirino" ? NearestS(new Vector3(650f, 0f, -2466f)) : Profile.Length * 0.30f;
+                float circleS = Profile.Length * 0.30f;
                 float hwHere = Profile.FrameAt(Profile.Wrap(circleS)).HalfWidth;
                 var r = RootAt(circleS, hwHere + 15f, 0f, 15f);
                 var pave = new Color(0.72f, 0.70f, 0.66f);
@@ -2819,7 +2811,7 @@ namespace KareraSpec
             // 7-Eleven-style convenience store (striped sign, glass front,
             // canopy) on the market side of the loop.
             {
-                float storeS = def.id == "quirino" ? 2148f : Profile.Length * 0.60f;
+                float storeS = Profile.Length * 0.60f;
                 float hwStore = Profile.FrameAt(Profile.Wrap(storeS)).HalfWidth;
                 var r = RootAt(storeS, hwStore + 11f, 0f, 12f);
                 var wall = new Color(0.93f, 0.93f, 0.91f);
@@ -3041,7 +3033,7 @@ namespace KareraSpec
             return go.transform;
         }
 
-        // Street props + nature fill for Quirino (Kenney CC0 City Kit Roads
+        // Street props + nature fill (Kenney CC0 City Kit Roads
         // + Nature Kit): streetlights along village segments, warning signs
         // on bend outsides, cone clusters, and broadleaf/palm tree + rock
         // scatter across the fields (lamps/signs/rocks visual-only; trees are
@@ -3681,11 +3673,11 @@ namespace KareraSpec
             // (Invented branches replaced by real OSM side roads below.)
 
             // Real side roads from OpenStreetMap (baked to
-            // Data/scenery_roads.json at the same 1:1 scale/origin as the
-            // Quirino centreline): neighbouring highway ways near the loop,
+            // Data/malico_scenery_roads.json at the same 1:1 scale/origin as
+            // the Malico centreline): neighbouring highway ways near the loop,
             // ribbon-built at true alignment as display-only roads.
             int built = 0; float totalLen = 0f;
-            string sceneryName = def != null && def.id == "malico" ? "Data/malico_scenery_roads" : "Data/scenery_roads";
+            string sceneryName = "Data/malico_scenery_roads";
             var sceneryAsset = Resources.Load<TextAsset>(sceneryName);
             if (sceneryAsset != null)
             {
@@ -4112,7 +4104,7 @@ namespace KareraSpec
                     //  medium  5.0 <= hw < 6.9   : + bike-lane divider lines (1.9 m from edge)
                     //  wide    hw >= 6.9         : double-yellow centre + dashed dividers at +-hw/2 (4 lanes)
                     // Thresholds are absolute metres: Malico's 9.7 m hairpin aprons
-                    // stay "narrow" mountain road; Quirino mixes all three classes.
+                    // stay "narrow" mountain road; settlements mix all three classes.
                     float hwAvg = 0.5f * (hw0 + hw1);
                     if (hwAvg >= 6.9f) clsWide += segLen;
                     else if (hwAvg >= 5.0f) clsMedium += segLen;
@@ -5387,7 +5379,7 @@ namespace KareraSpec
             }
             // Local-window search around the placement s (samples are 1 m):
             // a global scan is O(track length) per prop and far too slow on
-            // the 14 km Quirino loop. +-180 m covers bend chords/hairpins.
+            // the Full Map. +-180 m covers bend chords/hairpins.
             Vector3 PushOut(Vector3 pos, float hintS, float minBeyondEdge, out TrackFrame nearFrame, out float nearS)
             {
                 nearFrame = default; nearS = 0f;

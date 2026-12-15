@@ -162,7 +162,7 @@ namespace KareraSpec
 
         static TrackDef[] FallbackTracks()
         {
-            // Only Quirino Loop + Malico ship now (Resources/Data/tracks.json);
+            // Only Malico + Full Map ship now (Resources/Data/tracks.json);
             // no code-generated fallback circuit. If the JSON is missing the
             // Load() error log fires and the track list stays empty.
             return Array.Empty<TrackDef>();

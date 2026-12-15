@@ -93,6 +93,32 @@ Emission rules:
   road-side barrier) are emitted as kind 4 placements with negative chain
   ids so no guardrail beam connects.
 
+## Object styling rule — FullMap follows Malico, accurate to Google Maps 3D
+
+The FullMap dressing must follow the Malico map's object palette and
+placement philosophy, then anchor every object to its real-world location:
+
+- **Same object palette as Malico:** Low-poly Nature Pack (pine, cypress,
+  columnar, broadleaf, dead, bigdead, bush1/2, plant2, rosette, lowleaf,
+  flower, reeds, grasstuft, stone1..3, mushroom1/2, log, root) for the
+  mountain/forest slopes; TreesPack + Philippine trees (mango, acacia, palm,
+  Bush_average, Flower_bush_red/white, Tree_average_*, Tree_small_*,
+  Tree_Spruce_*) for settlements; HousesPack atlas houses along village
+  segments; Kenney city Props (road-signs, light-curved/light-square,
+  construction cones/barriers/fence, road-side-barrier, parked vehicles,
+  tree_default/fat/oak/palm/*) for roadside furniture.
+- **Google Maps 3D accuracy:** place objects at real-world OSM positions for
+  each tile's coordinates so the tile matches satellite imagery — town halls,
+  churches, schools, markets, sari-sari stores, jeepney terminals, and tree
+  lines where they appear on the ground. Do not scatter objects randomly
+  across open terrain; follow the road network and settlement footprints.
+- **Per-tile ownership:** each agent edits only its own tile's JSON block in
+  `fullmap_tiles.json` (theme + density knobs). Placement is deterministic per
+  tile (`d.id` seeded), so editing one tile never changes another.
+- **Keep the Intel UHD perf budget:** merged cell meshes, LOD0/LOD1/LOD2
+  streaming, single shared `Karera/Lite` vertex-colour material; avoid
+  per-object GameObjects on FullMap.
+
 ## Audit commands and gates
 - `RoadGroundAudit.RunTilesSmoke` (~10 s, audits neighbour cells only).
 - `RoadGroundAudit.RunTiles` (24 tiles, 352 foci, 1,408 cells, ~1 min).

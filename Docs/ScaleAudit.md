@@ -32,16 +32,7 @@ wrong, what changed, and the evidence. Companion transform script:
 
 ## What was wrong and is now corrected
 
-### 1. Cabarroguis Loop was built at 0.5× real scale
-Commit `b5fe182` ("Half-size Quirino (7.03km)") regenerated the loop at
-exactly half size about origin (0,0) = lon 121.520 / lat 16.487.
-Inverse applied: every point `x,z ×2` (elevations were already real metres,
-unchanged). Spline length **6,999 m → 14,026 m** (the original 14.03 km OSM
-loop). Matching updates: `scenery_roads.json` coords ×2, gas-station OSM
-positions ×2, landmark anchors (church/school/town circle) ×2, convenience
-store arc position 1074 → 2148 m.
-
-### 2. Malico sprint was built at 0.46638× horizontal scale, mountains ×5.5
+### 1. Malico sprint was built at 0.46638× horizontal scale, mountains ×5.5
 The GLB road fit used `game = A + 0.46638·R(−2.24°)·(geo−ref)`,
 A = (856,144), while track elevations were already true metres (checked:
 DEM along the road vs track elevation fits slope 1.006, intercept −0.6 m).
@@ -58,7 +49,7 @@ rises up to ~+64 m and falls ~−70 m — foothill relief at its true size,
 with the engineered bench cut-wall (steep rock face right beside the
 asphalt) unchanged because that is road engineering, in metres, either way.
 
-### 3. Player cars were shrunk to 85%
+### 2. Player cars were shrunk to 85%
 `CarVisualFactory` applied a global `CarScale = 0.85` to visual rig, wheel
 positions/radius and body collider: a 4.56 m Civic effectively became
 3.9 m long / 1.6 m wide next to life-size parked cars and 6–7 m roads.
@@ -70,11 +61,11 @@ The 13 procedural cars now use real per-model dimensions
 4.78×1.92×1.39 m, GT-R 4.72×1.90×1.37 m), cabin height follows the real
 overall height, and tyre section width is a real ~0.20–0.29 m (was 0.12 m).
 
-### 4. Chase camera was lowered 15% to match the shrunken cars
+### 3. Chase camera was lowered 15% to match the shrunken cars
 Offset y 1.9125 → **2.25 m** in code and in all three scene assets
 (2.25 m is back above the true 1.35 m roofline with the road ahead clear).
 
-### 5. Full Map buildings were all exactly 8.5 m tall
+### 4. Full Map buildings were all exactly 8.5 m tall
 The runtime scaled printed heights `×0.58` clamped to ≤8.5 m. Measured in
 `fullmap.bytes`: printed building heights span only p10–p90 = 26.9–30.7 m
 (a near-uniform minimum print extrusion in TerraPrinter), so **100% of
