@@ -15,10 +15,10 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing: close behind the car, but the camera rides clearly
-        // ABOVE the hatchback's roofline (~1.35 m) so the road ahead is always
-        // visible over the car. The scene asset stores this same offset -
-        // keep the two in sync (see CameraVerify).
+        // Chase framing: close behind the car, 2.25 m up - clearly above the
+        // hatchback's roofline (~1.35 m at true 1:1 car size) so the road
+        // ahead stays visible over the car. The scene asset stores this
+        // same offset - keep the two in sync (see CameraVerify).
         public Vector3 offset = new Vector3(0f, 2.25f, -4.0f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field

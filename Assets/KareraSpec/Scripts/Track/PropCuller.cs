@@ -26,10 +26,12 @@ namespace KareraSpec
         readonly List<Collider[]> _colliders = new List<Collider[]>();
         readonly List<Behaviour[]> _behaviours = new List<Behaviour[]>();
         readonly List<bool> _shown = new List<bool>();
+        readonly List<float> _hideSq = new List<float>();
+        readonly List<float> _showSq = new List<float>();
         Camera _cam;
         int _cursor;
 
-        public void Register(Transform root)
+        public void Register(Transform root, float hideDist = HideDist, float showDist = ShowDist)
         {
             if (root == null) return;
             _renderers.Add(root.GetComponentsInChildren<Renderer>(true));
@@ -41,6 +43,8 @@ namespace KareraSpec
                 if (b is TreeFall || b is RockPush) behs.Add(b);
             _behaviours.Add(behs.ToArray());
             _shown.Add(true);
+            _hideSq.Add(hideDist * hideDist);
+            _showSq.Add(showDist * showDist);
             // Distance is measured to the root transform; store roots via
             // the renderer list owner by keeping a parallel transform list.
             _roots.Add(root);
@@ -61,7 +65,7 @@ namespace KareraSpec
                 var root = _roots[i];
                 if (root == null) continue;
                 float d2 = (root.position - camPos).sqrMagnitude;
-                bool wantShown = _shown[i] ? d2 < HideDistSq : d2 < ShowDistSq;
+                bool wantShown = _shown[i] ? d2 < _hideSq[i] : d2 < _showSq[i];
                 if (wantShown == _shown[i]) continue;
                 _shown[i] = wantShown;
                 foreach (var r in _renderers[i]) if (r != null) r.enabled = wantShown;

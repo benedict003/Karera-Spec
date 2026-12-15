@@ -48,6 +48,12 @@ namespace KareraSpec
         public TrackPointDef[] points;
         public PitDef[] pits;
         public PaletteDef palette;
+        // Full-map (24-tile streamed world) fields; absent on classic spline tracks.
+        public string kind;     // "fullmap" for the streamed TerraPrinter world
+        public string mapId;    // Resources/Data/<mapId>.bytes data stem
+        public bool freeRoam;   // optional flag (full map supports race + free drive)
+        public float lengthM;   // optional precomputed route length for menu labels
+        public bool IsFullMap => kind == "fullmap";
     }
 
     [Serializable] public class CarsFile { public int startingMoney; public CarDef[] cars; }

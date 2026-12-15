@@ -25,6 +25,13 @@ namespace KareraSpec
 
         public VehicleController PlayerCtrl => _playerBuilt != null ? _playerBuilt.Controller : null;
         public Transform PlayerRoot => _playerBuilt != null && _playerBuilt.Root != null ? _playerBuilt.Root.transform : null;
+        public bool IsFullMapWorld => _trackBuilder != null && _trackBuilder.IsFullMapTrack;
+        public float PlayerRouteDistance => _playerDistance;
+        public float RouteLengthM => CurrentProfile != null ? CurrentProfile.Length : 0f;
+        public void PaintFullMapMinimap(Color32[] px, int size, float cx, float cz, float spanM)
+        {
+            if (_trackBuilder != null) _trackBuilder.PaintFullMapMinimap(px, size, cx, cz, spanM);
+        }
         public readonly List<BotDriver> Bots = new List<BotDriver>();
         public TrackProfile CurrentProfile { get; private set; }
 
@@ -297,7 +304,8 @@ namespace KareraSpec
         public float TrackLengthOf(string trackId)
         {
             if (_trackLengths.TryGetValue(trackId, out var len)) return len;
-            len = TrackProfile.Build(GameData.TrackById(trackId)).Length;
+            var tdef = GameData.TrackById(trackId);
+            len = tdef != null && tdef.lengthM > 0f ? tdef.lengthM : TrackProfile.Build(tdef).Length;
             _trackLengths[trackId] = len;
             return len;
         }
@@ -572,7 +580,7 @@ namespace KareraSpec
                 RenderSettings.fogMode = FogMode.Linear;
                 RenderSettings.fogColor = pal.Fog();
                 RenderSettings.fogStartDistance = 220f;
-                RenderSettings.fogEndDistance = 2400f; // layered horizon ridges read through haze
+                RenderSettings.fogEndDistance = def.IsFullMap ? 4200f : 2400f; // full map: 4.2 km sightline + streamed terrain ring
                 // Phase 2: gradient (trilight) ambient + warm sun from the
                 // track palette (was: flat ambient + white sun).
                 KareraLighting.ApplyAmbient(pal, AmbientIntensity);
@@ -694,7 +702,7 @@ namespace KareraSpec
             }
             if (_engine != null) _engine.controller = _playerBuilt.Controller;
 
-            _ui.BuildMinimap(CurrentProfile);
+            _ui.BuildMinimap(CurrentProfile, IsFullMapWorld);
             _ui.HideResults();
             _ui.ShowPause(false);
             _ui.ShowMenuPanelOff();
@@ -742,6 +750,20 @@ namespace KareraSpec
         {
             if (_playerBuilt == null || _playerBuilt.Root == null || CurrentProfile == null) return;
             var carPos = _playerBuilt.Root.transform.position;
+            bool fm = _trackBuilder != null && _trackBuilder.IsFullMapTrack;
+            if (fm && !IsRaceMode
+                && _trackBuilder.TryNearestRoadPoint(carPos, _playerBuilt.Root.transform.forward, out Vector3 rp, out Vector3 rf))
+            {
+                _playerBuilt.Root.transform.position = rp + Vector3.up * 0.25f;
+                _playerBuilt.Root.transform.rotation = Quaternion.LookRotation(rf, Vector3.up);
+                var rrb = _playerBuilt.Root.GetComponent<Rigidbody>();
+                if (rrb != null) { rrb.linearVelocity = Vector3.zero; rrb.angularVelocity = Vector3.zero; }
+                if (_playerBuilt.Controller != null) _playerBuilt.Controller.ResetDynamicState();
+                _trackBuilder.FullMapSnap(rp);
+                Physics.SyncTransforms();
+                _ui.Notify(message);
+                return;
+            }
             CurrentProfile.ClosestS(carPos, _lastClosestS, out float s, out float lateral);
             if (Mathf.Abs(lateral) > 40f)
             {
@@ -768,6 +790,7 @@ namespace KareraSpec
             // queued slowdowns, gear/RPM) — otherwise it resumes the instant
             // controls restore and drives the car straight back off the road.
             if (_playerBuilt.Controller != null) _playerBuilt.Controller.ResetDynamicState();
+            if (fm && _trackBuilder != null) _trackBuilder.FullMapSnap(_playerBuilt.Root.transform.position);
             Physics.SyncTransforms();
             _lastClosestS = s;
             _ui.Notify(message);
@@ -785,11 +808,21 @@ namespace KareraSpec
             if (_playerBuilt == null || _playerBuilt.Root == null || PlayerCtrl == null || CurrentProfile == null) return;
             RaceTimeSec += dt;
             var pos = _playerBuilt.Root.transform.position;
+            bool fm = _trackBuilder != null && _trackBuilder.IsFullMapTrack;
+            if (fm)
+            {
+                // Full map: open 20.8 x 28.2 km tile world. No lateral road
+                // net; only recover if off the map or fallen through terrain.
+                if (pos.y < _trackBuilder.FullMapFloorY || !_trackBuilder.FullMapContains(pos))
+                { RespawnPlayer("Returned to the road"); return; }
+                if (pos.y < _trackBuilder.FullMapHeightAt(pos) - 8f)
+                { RespawnPlayer("Returned to the road"); return; }
+            }
             // The distant ground is a fixed topology mesh now (it follows the
             // road elevation), so it is never recentred under the player; the
             // 300 m margin beyond the track bounds plus the far-from-track
             // return below keeps the car on it.
-            if (pos.y < CurrentProfile.MinY - 6f) { RespawnPlayer("Returned to the road"); return; }
+            if (!fm && pos.y < CurrentProfile.MinY - 6f) { RespawnPlayer("Returned to the road"); return; }
 
             CurrentProfile.ClosestS(pos, _lastClosestS, out float s, out float lateral);
             float delta = WrapDelta(s - _lastClosestS, CurrentProfile.Length);
@@ -806,7 +839,7 @@ namespace KareraSpec
 
             // Underground recovery: if the car somehow ended up well below the
             // expected road/terrain surface at its position, return it to the road.
-            if (_trackBuilder != null)
+            if (!fm && _trackBuilder != null)
             {
                 var frAtS = CurrentProfile.FrameAt(s);
                 float expectedY = _trackBuilder.TerrainHeightAt(frAtS, lateral, s);
@@ -815,19 +848,22 @@ namespace KareraSpec
 
             // Open map with a safety net: no walls or edges anywhere, but if you
             // get far from the centreline you are returned to the road.
-            float absLat = Mathf.Abs(lateral);
-            if (absLat > 70f)
+            if (!fm)
             {
-                if (!_farWarned) { _farWarned = true; _ui.Notify("Far from track — returning to road soon"); }
-                _farTimer += dt;
-            }
-            else { _farTimer = 0f; _farWarned = false; }
-            if (absLat > 90f || _farTimer > 2.5f)
-            {
-                _farTimer = 0f;
-                _farWarned = false;
-                RespawnPlayer("Returned to the road");
-                return;
+                float absLat = Mathf.Abs(lateral);
+                if (absLat > 70f)
+                {
+                    if (!_farWarned) { _farWarned = true; _ui.Notify("Far from track — returning to road soon"); }
+                    _farTimer += dt;
+                }
+                else { _farTimer = 0f; _farWarned = false; }
+                if (absLat > 90f || _farTimer > 2.5f)
+                {
+                    _farTimer = 0f;
+                    _farWarned = false;
+                    RespawnPlayer("Returned to the road");
+                    return;
+                }
             }
 
             // Lap boundaries at 0, L, 2L ... finish at laps*L (spawn was behind the line).
@@ -918,6 +954,9 @@ namespace KareraSpec
                 _engine.controller = PlayerCtrl;
                 _engine.active = _state == State.Racing || _state == State.Countdown || _state == State.Finished;
             }
+            // Full map streams 650 m cells around the player (LOD + near colliders).
+            if (_trackBuilder != null && _trackBuilder.IsFullMapTrack && _playerBuilt != null && _playerBuilt.Root != null)
+                _trackBuilder.FullMapTick(_playerBuilt.Root.transform.position);
 
             // Return-to-road key (R primary; Backspace/Enter alternates) via LEVEL
             // sampling, synced every frame BEFORE any early return (Escape block

@@ -156,6 +156,7 @@ namespace KareraSpec
 
         public static TrackProfile Build(TrackDef def)
         {
+            if (def != null && def.IsFullMap) return BuildFullMapRoute(def);
             var prof = new TrackProfile { Def = def, IsSprint = def.sprint };
             var pts = def.points;
             int n = pts.Length;
@@ -482,6 +483,91 @@ namespace KareraSpec
             }
             return prof;
         }
+
+        // Raw-polyline profile for the Full Map: follows the real road control
+        // points (extracted from the TerraPrinter/OSM road ribbons) station by
+        // station with no corner rounding / Catmull-Rom smoothing, so spawn,
+        // bots, progress and minimap stay on the actual road alignment.
+        static TrackProfile BuildFullMapRoute(TrackDef def)
+        {
+            var prof = new TrackProfile { Def = def, IsSprint = true };
+            var pts = def.points;
+            if (pts == null || pts.Length == 0)
+            {
+                prof.Length = 1f; prof.Count = 2; prof.Ds = 1f;
+                prof.Points = new[] { Vector3.zero, Vector3.forward };
+                prof.HalfWidth = new[] { def.halfWidth, def.halfWidth };
+                prof.Curvature = new float[2]; prof.Bank = new float[2]; prof.Heading = new float[2];
+                return prof;
+            }
+            int n = pts.Length;
+            var cp = new Vector3[n];
+            var cpw = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                cp[i] = new Vector3(pts[i].x, pts[i].elevation, pts[i].z);
+                cpw[i] = pts[i].widthScale > 0.01f ? pts[i].widthScale : 1f;
+            }
+            var cum = new double[n];
+            for (int i = 1; i < n; i++) cum[i] = cum[i - 1] + Vector3.Distance(cp[i - 1], cp[i]);
+            double total = cum[n - 1];
+            if (total < 1.0) total = 1.0;
+            float ds = 2f;
+            int count = Mathf.Max(2, Mathf.RoundToInt((float)total / ds) + 1);
+            ds = (float)total / (count - 1);
+            var xs = new Vector3[count];
+            var ws = new float[count];
+            int seg = 0;
+            for (int i = 0; i < count; i++)
+            {
+                double target = (double)i * total / (count - 1);
+                while (seg < n - 2 && cum[seg + 1] < target) seg++;
+                double sl = cum[seg + 1] - cum[seg];
+                float t = sl > 1e-6 ? (float)((target - cum[seg]) / sl) : 0f;
+                xs[i] = Vector3.Lerp(cp[seg], cp[seg + 1], Mathf.Clamp01(t));
+                ws[i] = Mathf.Lerp(cpw[seg], cpw[seg + 1], Mathf.Clamp01(t));
+            }
+            int Idx(int i) => Mathf.Clamp(i, 0, count - 1);
+            var heading = new float[count];
+            var hw = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                var pn = xs[Idx(i + 1)] - xs[Idx(i - 1)];
+                heading[i] = Mathf.Atan2(pn.x, pn.z);
+                hw[i] = def.halfWidth * ws[i];
+            }
+            var curvRaw = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                int p = Idx(i - 1), q = Idx(i + 1);
+                int span = Mathf.Max(1, q - p);
+                curvRaw[i] = WrapAngle(heading[q] - heading[p]) / span / ds;
+            }
+            var curv = new float[count];
+            const int GR = 5;
+            float gsig = 2.0f, gwSum = 0f;
+            var gw = new float[2 * GR + 1];
+            for (int k = -GR; k <= GR; k++) { gw[k + GR] = Mathf.Exp(-(k * k) / (2f * gsig * gsig)); gwSum += gw[k + GR]; }
+            for (int i = 0; i < count; i++)
+            {
+                float sum = 0f;
+                for (int k = -GR; k <= GR; k++) sum += curvRaw[Idx(i + k)] * gw[k + GR];
+                curv[i] = sum / gwSum;
+            }
+            prof.Length = (float)total; prof.Count = count; prof.Ds = ds;
+            prof.Points = xs; prof.HalfWidth = hw; prof.Curvature = curv; prof.Heading = heading;
+            prof.Bank = new float[count]; // real OSM roads: no synthetic banking
+            prof.MinX = float.MaxValue; prof.MaxX = float.MinValue;
+            prof.MinZ = float.MaxValue; prof.MaxZ = float.MinValue;
+            prof.MinY = float.MaxValue; prof.MaxY = float.MinValue;
+            foreach (var v in xs)
+            {
+                prof.MinX = Mathf.Min(prof.MinX, v.x); prof.MaxX = Mathf.Max(prof.MaxX, v.x);
+                prof.MinZ = Mathf.Min(prof.MinZ, v.z); prof.MaxZ = Mathf.Max(prof.MaxZ, v.z);
+                prof.MinY = Mathf.Min(prof.MinY, v.y); prof.MaxY = Mathf.Max(prof.MaxY, v.y);
+            }
+            return prof;
+        }
     }
 
     static class V3Ext
@@ -503,7 +589,7 @@ namespace KareraSpec
     }
 
     /// <summary>Builds the drivable road mesh (with colliders), kerbs, rails, ground, props and start line from a TrackProfile.</summary>
-    public class TrackBuilder : MonoBehaviour
+    public partial class TrackBuilder : MonoBehaviour
     {
         public TrackProfile Profile { get; private set; }
         public GameObject Root { get; private set; }
@@ -522,6 +608,8 @@ namespace KareraSpec
         Vector3 _baseOrigin;
         readonly List<Material> _mats = new List<Material>();
         readonly List<Transform> _houseRoots = new List<Transform>();
+        readonly List<Vector3> _sceneryRoadPts = new List<Vector3>();
+        readonly List<Vector4> _mountainRockDiscs = new List<Vector4>(); // x, z, footprint radius, kind
         readonly List<ReflectionProbe> _reflectionProbes = new List<ReflectionProbe>();
         MeshCollider _terrainCol;
         float _horizonAmp = 1f; // Phase 4 far-hill/ridge amplitude by theme
@@ -542,14 +630,13 @@ namespace KareraSpec
         // Flat road-level shoulder width before the roadside slope cone
         // begins (shared by the fine terrain ribbon and the base ground grid).
         const float BenchShoulder = 2.0f;
-        // Real-DEM vertical gain (vertical scale of the game is compressed vs
-        // the horizontal one; upward deviations are exaggerated to restore the
-        // real steepness, downward ones stay true). Higher = bigger mountains
-        // towering beside the road. 4.0 gives towering real-life peaks (a
-        // ~260 m game-unit climb where the DEM rises above the road).
-        // 5.5 gives towering real-life peaks (the road sits on a bench midway
-        // up the mountain, with DEM relief amplified above it).
-        float _demGain = 5.5f;
+        // Real-DEM vertical gain. Malico is built at true 1:1 scale (since
+        // the 2026-12-15 real-scale correction): horizontal metres and DEM
+        // elevation metres are the same unit, so the gain is exactly 1 and
+        // mountain altitudes are the real ones. (The old compressed build
+        // used 5.5 on a 0.466x horizontal fit, which made slopes ~12x too
+        // steep - towering walls, but not the real mountain.)
+        float _demGain = 1.0f;
         // How far the carved road-cut wall holds before the natural mountain
         // surface is released to follow the real DEM relief (so peaks can rise
         // above the road-cut cone instead of being capped by it).
@@ -581,6 +668,7 @@ namespace KareraSpec
         /// scratch anyway, so keeping it hidden would only waste RAM.</summary>
         public void ReleaseTrack()
         {
+            ReleaseFullMap();
             if (Root != null) { Destroy(Root); Root = null; }
             foreach (var m in _mats) if (m != null) Destroy(m);
             _mats.Clear();
@@ -590,7 +678,9 @@ namespace KareraSpec
 
         public TrackProfile BuildTrack(TrackDef def)
         {
+            if (def != null && def.IsFullMap) return BuildFullMapTrack(def);
             Profile = TrackProfile.Build(def);
+            _sceneryRoadPts.Clear();
             _horizonAmp = def.theme == "canyon" ? 1.2f : def.theme == "peaks" ? 1.45f : def.theme == "coast" ? 0.8f : 0.85f;
             if (def.theme == "peaks")
             {
@@ -637,6 +727,13 @@ namespace KareraSpec
             // Malico uses the village street network from the attached
             // TerraPrinter GLB tile. Both are true to their own map frames.
             if (def.id == "quirino" || def.id == "malico") BuildSceneryRoads(def, pal);
+            // Stylized rock fields covering the mountain slopes/ridges (built
+            // after the scenery roads so rocks keep clear of side streets).
+            BuildMountainRocks(def);
+            // Malico mountain nature: fill the slopes with the Low-poly Nature
+            // Pack (trees, bushes, plants, stones, logs, mushrooms) and patchy
+            // meadow grass, with near-detail / far-low-quality chunk LODs.
+            if (def.id == "malico") BuildMalicoNatureFill(def);
             // Grounding pass: analytic TerrainHeightAt can sit metres off the
             // actual terrain triangles (ribbon chords between lateral columns,
             // 16 m base grid), which showed as props floating beside the road.
@@ -649,6 +746,8 @@ namespace KareraSpec
             foreach (var r in Root.GetComponentsInChildren<RockPush>(true))
                 culler.Register(r.transform);
             foreach (var h in _houseRoots) culler.Register(h);
+            // (Mountain rock chunks run their own near/far LOD + fog-range
+            // visibility via RockChunkLod, so they are not registered here.)
             // Phase 2 probes: light-probe lattice along the centreline plus
             // reflection cubemaps (rendered once per race by GameManager
             // after sky/fog/ambient are set; see RenderReflectionProbes).
@@ -739,6 +838,7 @@ namespace KareraSpec
         GameObject MeshObj(string name, List<Vector3> verts, List<int> tris, Material mat, bool collider)
         {
             var mesh = new Mesh { name = name };
+            if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
             mesh.SetVertices(verts);
             mesh.SetTriangles(tris, 0);
             // White vertex colours by default (Karera/Lite multiplies them;
@@ -769,6 +869,7 @@ namespace KareraSpec
         /// whole map is one connected surface.</summary>
         public float BaseGroundY(Vector3 world)
         {
+            if (_fmReady) return FullMapHeightAt(world.x, world.z);
             if (_baseH == null) return GroundBaseY;
             return SampleGroundGrid(_baseH, world);
         }
@@ -838,6 +939,31 @@ namespace KareraSpec
             return sum / Mathf.Max(wsum, 1e-5f);
         }
 
+        // Large patchy mountain meadows ("some mountains have large grass
+        // fields"): low-frequency masks shared by the terrain vertex tint, the
+        // meadow grass scatter and the nature-pack understory so the fields
+        // line up visually. Returns 0..1.
+        static float MeadowMask(float wx, float wz)
+        {
+            float n1 = ValueNoise(wx * 0.0046f + 31.7f, wz * 0.0046f - 12.3f);
+            float n2 = ValueNoise(wx * 0.0125f - 4.1f, wz * 0.0125f + 9.2f);
+            return SmoothStepEdge(0.43f, 0.60f, n1 * 0.72f + n2 * 0.28f);
+        }
+
+        static Color MeadowTint(float wx, float wz)
+        {
+            float m = MeadowMask(wx, wz);
+            if (m <= 0.001f) return Color.white;
+            float accent = ValueNoise(wx * 0.021f + 3.3f, wz * 0.021f - 7.7f);
+            // Ground material tint is strongly green; push the field vertex
+            // colours toward deep lush green vs sun-dried golden grass so the
+            // large patchy fields read clearly on the mountain sides.
+            Color lush = new Color(0.72f, 1.02f, 0.62f);
+            Color hay = new Color(1.45f, 1.18f, 0.55f);
+            Color field = Color.Lerp(lush, hay, SmoothStepEdge(0.34f, 0.66f, accent));
+            return Color.Lerp(Color.white, field, m * 0.95f);
+        }
+
         float MountainRidge(float wx, float wz)
         {
             // Domain warp: push the noise grid around with a lower-frequency
@@ -881,11 +1007,9 @@ namespace KareraSpec
                 float demY = SampleMalicoDem(wx, wz, out float demW);
                 if (demW > 0f)
                 {
-                    // Exaggerate only upward deviations: the game's vertical
-                    // scale is compressed vs the horizontal one, so real slopes
-                    // read as shelves. Peaks/ridges grow into walls beside the
-                    // road, while valleys and road crossings keep their true
-                    // depth (no invented gorges).
+                    // True 1:1 scale: DEM deviations apply at face value
+                    // (_demGain = 1), so peaks, slopes and valleys beside the
+                    // road are the real altitudes and gradients.
                     float dev = demY - roadY;
                     if (dev > 0f) dev *= _demGain;
                     h = Mathf.Lerp(h, roadY + dev, demW);
@@ -914,15 +1038,16 @@ namespace KareraSpec
         }
 
 
-        // Malico real-DEM heightfield (Resources/Data/malico_dem.txt), extracted
-        // from the user's TerraPrinter GLB tile (Copernicus DEM via OSM rect
-        // lon 120.85630-120.88162, lat 16.16275-16.17668), calibrated onto the
-        // game's compressed elevation scale (A road anchor 96 -> south-edge 76).
-        // Inside the tile rect the ground field blends from the procedural
-        // shaping to the real mountain topology, but only OUTSIDE the road's
-        // bench corridor — so the road stays benched into the real slope beside
-        // it instead of sitting on invented swells. The asphalt safety clamp
-        // still runs afterwards, so DEM can never poke through the road.
+        // Malico real-DEM heightfield (Resources/Data/malico_dem_full.txt),
+        // extracted from the user's TerraPrinter GLB tile (Copernicus DEM,
+        // lon 120.830126-120.885782, lat 16.145064-16.185475). Elevations are
+        // true metres above sea level and the track frame is 1:1, so the DEM
+        // is sampled at face value. Inside the tile rect the ground field
+        // blends from the procedural shaping to the real mountain topology,
+        // but only OUTSIDE the road's bench corridor — so the road stays
+        // benched into the real slope beside it instead of sitting on
+        // invented swells. The asphalt safety clamp still runs afterwards,
+        // so DEM can never poke through the road.
         static float[] _demH;
         static int _demNX, _demNZ;
         static double _demLon0, _demLat0, _demLon1, _demLat1;
@@ -960,22 +1085,24 @@ namespace KareraSpec
         }
 
         // DEM height (game Y) at a world XZ, plus a 0..1 feather weight by
-        // distance inside the tile rect (game metres). Inverse of the sprint's
-        // endpoint-anchored fit: game = A + 0.46638 * R(-2.24deg) * (geo - ref).
+        // distance inside the tile rect (game metres). The track frame is
+        // 1:1 real scale: game = A + 1.0 * R(-2.24deg) * (geo - ref) with
+        // A = (856, 144) the same anchor the old 0.46638x fit used, so
+        // rx/rz below are plain metre offsets from the anchor.
         float SampleMalicoDem(float wx, float wz, out float edgeW)
         {
             edgeW = 0f;
             if (_demH == null) return 0f;
-            float rx = (wx - 856f) / 0.46638f, rz = (wz - 144f) / 0.46638f;
+            float rx = wx - 856f, rz = wz - 144f;
             double c = System.Math.Cos(-2.24 * System.Math.PI / 180.0), s = System.Math.Sin(-2.24 * System.Math.PI / 180.0);
             double dx = c * rx + s * rz, dy = -s * rx + c * rz;
             double lon = 120.85 + (dx + 2508.2) / 106921.5;
             double lat = 16.16 + (dy + 1321.3) / 110574.0;
-            double edgeLonM = System.Math.Min(lon - _demLon0, _demLon1 - lon) * 106921.5 * 0.46638;
-            double edgeLatM = System.Math.Min(lat - _demLat0, _demLat1 - lat) * 110574.0 * 0.46638;
+            double edgeLonM = System.Math.Min(lon - _demLon0, _demLon1 - lon) * 106921.5;
+            double edgeLatM = System.Math.Min(lat - _demLat0, _demLat1 - lat) * 110574.0;
             double edge = System.Math.Min(edgeLonM, edgeLatM);
             if (edge < 0) return 0f;
-            edgeW = SmoothStepEdge(0f, 60f, (float)edge);
+            edgeW = SmoothStepEdge(0f, 120f, (float)edge);
             double fx = (lon - _demLon0) / (_demLon1 - _demLon0) * (_demNX - 1);
             double fz = (lat - _demLat0) / (_demLat1 - _demLat0) * (_demNZ - 1);
             int ix = Mathf.Clamp(Mathf.FloorToInt((float)fx), 0, _demNX - 2);
@@ -999,12 +1126,35 @@ namespace KareraSpec
             // Road influence samples every ~12 m (elevation varies slowly).
             int stride = Mathf.Max(1, Mathf.RoundToInt(12f / Profile.Ds));
             int ns = (Profile.Count + stride - 1) / stride;
-            var sx = new float[ns]; var sy = new float[ns]; var sz = new float[ns]; var shw = new float[ns]; var shd = new float[ns];
+            // Sprint road continuations (scenic asphalt past A/B) are shaped
+            // into the ground field too, so their benches/cut slopes blend
+            // into the terrain at the finish line with no floating ramp.
+            int maxSamples = ns + (Profile.IsSprint ? 2 * (Mathf.CeilToInt(RoadContinuationLen / 6f) + 1) : 0);
+            var sx = new float[maxSamples]; var sy = new float[maxSamples];
+            var sz = new float[maxSamples]; var shw = new float[maxSamples];
+            var shd = new float[maxSamples]; var sbank = new float[maxSamples];
             for (int i = 0; i < ns; i++)
             {
                 int pi = Mathf.Min(i * stride, Profile.Count - 1);
                 var p = Profile.Points[pi];
                 sx[i] = p.x; sy[i] = p.y; sz[i] = p.z; shw[i] = Profile.HalfWidth[pi]; shd[i] = Profile.Heading[pi];
+                sbank[i] = Profile.Bank != null ? Profile.Bank[pi] : Mathf.Clamp(Profile.Curvature[pi] * 2f, -0.08f, 0.08f);
+            }
+            if (Profile.IsSprint)
+            {
+                for (int e = 0; e < 2; e++)
+                {
+                    float sEnd = e == 0 ? 0f : Profile.Length;
+                    bool fwd = e == 1;
+                    for (float a = 6f; a <= RoadContinuationLen + 0.01f; a += 6f)
+                    {
+                        if (ns >= sx.Length) break;
+                        var cf = ContinuationFrame(sEnd, fwd, a);
+                        sx[ns] = cf.Position.x; sy[ns] = cf.Position.y; sz[ns] = cf.Position.z;
+                        shw[ns] = cf.HalfWidth; shd[ns] = cf.HeadingRad; sbank[ns] = cf.BankSlope;
+                        ns++;
+                    }
+                }
             }
             float baseY = GroundBaseY;
             // Elevation averaging radius: small enough that right beside a
@@ -1040,8 +1190,7 @@ namespace KareraSpec
                             float hd = shd[i];
                             var right = new Vector3(Mathf.Cos(hd), 0f, -Mathf.Sin(hd));
                             float lat = Mathf.Clamp(Vector3.Dot(right, new Vector3(wx - sx[i], 0f, wz - sz[i])), -shw[i], shw[i]);
-                            float bank = Profile.Bank != null ? Profile.Bank[Mathf.Min(i * stride, Profile.Count - 1)]
-                                : Mathf.Clamp(Profile.Curvature[Mathf.Min(i * stride, Profile.Count - 1)] * 2f, -0.08f, 0.08f);
+                            float bank = sbank[i];
                             minSurf = Mathf.Min(minSurf, sy[i] - lat * bank);
                         }
                     }
@@ -1054,13 +1203,10 @@ namespace KareraSpec
                     // beside).
                     float roadNearY = roadY;
                     {
-                        int nearPi = Mathf.Min(bestI * stride, Profile.Count - 1);
-                        var np = Profile.Points[nearPi];
-                        float nhd = Profile.Heading[nearPi];
+                        float nhd = shd[bestI];
                         var nright = new Vector3(Mathf.Cos(nhd), 0f, -Mathf.Sin(nhd));
-                        float nlat = Mathf.Clamp(Vector3.Dot(nright, new Vector3(wx - np.x, 0f, wz - np.z)), -Profile.HalfWidth[nearPi], Profile.HalfWidth[nearPi]);
-                        float nbank = Profile.Bank != null ? Profile.Bank[nearPi] : Mathf.Clamp(Profile.Curvature[nearPi] * 2f, -0.08f, 0.08f);
-                        roadNearY = np.y - nlat * nbank;
+                        float nlat = Mathf.Clamp(Vector3.Dot(nright, new Vector3(wx - sx[bestI], 0f, wz - sz[bestI])), -shw[bestI], shw[bestI]);
+                        roadNearY = sy[bestI] - nlat * sbank[bestI];
                     }
                     // Natural mountain surface first (procedural + real DEM),
                     // then carve the road bench into it.
@@ -1172,7 +1318,13 @@ namespace KareraSpec
                     verts.Add(new Vector3(wx, _baseH[z * _baseNX + x], wz));
                     uvs.Add(new Vector2(wx / 9f, wz / 9f)); // same 9 m tile as the ribbon
                     float rf = _baseRock != null ? _baseRock[z * _baseNX + x] : 0f;
-                    cols.Add(Color.Lerp(Color.white, rockTint, rf));
+                    Color gc = Color.Lerp(Color.white, rockTint, rf);
+                    if (def.theme == "peaks")
+                    {
+                        Color mt = MeadowTint(wx, wz);
+                        gc = new Color(gc.r * mt.r, gc.g * mt.g, gc.b * mt.b, gc.a);
+                    }
+                    cols.Add(gc);
                 }
             }
             for (int z = 0; z < _baseNZ - 1; z++)
@@ -1404,18 +1556,19 @@ namespace KareraSpec
                 : new[] { (0.00f, 0.30f), (0.44f, 0.56f), (0.80f, 0.95f) };
             // Malico village fill from the user's TerraPrinter tile
             // (malico-map.3mf, Buildings object): 9 real OSM buildings NW of
-            // the village centre, placed at their exact game-frame positions
-            // (model->lon/lat via tile rect, then the sprint's endpoint-
-            // anchored fit). Yaw/height from footprint PCA.
+            // the village centre, placed at their exact 1:1 game-frame
+            // positions (model->lon/lat via tile rect, then the sprint's
+            // endpoint-anchored fit at scale 1.0 about anchor (856,144)).
+            // Yaw/height from footprint PCA.
             if (mountain)
             {
                 var tileBld = new[]
                 {
-                    (626.4f, 358.9f, 117f, 5.2f), (633.8f, 362.5f, 32f, 5.1f),
-                    (630.2f, 379.4f, 105f, 4.4f), (636.8f, 372.9f, 10f, 6.1f),
-                    (625.9f, 373.9f, 117f, 4.3f), (622.7f, 385.3f, 95f, 4.5f),
-                    (624.9f, 365.3f, 109f, 4.4f), (617.9f, 358.2f, 19f, 4.6f),
-                    (620.8f, 355.7f, 88f, 4.9f),
+                    (363.7f, 604.8f, 117f, 5.2f), (379.6f, 612.5f, 32f, 5.1f),
+                    (371.9f, 648.7f, 105f, 4.4f), (386.0f, 634.8f, 10f, 6.1f),
+                    (362.6f, 637.0f, 117f, 4.3f), (355.8f, 661.4f, 95f, 4.5f),
+                    (360.5f, 618.5f, 109f, 4.4f), (345.5f, 603.3f, 19f, 4.6f),
+                    (351.7f, 597.9f, 88f, 4.9f),
                 };
                 foreach (var (bx, bz, byaw, bh) in tileBld)
                 {
@@ -1770,7 +1923,7 @@ namespace KareraSpec
 
         // Gas stations at real OSM locations around the Cabarroguis loop
         // (amenity=fuel; game coords via the generator transform
-        // x=(lon-121.520)*106700*0.5, z=-(lat-16.487)*110574*0.5).
+        // x=(lon-121.520)*106700, z=-(lat-16.487)*110574 at 1:1 scale).
         // Pushed Euclidean-clear of the playable road by bounding radius.
         void BuildGasStations(TrackDef def)
         {
@@ -1782,14 +1935,14 @@ namespace KareraSpec
             float R01() => (float)rng.NextDouble();
             var stations = new[]
             {
-                ("Golden Gas Station", 1398.2f, -1539.3f),
-                ("Royal Gas Station", 131.1f, -2089.9f),
-                ("Jehovah Jireh Gas Station", 147.1f, -1799.2f),
-                ("Petron", 194.6f, -1743.8f),
-                ("JC Gas", 685.4f, -1606.6f),
-                ("Total", 151.0f, -1480.3f),
-                ("Fuel station", 128.1f, -1070.6f),
-                ("Fuel station", 388.9f, -1665.7f),
+                ("Golden Gas Station", 2796.4f, -3078.6f),
+                ("Royal Gas Station", 262.2f, -4179.8f),
+                ("Jehovah Jireh Gas Station", 294.2f, -3598.4f),
+                ("Petron", 389.2f, -3487.6f),
+                ("JC Gas", 1370.8f, -3213.2f),
+                ("Total", 302.0f, -2960.6f),
+                ("Fuel station", 256.2f, -2141.2f),
+                ("Fuel station", 777.8f, -3331.4f),
             };
             var samples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
             for (float qs = 0f; qs < Profile.Length; qs += 1f)
@@ -2137,6 +2290,7 @@ namespace KareraSpec
                         }
                         if (gv.Count == 0 || gt.Count == 0) continue;
                         var gm = new Mesh { name = $"GrassChunk{ci}" };
+                        if (gv.Count > 65000) gm.indexFormat = IndexFormat.UInt32;
                         gm.vertices = gv.ToArray();
                         gm.uv = guv.ToArray();
                         gm.colors = gcol.ToArray();
@@ -2156,6 +2310,9 @@ namespace KareraSpec
             }
             if (verts.Count == 0) return;
             var mesh = new Mesh { name = "RoadsideVegetation" };
+            // 83k+ vertices on long tracks: must opt into 32-bit indices or
+            // every index past 65535 wraps onto the wrong vertex.
+            if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
             mesh.vertices = verts.ToArray();
             mesh.triangles = tris.ToArray();
             mesh.uv = new Vector2[verts.Count]; // Lite shader samples TEXCOORD0; supply zeros
@@ -2181,6 +2338,9 @@ namespace KareraSpec
         // forest scatter + groves deep in the fields. Trigger-only pass-through.
         void BuildPhilippineTrees(TrackDef def)
         {
+            // Malico uses the attached Low-poly Nature Pack for ALL trees (the
+            // mountain fill layer builds them in BuildMalicoNatureFill).
+            if (def.id == "malico") return;
             var lush = TreePackFactory.Get("Tree_average_lush");
             var regular = TreePackFactory.Get("Tree_average_regular");
             var bare = TreePackFactory.Get("Tree_average_bare");
@@ -2377,16 +2537,13 @@ namespace KareraSpec
         // shared lite materials): church at Gundaway, school, water tower at
         // Santo Domingo, basketball court at Burgos, market stalls along the
         // village segment, the town circle (Dr. B. Cu Circle in the real
-        // Cabarroguis map projects onto s~6114 on the loop), a 7-Eleven-style
-        // convenience store (market side, s~1074), and fence barriers on bend
-        // outsides that block shortcut lines and funnel the car back onto the
-        // racing line.
+        // Cabarroguis map projects onto s~12228 on the 1:1 loop), a 7-Eleven-style
+        // convenience store (market side, s~2148). (Road-edge railings on bend
+        // outsides are built by BuildRailings from the road-tool railing models.)
         void BuildLandmarksAndGuides(TrackDef def)
         {
             var group = new GameObject("Landmarks");
             group.transform.SetParent(Root.transform, false);
-            var fenceGroup = new GameObject("GuideFences");
-            fenceGroup.transform.SetParent(Root.transform, false);
             var matCache = new Dictionary<Color, Material>();
             Material M(Color c)
             {
@@ -2498,9 +2655,9 @@ namespace KareraSpec
 
             // Church (Gundaway, left side near start). Real Saint Mark Parish
             // Church sits across the Maharlika corridor north of the loop's
-            // north edge — anchored to its OSM position (game 296,-1736).
+            // north edge — anchored to its OSM position (game 592,-3472).
             {
-                float churchS = def.id == "quirino" ? NearestS(new Vector3(296f, 0f, -1736f)) : 150f;
+                float churchS = def.id == "quirino" ? NearestS(new Vector3(592f, 0f, -3472f)) : 150f;
                 var r = RootAt(churchS, -(hw + 13f), 0f, 12.5f);
                 Box(r, "ChurchNave", new Vector3(0f, 2.4f, 0f), new Vector3(8f, 4.8f, 16f), white, collide: true);
                 Box(r, "ChurchRoofL", new Vector3(-2.05f, 5.9f, 0f), new Vector3(5.4f, 0.28f, 17f), roofRed, Quaternion.Euler(0f, 0f, 38f));
@@ -2512,9 +2669,9 @@ namespace KareraSpec
                 Box(r, "CrossH", new Vector3(0f, 14.3f, 9.2f), new Vector3(1.15f, 0.18f, 0.18f), gold);
             }
             // School / municipal hall. Real Zamora Elementary School is east
-            // of the west leg (game 121,-993) — anchored there, east side.
+            // of the west leg (game 242,-1986) — anchored there, east side.
             {
-                float schoolS = def.id == "quirino" ? NearestS(new Vector3(121f, 0f, -993f)) : 330f;
+                float schoolS = def.id == "quirino" ? NearestS(new Vector3(242f, 0f, -1986f)) : 330f;
                 var r = RootAt(schoolS, def.id == "quirino" ? -(hw + 12f) : hw + 12f, 0f, 11f);
                 Box(r, "Hall", new Vector3(0f, 3f, 0f), new Vector3(16f, 6f, 9f), new Color(0.88f, 0.82f, 0.68f), collide: true);
                 Box(r, "HallRoof", new Vector3(0f, 6.3f, 0f), new Vector3(17f, 0.4f, 10f), new Color(0.5f, 0.22f, 0.16f));
@@ -2561,9 +2718,9 @@ namespace KareraSpec
             // Town circle (like the real Dr. B. Cu Circle in Cabarroguis):
             // round plaza, central monument, flag and hedge ring.
             {
-                // Real Dr. B. Cu Circle: game (325,-1233), just south of the
+                // Real Dr. B. Cu Circle: game (650,-2466), just south of the
                 // north edge — NOT on the east leg where 6113f put it.
-                float circleS = def.id == "quirino" ? NearestS(new Vector3(325f, 0f, -1233f)) : Profile.Length * 0.30f;
+                float circleS = def.id == "quirino" ? NearestS(new Vector3(650f, 0f, -2466f)) : Profile.Length * 0.30f;
                 float hwHere = Profile.FrameAt(Profile.Wrap(circleS)).HalfWidth;
                 var r = RootAt(circleS, hwHere + 15f, 0f, 15f);
                 var pave = new Color(0.72f, 0.70f, 0.66f);
@@ -2592,7 +2749,7 @@ namespace KareraSpec
             // 7-Eleven-style convenience store (striped sign, glass front,
             // canopy) on the market side of the loop.
             {
-                float storeS = def.id == "quirino" ? 1074f : Profile.Length * 0.60f;
+                float storeS = def.id == "quirino" ? 2148f : Profile.Length * 0.60f;
                 float hwStore = Profile.FrameAt(Profile.Wrap(storeS)).HalfWidth;
                 var r = RootAt(storeS, hwStore + 11f, 0f, 12f);
                 var wall = new Color(0.93f, 0.93f, 0.91f);
@@ -2621,44 +2778,6 @@ namespace KareraSpec
                 Box(r, "StorePoleG", new Vector3(-7.3f, 6.0f, -3.4f), new Vector3(0.06f, 0.34f, 2.4f), stripeG);
                 Box(r, "StorePoleO", new Vector3(-7.3f, 5.6f, -3.4f), new Vector3(0.06f, 0.34f, 2.4f), stripeO);
                 Box(r, "StorePoleR", new Vector3(-7.3f, 5.2f, -3.4f), new Vector3(0.06f, 0.34f, 2.4f), stripeR);
-            }
-            // Guide fences on bend outsides: physical/visual channel that
-            // blocks run-off lines and funnels the car back to the route.
-            // Segments are pushed Euclidean-clear of the asphalt (centre at
-            // least edge + 1.0 m + bend sagitta for the 7.5 m segment) so a
-            // fence can never intrude into — or hinder finishing on — the road.
-            {
-                int fences = 0;
-                int fencesPushed = 0;
-                for (float s = 14f; s < Profile.Length - 14f; s += 10f)
-                {
-                    float h1 = Profile.FrameAt(s - 14f).HeadingRad * Mathf.Rad2Deg;
-                    float h2 = Profile.FrameAt(s + 14f).HeadingRad * Mathf.Rad2Deg;
-                    float dh = Mathf.DeltaAngle(h1, h2);
-                    if (Mathf.Abs(dh) < 28f) continue;
-                    float outside = dh > 0f ? -1f : 1f;
-                    for (int k = -1; k <= 1; k++)
-                    {
-                        float fs = Profile.Wrap(s + k * 7f);
-                        var f = Profile.FrameAt(fs);
-                        float lat = outside * (f.HalfWidth + 4.4f);
-                        Vector3 pos = f.Position + f.Right * lat;
-                        Vector3 pos0 = pos;
-                        pos = ClearOfRoad(pos, 4.0f + BendSagitta(fs, 3.75f), out var nf2, out float ns2);
-                        if ((pos - pos0).sqrMagnitude > 0.0001f) fencesPushed++;
-                        pos.y = TerrainHeightAt(nf2, Vector3.Dot(nf2.Right, pos - nf2.Position), ns2) + 0.45f;
-                        var seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                        seg.name = "GuideFence";
-                        seg.transform.SetParent(fenceGroup.transform, false);
-                        seg.transform.position = pos;
-                        seg.transform.rotation = Quaternion.Euler(0f, f.HeadingRad * Mathf.Rad2Deg, 0f);
-                        seg.transform.localScale = new Vector3(0.18f, 1.1f, 7.5f);
-                        seg.GetComponent<MeshRenderer>().sharedMaterial = M(wood);
-                        _houseRoots.Add(seg.transform);
-                        fences++;
-                    }
-                }
-                Debug.Log($"TrackBuilder: placed {fences} guide fence segments on {def.id} ({fencesPushed} pushed clear of road)");
             }
         }
 
@@ -2788,6 +2907,70 @@ namespace KareraSpec
             return go.transform;
         }
 
+        // Attached street-light FBX (street+light.fbx): two complete lamp
+        // variants in one file plus a ground plane and 3 light components that
+        // must not be instantiated. Extracts one clean variant, re-pivots it to
+        // the pole base and places it beside the kerb with the arm reaching
+        // over the road edge.
+        Transform SpawnStreetLight(GameObject raw, int variant, Transform parent, Vector3 pos, float yawDeg, float targetH)
+        {
+            if (raw == null) return null;
+            var go = Instantiate(raw, parent, false);
+            go.name = variant == 0 ? "StreetLightCurved" : "StreetLightRing";
+            var keep = variant == 0
+                ? new[] { "Cylinder.004", "Cylinder.003", "Cylinder.005", "Cylinder.006", "Cylinder.013" }
+                : new[] { "Cylinder.010", "Circle", "Cylinder.011", "Cylinder.012", "Cylinder.015" };
+            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue; // already destroyed with a parent node
+                bool k = false;
+                for (int i = 0; i < keep.Length; i++) if (r.name == keep[i]) { k = true; break; }
+                if (!k) DestroyImmediate(r.gameObject);
+            }
+            foreach (var l in go.GetComponentsInChildren<Light>(true))
+            {
+                if (l == null) continue;
+                DestroyImmediate(l.gameObject);
+            }
+            // The FBX also carries a camera (with background/foreground film
+            // attributes); an active Camera per lamp clone wrecked rendering.
+            foreach (var c in go.GetComponentsInChildren<Camera>(true))
+            {
+                if (c == null) continue;
+                DestroyImmediate(c.gameObject);
+            }
+            foreach (var al in go.GetComponentsInChildren<AudioListener>(true))
+            {
+                if (al == null) continue;
+                DestroyImmediate(al.gameObject);
+            }
+            var rends = go.GetComponentsInChildren<Renderer>(true);
+            if (rends.Length == 0) { DestroyImmediate(go); return null; }
+            var b = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+            // Pole base = pivot of the model root.
+            string poleName = variant == 0 ? "Cylinder.004" : "Cylinder.010";
+            Vector3 poleC = b.center;
+            for (int i = 0; i < rends.Length; i++)
+                if (rends[i].name == poleName) { var pb = rends[i].bounds; poleC = new Vector3(pb.center.x, 0f, pb.center.z); break; }
+            Vector3 offset = new Vector3(poleC.x - go.transform.position.x, b.min.y - go.transform.position.y, poleC.z - go.transform.position.z);
+            for (int i = go.transform.childCount - 1; i >= 0; i--)
+            {
+                var ch = go.transform.GetChild(i);
+                if (ch.GetComponentInChildren<Renderer>(true) != null) ch.position -= offset;
+            }
+            rends = go.GetComponentsInChildren<Renderer>(true);
+            b = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+            float sf = targetH / Mathf.Max(b.size.y, 0.05f);
+            go.transform.position = pos;
+            go.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            go.transform.localScale = Vector3.one * sf;
+            foreach (var r in rends) r.shadowCastingMode = ShadowCastingMode.Off;
+            _houseRoots.Add(go.transform); // culler-managed
+            return go.transform;
+        }
+
         // Street props + nature fill for Quirino (Kenney CC0 City Kit Roads
         // + Nature Kit): streetlights along village segments, warning signs
         // on bend outsides, cone clusters, and broadleaf/palm tree + rock
@@ -2808,25 +2991,54 @@ namespace KareraSpec
             }
             var lampA = Load("light-curved");
             var lampB = Load("light-square");
+            var streetLight = Load("street-light");
             var signStop = Load("road-sign-stop");
             var signWarn = Load("road-sign-warning");
-            var cone = Load("construction-cone");
+            var cone = Load("construction-cone"); // fallback if the road-tool cone is missing
+            RoadToolFactory.Ensure();
+            Mesh roadConeMesh = RoadToolFactory.ConeMesh;
+            Material roadConeOrange = null, roadConeWhite = null;
+            if (roadConeMesh != null)
+            {
+                roadConeOrange = MatUtil.Create(new Color(0.95f, 0.36f, 0.08f), 0f, 0.25f);
+                roadConeOrange.name = "RoadConeOrange"; roadConeOrange.enableInstancing = true; _mats.Add(roadConeOrange);
+                roadConeWhite = MatUtil.Create(new Color(0.95f, 0.94f, 0.90f), 0f, 0.30f);
+                roadConeWhite.name = "RoadConeWhite"; roadConeWhite.enableInstancing = true; _mats.Add(roadConeWhite);
+            }
+            bool malicoNature = def.id == "malico";
             var treeNames = new[] { "tree_palm", "tree_palmTall", "tree_palmBend", "tree_oak", "tree_default", "tree_fat", "tree_tall", "tree_simple" };
             var trees = new List<GameObject>();
-            foreach (var n in treeNames) { var p = Load(n); if (p != null) trees.Add(p); }
             var rockNames = new[] { "rock_largeA", "rock_largeB", "rock_largeC", "rock_smallA", "rock_smallB", "rock_smallC" };
             var rocks = new List<GameObject>();
-            foreach (var n in rockNames) { var p = Load(n); if (p != null) rocks.Add(p); }
+            if (!malicoNature)
+            {
+                foreach (var n in treeNames) { var p = Load(n); if (p != null) trees.Add(p); }
+                foreach (var n in rockNames) { var p = Load(n); if (p != null) rocks.Add(p); }
+            }
 
             var rng = new System.Random(def.propSeed + 777);
             float R01() => (float)rng.NextDouble();
             int lamps = 0, signs = 0, cones = 0, scatter = 0;
 
-            // Streetlights along the whole loop (village + rural), alternating.
+            // Streetlights along the whole road, alternating sides. When the
+            // attached street-light model is present it replaces the old kit
+            // lamps: placed at the edge of the road (1.7 m past the kerb), arm
+            // reaching over the road edge, alternating the curved and ring
+            // variants; otherwise falls back to the Kenney lamps.
             for (float s = 25f; s < Profile.Length - 10f; s += 44f)
             {
                 float side = (lamps % 2 == 0) ? -1f : 1f;
                 var f = Profile.FrameAt(Profile.Wrap(s));
+                if (streetLight != null)
+                {
+                    float latEdge = side * (f.HalfWidth * 1.18f + 1.7f);
+                    Vector3 posEdge = f.Position + f.Right * latEdge;
+                    posEdge.y = TerrainHeightAt(f, latEdge, Profile.Wrap(s)) - 0.1f;
+                    if (OnBenchWallSide(f, latEdge, Profile.Wrap(s))) continue;
+                    if (SpawnStreetLight(streetLight, lamps % 2, group.transform, posEdge,
+                            f.HeadingRad * Mathf.Rad2Deg + (side > 0 ? 0f : 180f), 7.0f) != null) lamps++;
+                    continue;
+                }
                 float lat = side * (f.HalfWidth + 5.6f);
                 Vector3 pos = f.Position + f.Right * lat;
                 pos.y = TerrainHeightAt(f, lat, Profile.Wrap(s)) - 0.1f;
@@ -2858,18 +3070,48 @@ namespace KareraSpec
                 if (PlaceProp(signWarn, group.transform, pos, f.HeadingRad * Mathf.Rad2Deg + 180f, 2.8f, false, false) != null) signs++;
                 s += 30f;
             }
-            // Cone clusters (roadworks chicane) at two spots.
+            // Pylons (road-tool traffic cones) lined up along the ROAD SIDE, not
+            // on the carriageway: two rows of 5 on the shoulder just past the
+            // asphalt edge (alternating sides), visual-only like the old cones.
+            int coneCluster = 0;
             foreach (float frac in new[] { 0.25f, 0.62f })
             {
+                float side = coneCluster % 2 == 0 ? 1f : -1f;
                 for (int k = 0; k < 5; k++)
                 {
                     float cs = Profile.Wrap(frac * Profile.Length + k * 3.2f);
                     var f = Profile.FrameAt(cs);
-                    float lat = -f.HalfWidth * 0.6f + k * 0.9f;
+                    float edge = f.HalfWidth * 1.18f;
+                    float lat = side * (edge + 0.72f);
                     Vector3 pos = f.Position + f.Right * lat;
-                    pos.y = f.Position.y + 0.02f;
-                    if (PlaceProp(cone, group.transform, pos, R01() * 360f, 0.75f, false, false) != null) cones++;
+                    pos.y = TerrainHeightAt(f, lat, cs) - 0.02f;
+                    if (OnBenchWallSide(f, lat, cs)) continue;
+                    if (roadConeMesh != null)
+                    {
+                        var go = new GameObject("RoadConePylon");
+                        go.transform.SetParent(group.transform, false);
+                        go.transform.position = pos;
+                        go.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
+                        go.transform.localScale = Vector3.one * 1.15f; // ~0.78 m tall
+                        go.AddComponent<MeshFilter>().sharedMesh = roadConeMesh;
+                        var rend = go.AddComponent<MeshRenderer>();
+                        rend.sharedMaterial = roadConeOrange;
+                        rend.shadowCastingMode = ShadowCastingMode.Off;
+                        if (RoadToolFactory.ConeBandMesh != null)
+                        {
+                            var band = new GameObject("ConeBand");
+                            band.transform.SetParent(go.transform, false);
+                            band.AddComponent<MeshFilter>().sharedMesh = RoadToolFactory.ConeBandMesh;
+                            var br = band.AddComponent<MeshRenderer>();
+                            br.sharedMaterial = roadConeWhite;
+                            br.shadowCastingMode = ShadowCastingMode.Off;
+                        }
+                        _houseRoots.Add(go.transform);
+                        cones++;
+                    }
+                    else if (cone != null && PlaceProp(cone, group.transform, pos, R01() * 360f, 0.75f, false, false) != null) cones++;
                 }
+                coneCluster++;
             }
             // Pass-through conversion for Kenney scatter trees: strip any prefab
             // colliders, add a trigger-only TreeFall (topples, sheds 15 mph).
@@ -2892,6 +3134,8 @@ namespace KareraSpec
             // trees get a trigger-only TreeFall (prefab colliders stripped):
             // pass-through like the pines, toppling and shedding 15 mph on a
             // firm hit instead of ghosting through silently or blocking.
+            // (Malico: skipped - the whole map uses the attached Nature Pack.)
+            if (!malicoNature)
             for (float s = 8f; s < Profile.Length - 8f; s += 18f + R01() * 16f)
             {
                 float side = R01() < 0.5f ? -1f : 1f;
@@ -2919,7 +3163,7 @@ namespace KareraSpec
             // Near-road tree band: denser Kenney trees just off the playable road
             // (trunk Euclidean-clear >= edge + 2.2 m from the nearest centreline
             // point on any arm; pass-through TreeFall like the field scatter).
-            if (trees.Count > 0)
+            if (!malicoNature && trees.Count > 0)
             {
                 var vegSamples = new List<(Vector3 pos, float hw, TrackFrame frame, float s)>();
                 for (float qs = 0f; qs < Profile.Length; qs += 2f)
@@ -3307,10 +3551,14 @@ namespace KareraSpec
         {
             var group = new GameObject("SceneryRoads");
             group.transform.SetParent(Root.transform, false);
+            _sceneryRoadPts.Clear();
             var mat = RoadMaterial(pal);
             void RibbonWorld(string name, List<Vector3> centres, float halfW)
             {
                 if (centres.Count < 2) return;
+                // Remember side-street centreline points so mountain rocks keep
+                // clear of the scenery roads (and the houses fronting them).
+                for (int ci = 0; ci < centres.Count; ci += 2) _sceneryRoadPts.Add(centres[ci]);
                 var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
                 float dist = 0f;
                 for (int i = 0; i < centres.Count; i++)
@@ -3355,7 +3603,7 @@ namespace KareraSpec
             // (Invented branches replaced by real OSM side roads below.)
 
             // Real side roads from OpenStreetMap (baked to
-            // Data/scenery_roads.json at the same 0.5x scale/origin as the
+            // Data/scenery_roads.json at the same 1:1 scale/origin as the
             // Quirino centreline): neighbouring highway ways near the loop,
             // ribbon-built at true alignment as display-only roads.
             int built = 0; float totalLen = 0f;
@@ -3484,25 +3732,221 @@ namespace KareraSpec
         // How far the scenic asphalt runs past each end of a sprint.
         const float RoadContinuationLen = 80f;
 
-        // Height of the road continuation at `along` metres past the sprint
-        // end: the 16 m ground field, smoothed over ~36 m so the asphalt is a
-        // road bed rather than a copy of every grid kink. Shared by the road
-        // mesh and the rockfall props that close it off.
-        float ContinuationY(float sEnd, bool forward, float along)
+        // Sprint continuation grade: gentle (<= ~6%), clamped from the road's
+        // own slope at the timing line so the asphalt keeps going instead of
+        // ramping straight up the hillside. The ground field is benched to
+        // this same profile (BuildBaseGroundGrid), so the mountain is cut
+        // around the continuation and its shoulders connect all the way.
+        float ContinuationGrade(float sEnd, bool forward)
+        {
+            var f = Profile.FrameAt(sEnd);
+            return Mathf.Clamp(f.Slope, -0.06f, 0.06f) * (forward ? 1f : -1f);
+        }
+
+        TrackFrame ContinuationFrame(float sEnd, bool forward, float along)
         {
             var f = Profile.FrameAt(sEnd);
             Vector3 dir = forward ? f.ForwardXZ : -f.ForwardXZ;
             dir.y = 0f;
-            if (dir.sqrMagnitude < 1e-6f) return f.Position.y;
+            if (dir.sqrMagnitude < 1e-6f) dir = Vector3.forward;
             dir.Normalize();
-            float sum = 0f, wsum = 0f;
-            for (int k = -6; k <= 6; k++)
+            Vector3 right = new Vector3(dir.z, 0f, -dir.x); // driver's right along dir
+            float grade = ContinuationGrade(sEnd, forward);
+            float joint = SmoothStepEdge(0f, 12f, along);
+            return new TrackFrame
             {
-                float w = 1f / (1f + k * k * 0.25f);
-                sum += BaseGroundY(f.Position + dir * (along + k * 3f)) * w;
-                wsum += w;
+                Position = new Vector3(f.Position.x + dir.x * along, f.Position.y + grade * along, f.Position.z + dir.z * along),
+                ForwardXZ = dir,
+                Right = right,
+                HeadingRad = Mathf.Atan2(dir.x, dir.z),
+                Curvature = 0f,
+                HalfWidth = f.HalfWidth,
+                Slope = grade,
+                Forward = new Vector3(dir.x, grade, dir.z).normalized,
+                BankSlope = f.BankSlope * (1f - joint),
+            };
+        }
+
+        // Height of the road continuation centerline at `along` metres past
+        // the sprint end (matches the road mesh; used by the rockfall props).
+        float ContinuationY(float sEnd, bool forward, float along)
+        {
+            var f = Profile.FrameAt(sEnd);
+            return f.Position.y + ContinuationGrade(sEnd, forward) * along;
+        }
+
+        // Analytic continuation shoulder/cut-fill surface: same cross-section
+        // as TerrainHeightAt, measured from the straight continuation frame.
+        float ContinuationTerrainY(TrackFrame cf, float signedOffset, float sEnd, float reach)
+        {
+            float edge = cf.HalfWidth * 1.18f;
+            float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
+            float blendDist = Mathf.Max(reach, 0.5f);
+            float t = Mathf.Clamp01(d / blendDist);
+            float smooth = t * t * (3f - 2f * t);
+            float edgeSigned = Mathf.Clamp(signedOffset, -edge, edge);
+            float edgeY = cf.Position.y - edgeSigned * cf.BankSlope;
+            Vector3 world = cf.Position + cf.Right * signedOffset;
+            float farY = BaseGroundY(world);
+            float y;
+            if (_benchWall)
+            {
+                y = BenchWallY(edgeY, farY, d, _cutSlope, _fillSlope, _cutWallWide);
+                y = Mathf.Lerp(y, farY, smooth);
             }
-            return sum / wsum;
+            else
+            {
+                y = Mathf.Lerp(edgeY, farY, smooth);
+                float mid = Mathf.Sin(t * Mathf.PI);
+                y += (Mathf.Sin(sEnd * 0.045f + signedOffset * 0.11f) * 0.6f
+                    + Mathf.Sin(sEnd * 0.013f - signedOffset * 0.05f) * 1.1f
+                    + Mathf.Sin((sEnd + signedOffset) * 0.021f) * 0.8f) * mid * 0.12f;
+            }
+            return ApplyRoadClearance(y, world, sEnd, 1f - smooth);
+        }
+
+        // Terrain ribbon around a sprint continuation: fine shoulder, cut wall
+        // and fill embankment that meet the asphalt edge exactly and converge
+        // onto BaseGroundY at the outer columns (same 34 m profile as the
+        // main Terrain mesh, so the seam at the timing line is continuous).
+        void BuildContinuationTerrain(PaletteDef pal, float sEnd, bool forward)
+        {
+            var fEnd = Profile.FrameAt(sEnd);
+            float fsEnd = FarScale(fEnd.Curvature);
+            float reach = 34f * fsEnd;
+            float[] extras = { 34f, 24f, 16f, 10f, 6f, 3f, 1.2f, 0f };
+            float dirSign = forward ? 1f : -1f;
+            var verts = new List<Vector3>();
+            var cols = new List<Color>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            bool useGroundTex = GroundTex() != null;
+            Color baseGround = pal.Ground();
+            Color dirt = baseGround * 0.62f;
+
+            void QuadC(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Color c0, Color c1, Color c2, Color c3, Vector2 u0, Vector2 u1, Vector2 u2, Vector2 u3)
+            {
+                int b = verts.Count;
+                verts.Add(p0); verts.Add(p1); verts.Add(p2); verts.Add(p3);
+                cols.Add(c0); cols.Add(c1); cols.Add(c2); cols.Add(c3);
+                uvs.Add(u0); uvs.Add(u1); uvs.Add(u2); uvs.Add(u3);
+                tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
+                tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
+            }
+            Vector2 UVAt(float signedOff, float sLabel) => new Vector2(signedOff / 9f, sLabel / 9f);
+            Vector3 TP(TrackFrame cf, float signedOff, float sLabel)
+            {
+                var p = cf.Position + cf.Right * signedOff;
+                p.y = ContinuationTerrainY(cf, signedOff, sEnd, reach);
+                float edge = cf.HalfWidth * 1.18f;
+                float dB = Mathf.Max(0f, Mathf.Abs(signedOff) - edge);
+                p.y -= 0.06f * (1f - Mathf.Clamp01(dB / 2.5f));
+                return p;
+            }
+            Color ColAt(TrackFrame cf, float signedOff, float sLabel, float edge)
+            {
+                float edgeDist = Mathf.Abs(signedOff);
+                float variation = 0.82f + 0.18f * (0.5f + 0.5f * Mathf.Sin(sLabel * 0.11f + signedOff * 0.23f));
+                float dCol = Mathf.Max(0f, edgeDist - edge);
+                float farT = Mathf.Clamp01((dCol - reach * 0.5f) / Mathf.Max(reach * 0.5f, 2f));
+                farT = farT * farT * (3f - 2f * farT);
+                variation = Mathf.Lerp(variation, 1f, farT);
+                float aoT = Mathf.Clamp01(dCol / 5f);
+                float contact = Mathf.Lerp(0.80f, 1f, aoT * aoT * (3f - 2f * aoT));
+                float gy = ContinuationTerrainY(cf, signedOff, sEnd, reach);
+                float hollow = Mathf.Clamp01((cf.Position.y - gy) / 7f);
+                variation *= Mathf.Lerp(contact * (1f - 0.22f * hollow), 1f, farT);
+                float dirtF = edgeDist < 10f ? 0.35f : edgeDist < 14f ? 0.15f : 0f;
+                float slopeR = Mathf.Abs(BaseGroundY(cf.Position + cf.Right * (signedOff + 6f)) - BaseGroundY(cf.Position + cf.Right * (signedOff - 6f))) / 12f;
+                float wxp = cf.Position.x + cf.Right.x * signedOff, wzp = cf.Position.z + cf.Right.z * signedOff;
+                float macro = ValueNoise(wxp * 0.0052f + 3.7f, wzp * 0.0052f - 1.9f);
+                float mid = ValueNoise(wxp * 0.019f - 6.3f, wzp * 0.019f + 2.4f);
+                float steep = SmoothStepEdge(0.62f, 1.45f, slopeR);
+                float highBand = SmoothStepEdge(8f, 50f, gy - cf.Position.y);
+                float rockF = Mathf.Clamp01(steep * 0.80f + steep * highBand * 0.25f + steep * (mid - 0.5f) * 0.30f) * (1f - farT) * 0.88f;
+                if (useGroundTex)
+                {
+                    float pr = Mathf.Lerp(0.94f + 0.09f * Mathf.Sin(sLabel * 0.047f + signedOff * 0.17f), 1f, farT);
+                    float pb = Mathf.Lerp(0.95f + 0.08f * Mathf.Sin(sLabel * 0.031f - signedOff * 0.13f + 2.1f), 1f, farT);
+                    var gc = new Color(variation * pr, variation, variation * pb);
+                    float patch = SmoothStepEdge(0.34f, 0.66f, macro);
+                    var tint = Color.Lerp(new Color(0.78f, 0.95f, 0.78f), new Color(1.12f, 1.04f, 0.84f), patch);
+                    float mott = 0.93f + 0.14f * mid;
+                    gc = new Color(
+                        gc.r * Mathf.Lerp(tint.r * mott, 1f, farT),
+                        gc.g * Mathf.Lerp(tint.g * mott, 1f, farT),
+                        gc.b * Mathf.Lerp(tint.b * mott, 1f, farT));
+                    var rockCol = Color.Lerp(new Color(0.57f, 0.52f, 0.45f), new Color(0.68f, 0.64f, 0.57f), mid);
+                    gc = Color.Lerp(gc, rockCol, rockF);
+                    gc = Color.Lerp(gc, new Color(0.74f, 0.62f, 0.48f), dirtF);
+                    if (Profile.Def != null && Profile.Def.theme == "peaks")
+                    {
+                        Color mt = MeadowTint(wxp, wzp);
+                        gc = new Color(gc.r * mt.r, gc.g * mt.g, gc.b * mt.b, gc.a);
+                    }
+                    return gc;
+                }
+                var c = baseGround * variation;
+                c = Color.Lerp(c, new Color(0.45f, 0.42f, 0.38f), rockF);
+                c = Color.Lerp(c, dirt, dirtF);
+                if (Profile.Def != null && Profile.Def.theme == "peaks")
+                {
+                    Color mt = MeadowTint(wxp, wzp);
+                    c = new Color(c.r * mt.r, c.g * mt.g, c.b * mt.b, c.a);
+                }
+                return c;
+            }
+
+            int n = Mathf.CeilToInt(RoadContinuationLen / 2f);
+            for (int i = 0; i < n; i++)
+            {
+                float a0 = i * 2f, a1 = (i + 1) * 2f;
+                var cf0 = ContinuationFrame(sEnd, forward, a0);
+                var cf1 = ContinuationFrame(sEnd, forward, a1);
+                float edge0 = cf0.HalfWidth * 1.16f, edge1 = cf1.HalfWidth * 1.16f;
+                var offs0 = new List<float>();
+                var offs1 = new List<float>();
+                for (int k = 0; k < extras.Length; k++)
+                {
+                    float ex = extras[k] > 0f ? extras[k] * fsEnd : extras[k];
+                    offs0.Add(-(edge0 + ex)); offs1.Add(-(edge1 + ex));
+                }
+                for (int k = extras.Length - 1; k >= 0; k--)
+                {
+                    float ex = extras[k] > 0f ? extras[k] * fsEnd : extras[k];
+                    offs0.Add(edge0 + ex); offs1.Add(edge1 + ex);
+                }
+                float sl0 = sEnd + dirSign * a0, sl1 = sEnd + dirSign * a1;
+                for (int j = 0; j < offs0.Count - 1; j++)
+                {
+                    QuadC(
+                        TP(cf0, offs0[j], sl0), TP(cf1, offs1[j], sl1), TP(cf1, offs1[j + 1], sl1), TP(cf0, offs0[j + 1], sl0),
+                        ColAt(cf0, offs0[j], sl0, edge0), ColAt(cf1, offs1[j], sl1, edge1), ColAt(cf1, offs1[j + 1], sl1, edge1), ColAt(cf0, offs0[j + 1], sl0, edge0),
+                        UVAt(offs0[j], sl0), UVAt(offs1[j], sl1), UVAt(offs1[j + 1], sl1), UVAt(offs0[j + 1], sl0));
+                }
+            }
+            var mesh = new Mesh { name = forward ? "TerrainContinuationB" : "TerrainContinuationA" };
+            if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+            mesh.SetVertices(verts);
+            mesh.SetColors(cols);
+            if (uvs.Count == verts.Count) mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            var go = new GameObject(forward ? "TerrainContinuationB" : "TerrainContinuationA");
+            go.transform.SetParent(Root.transform, false);
+            go.tag = SurfaceTagForTheme(Profile.Def != null ? Profile.Def.theme : "");
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var terrMat = Mat(Color.white, true);
+            if (useGroundTex)
+            {
+                MatUtil.SetMainTex(terrMat, GroundTex());
+                var rc = pal.Ground();
+                float lum = (rc.r + rc.g + rc.b) / 3f;
+                if (lum > 0.001f)
+                    terrMat.color = new Color(Mathf.Clamp(rc.r / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.g / lum * 0.92f, 0f, 1.15f), Mathf.Clamp(rc.b / lum * 0.92f, 0f, 1.15f));
+            }
+            go.AddComponent<MeshRenderer>().sharedMaterial = terrMat;
+            go.AddComponent<MeshCollider>().sharedMesh = mesh; // drivable shoulder/cut
         }
 
         void BuildRoadContinuation(PaletteDef pal, float sEnd, bool forward)
@@ -3512,26 +3956,20 @@ namespace KareraSpec
             dir.y = 0f;
             if (dir.sqrMagnitude < 1e-6f) return;
             dir.Normalize();
-            Vector3 right = new Vector3(dir.z, 0f, -dir.x); // driver's right along dir
             float hw = f.HalfWidth * 1.18f;
-            float edgeY = f.Position.y + 0.02f;
             var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
             int n = Mathf.CeilToInt(RoadContinuationLen / 3f);
             for (int i = 0; i <= n; i++)
             {
                 float a = i * (RoadContinuationLen / n);
-                Vector3 c = f.Position + dir * a;
-                // At the joint the strip starts exactly at the road edge and
-                // eases onto the ground-following profile over 12 m.
-                float joint = SmoothStepEdge(0f, 12f, a);
-                float yc = Mathf.Lerp(edgeY, ContinuationY(sEnd, forward, a) + 0.06f, joint);
-                Vector3 pl = c - right * hw, pr = c + right * hw;
-                float gl = BaseGroundY(pl), gr = BaseGroundY(pr), gc = BaseGroundY(c);
-                // At the joint keep the road's banked cross-section exactly
-                // (no step at the timing line), easing flat as we pull away.
-                float bank = hw * f.BankSlope * (1f - joint);
-                pl.y = yc + bank + (gl - gc) * 0.35f * joint;
-                pr.y = yc - bank + (gr - gc) * 0.35f * joint;
+                var cf = ContinuationFrame(sEnd, forward, a);
+                // Same cross-section as the last road station (bank eases to
+                // flat over 12 m); +0.02 sits the asphalt on the terrain edge.
+                Vector3 pl = cf.Position - cf.Right * hw;
+                Vector3 pr = cf.Position + cf.Right * hw;
+                float bank = hw * cf.BankSlope;
+                pl.y += 0.02f + bank;
+                pr.y += 0.02f - bank;
                 v.Add(pl);
                 v.Add(pr);
                 float vv = a / 12f;
@@ -3548,6 +3986,7 @@ namespace KareraSpec
             go.tag = "SurfaceDry";
             var mesh = go.GetComponent<MeshFilter>().sharedMesh;
             if (mesh != null && uv.Count == v.Count) mesh.uv = uv.ToArray();
+            BuildContinuationTerrain(pal, sEnd, forward);
         }
 
         void BuildKerbsAndLines(PaletteDef pal)
@@ -3642,62 +4081,332 @@ namespace KareraSpec
         {
             var stations = RoadStations();
             if (stations.Count < 2) return;
-            var vBeam = new List<Vector3>(); var tBeam = new List<int>();
-            var vLip = new List<Vector3>(); var tLip = new List<int>();
-            var vPost = new List<Vector3>(); var tPost = new List<int>();
-            var vRefl = new List<Vector3>(); var tRefl = new List<int>();
+            var group = new GameObject("Railings");
+            group.transform.SetParent(Root.transform, false);
             var vCol = new List<Vector3>(); var tCol = new List<int>();
-            var beamMat = Mat(new Color(0.74f, 0.76f, 0.79f), true); // galvanised steel
-            var lipMat = Mat(new Color(0.40f, 0.42f, 0.45f), true);  // shadow groove / lower edge
-            var postMat = Mat(new Color(0.33f, 0.35f, 0.38f), true); // darker posts
-            var reflMat = Mat(new Color(0.96f, 0.88f, 0.35f), true); // amber reflector
             var slide = new PhysicsMaterial("GuardRailSlide")
             {
                 dynamicFriction = 0f,
                 staticFriction = 0f,
                 frictionCombine = PhysicsMaterialCombine.Minimum,
-                // A whisper of restitution helps glancing hits deflect instead
-                // of absorbing all the energy.
                 bounciness = 0.08f,
                 bounceCombine = PhysicsMaterialCombine.Maximum,
             };
-            const float latBeyond = 0.35f; // rail sits just past the asphalt edge
+            // Brushed steel W-beam guardrail material (CC0 ambientCG Metal009 color + normal).
+            Material metalMat = MatUtil.Create(new Color(0.58f, 0.61f, 0.67f), 0.80f, 0.54f);
+            metalMat.name = "GuardRailSteel"; metalMat.enableInstancing = true;
+            if (metalMat.HasProperty("_Cull")) metalMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            var metalColorTex = Resources.Load<Texture2D>("Textures/railing_metal_color");
+            if (metalColorTex != null)
+            {
+                metalColorTex.wrapMode = TextureWrapMode.Repeat; metalColorTex.anisoLevel = 8;
+                MatUtil.SetMainTex(metalMat, metalColorTex);
+            }
+            var metalNormalTex = Resources.Load<Texture2D>("Textures/railing_metal_normal");
+            if (metalNormalTex != null)
+            {
+                metalNormalTex.wrapMode = TextureWrapMode.Repeat; metalNormalTex.anisoLevel = 8;
+                if (metalMat.HasProperty("_BumpMap")) metalMat.SetTexture("_BumpMap", metalNormalTex);
+                if (metalMat.HasProperty("_BumpScale")) metalMat.SetFloat("_BumpScale", 0.9f);
+                metalMat.EnableKeyword("_NORMALMAP");
+            }
+            _mats.Add(metalMat);
+            var farMat = MatUtil.CreateLite(Color.white);
+            farMat.name = "GuardRailFarMetal"; farMat.enableInstancing = true;
+            if (farMat.HasProperty("_Cull")) farMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            _mats.Add(farMat);
+
+            const float latBeyond = 0.35f; // road-facing crest sits just past the asphalt edge
             const float wallThick = 0.25f;
-            int railSegs = 0;
+            const float colTop = 0.90f;
+            const float beamHalf = 0.15f;      // 0.30 m tall W-beam
+            const float beamDepth = 0.075f;    // corrugation depth
+            const float lowerBeamY = 0.36f;    // lower beam 0.21..0.51 m
+            const float upperBeamY = 0.72f;    // upper beam 0.57..0.87 m (double-rail guardrail)
+            const float postTopY = 0.92f;
+            const float postSpacing = 2.0f;
+            const float postBehind = 0.15f;
+            int railSegs = 0, barrierChunks = 0, postTotal = 0;
+
+            // W-beam cross-section profile: two rounded crests toward the road
+            // (t = +-0.5) and a central/edge valley further back (cos wave).
+            int PN = 17;
+            float[] pt = new float[PN], pdLat = new float[PN], pnOut = new float[PN], pnUp = new float[PN];
+            for (int k = 0; k < PN; k++)
+            {
+                float t = -1f + 2f * k / (PN - 1);
+                pt[k] = t * beamHalf;
+                float wave = 0.5f * (1f + Mathf.Cos(2f * Mathf.PI * t));
+                pdLat[k] = beamDepth * wave;
+                float deriv = -beamDepth * Mathf.Sin(2f * Mathf.PI * t) * Mathf.PI;
+                float nx = -beamHalf, ny = deriv;
+                float nl = Mathf.Sqrt(nx * nx + ny * ny);
+                pnOut[k] = nx / nl;
+                pnUp[k] = ny / nl;
+            }
+
+            bool IsPitBlocked(int sideDir, float sm)
+            {
+                if (sideDir <= 0 || def.pits == null) return false;
+                foreach (var pit in def.pits)
+                    if (sm > pit.start - 15f && sm < pit.end + 15f) return true;
+                return false;
+            }
+
+            void AddBox(List<Vector3> V, List<Vector3> N, List<Vector2> U, List<int> T,
+                        Vector3 c, Vector3 ax, Vector3 ay, Vector3 az, float hx, float hy, float hz)
+            {
+                Vector3[] axes = { ax, ay, az };
+                float[] hs = { hx, hy, hz };
+                for (int f = 0; f < 6; f++)
+                {
+                    int ai = f >> 1;
+                    float sign = (f & 1) == 0 ? 1f : -1f;
+                    Vector3 normal = axes[ai] * sign;
+                    int b0 = (ai + 1) % 3, b1 = (ai + 2) % 3;
+                    Vector3 cf = c + normal * hs[ai];
+                    Vector3 p0 = cf + axes[b0] * hs[b0] + axes[b1] * hs[b1];
+                    Vector3 p1 = cf - axes[b0] * hs[b0] + axes[b1] * hs[b1];
+                    Vector3 p2 = cf - axes[b0] * hs[b0] - axes[b1] * hs[b1];
+                    Vector3 p3 = cf + axes[b0] * hs[b0] - axes[b1] * hs[b1];
+                    int i = V.Count;
+                    V.Add(p0); V.Add(p1); V.Add(p2); V.Add(p3);
+                    for (int q = 0; q < 4; q++) N.Add(normal);
+                    float su = hs[b0] * 1.4f, sv = hs[b1] * 1.4f;
+                    U.Add(new Vector2(0f, 0f)); U.Add(new Vector2(su, 0f)); U.Add(new Vector2(su, sv)); U.Add(new Vector2(0f, sv));
+                    T.Add(i); T.Add(i + 1); T.Add(i + 2);
+                    T.Add(i); T.Add(i + 2); T.Add(i + 3);
+                }
+            }
+
+            void BuildGuardRailVisual(float sA, float sB, int sideDir, float postAnchorS, bool includeStartBoundaryPost)
+            {
+                float len = Mathf.Max(sB - sA, 0.05f);
+                var verts = new List<Vector3>(); var norms = new List<Vector3>();
+                var uvs = new List<Vector2>(); var tris = new List<int>();
+                // ---- twin W-beam rails: corrugated strip swept along the curved road edge ----
+                int rSteps = Mathf.Max(2, Mathf.CeilToInt(len / 0.8f));
+                float[] beamCenters = { lowerBeamY, upperBeamY };
+                for (int b = 0; b < 2; b++)
+                {
+                    float bc = beamCenters[b];
+                    int baseIdx = verts.Count;
+                    for (int j = 0; j <= rSteps; j++)
+                    {
+                        float s = sA + len * j / rSteps;
+                        var f = Profile.FrameAt(Profile.Wrap(s));
+                        Vector3 outward = f.Right * sideDir;
+                        float edge = f.HalfWidth * 1.18f;
+                        float latFront = edge + latBeyond;
+                        float yBase = f.Position.y - sideDir * edge * f.BankSlope - 0.035f;
+                        float u = s * 0.9f;
+                        for (int k = 0; k < PN; k++)
+                        {
+                            float lat = latFront + pdLat[k];
+                            Vector3 pos = f.Position + outward * lat;
+                            pos.y = yBase + bc + pt[k];
+                            verts.Add(pos);
+                            norms.Add((outward * pnOut[k] + Vector3.up * pnUp[k]).normalized);
+                            uvs.Add(new Vector2(u, 0.1f + (k / (float)(PN - 1)) * 0.55f));
+                        }
+                    }
+                    for (int j = 0; j < rSteps; j++)
+                    {
+                        int a0 = baseIdx + j * PN, b0 = a0 + PN;
+                        for (int k = 0; k < PN - 1; k++)
+                        {
+                            int a = a0 + k, b1 = a0 + k + 1, c = b0 + k + 1, d = b0 + k;
+                            tris.Add(a); tris.Add(b1); tris.Add(c);
+                            tris.Add(a); tris.Add(c); tris.Add(d);
+                        }
+                    }
+                }
+                // ---- posts, base plates and anchor bolts on a run-anchored 2 m grid ----
+                float firstPost = postAnchorS + 0.35f;
+                int kStart = Mathf.Max(0, Mathf.CeilToInt((sA - 0.001f - firstPost) / postSpacing));
+                for (int k = kStart; ; k++)
+                {
+                    float ps = firstPost + k * postSpacing;
+                    if (ps > sB + 0.001f) break;
+                    if (ps < sA - 0.001f) continue;
+                    if (ps <= sA + 0.001f && !includeStartBoundaryPost) continue;
+                    var f = Profile.FrameAt(Profile.Wrap(ps));
+                    Vector3 outward = f.Right * sideDir;
+                    Vector3 tang = f.ForwardXZ;
+                    float edge = f.HalfWidth * 1.18f;
+                    float yBase = f.Position.y - sideDir * edge * f.BankSlope - 0.035f;
+                    float latPost = edge + latBeyond + postBehind;
+                    Vector3 center = f.Position + outward * latPost;
+                    center.y = yBase;
+                    // base plate: 0.30 m along road x 0.26 m lateral x 0.03 m tall
+                    AddBox(verts, norms, uvs, tris, center + Vector3.up * 0.015f, tang, outward, Vector3.up,
+                           0.15f, 0.13f, 0.015f);
+                    // square post: 0.09 x 0.08 m, up to postTopY
+                    float postH = postTopY - 0.03f;
+                    AddBox(verts, norms, uvs, tris, center + Vector3.up * (0.03f + postH * 0.5f), tang, outward, Vector3.up,
+                           0.045f, 0.04f, postH * 0.5f);
+                    // 4 anchor bolts on the base plate corners
+                    for (int bi = 0; bi < 4; bi++)
+                    {
+                        float ot = ((bi & 1) == 0 ? -1f : 1f) * 0.10f;
+                        float ol = ((bi & 2) == 0 ? -1f : 1f) * 0.085f;
+                        Vector3 boltC = center + tang * ot + outward * ol + Vector3.up * 0.047f;
+                        AddBox(verts, norms, uvs, tris, boltC, tang, outward, Vector3.up, 0.018f, 0.018f, 0.015f);
+                    }
+                    postTotal++;
+                }
+
+                Vector3 min = verts[0], max = verts[0];
+                for (int i = 1; i < verts.Count; i++)
+                {
+                    Vector3 v = verts[i];
+                    if (v.x < min.x) min.x = v.x; if (v.x > max.x) max.x = v.x;
+                    if (v.y < min.y) min.y = v.y; if (v.y > max.y) max.y = v.y;
+                    if (v.z < min.z) min.z = v.z; if (v.z > max.z) max.z = v.z;
+                }
+                Vector3 nCenter = (min + max) * 0.5f;
+                for (int i = 0; i < verts.Count; i++) verts[i] -= nCenter;
+                var nearMesh = new Mesh { name = "GuardRailNear" };
+                if (verts.Count > 65000) nearMesh.indexFormat = IndexFormat.UInt32;
+                nearMesh.SetVertices(verts);
+                nearMesh.SetNormals(norms);
+                nearMesh.SetUVs(0, uvs);
+                nearMesh.SetTriangles(tris, 0);
+                nearMesh.RecalculateTangents(); // for the brushed-steel normal map
+                nearMesh.RecalculateBounds();
+
+                // ---- far LOD: two cheap metal ribbons (lower + upper rail) + thin post quads ----
+                int fSteps = Mathf.Max(1, Mathf.CeilToInt(len / 4f));
+                float fStep = len / fSteps;
+                var fv = new List<Vector3>(); var fn = new List<Vector3>(); var fc = new List<Color>(); var ft = new List<int>();
+                Color beamBotC = new Color(0.34f, 0.37f, 0.41f, 1f);
+                Color beamTopC = new Color(0.50f, 0.53f, 0.57f, 1f);
+                Color postC = new Color(0.25f, 0.27f, 0.30f, 1f);
+                float[] beamBottoms = { lowerBeamY - beamHalf, upperBeamY - beamHalf };
+                float[] beamTops = { lowerBeamY + beamHalf, upperBeamY + beamHalf };
+                for (int b = 0; b < 2; b++)
+                {
+                    int fb = fv.Count;
+                    for (int j = 0; j <= fSteps; j++)
+                    {
+                        float s = sA + j * fStep;
+                        var f = Profile.FrameAt(Profile.Wrap(s));
+                        Vector3 outward = f.Right * sideDir;
+                        float edge = f.HalfWidth * 1.18f;
+                        float yBase = f.Position.y - sideDir * edge * f.BankSlope - 0.035f;
+                        Vector3 pBase = f.Position + outward * (edge + latBeyond);
+                        fv.Add(new Vector3(pBase.x, yBase + beamBottoms[b], pBase.z)); fn.Add(-outward); fc.Add(beamBotC);
+                        fv.Add(new Vector3(pBase.x, yBase + beamTops[b], pBase.z)); fn.Add(-outward); fc.Add(beamTopC);
+                    }
+                    for (int j = 0; j < fSteps; j++)
+                    {
+                        int a = fb + j * 2, b2 = a + 2;
+                        ft.Add(a); ft.Add(a + 1); ft.Add(b2 + 1);
+                        ft.Add(a); ft.Add(b2 + 1); ft.Add(b2);
+                    }
+                }
+                // far posts (thin vertical quads on the same post grid)
+                for (int k = kStart; ; k++)
+                {
+                    float ps = firstPost + k * postSpacing;
+                    if (ps > sB + 0.001f) break;
+                    if (ps < sA - 0.001f) continue;
+                    if (ps <= sA + 0.001f && !includeStartBoundaryPost) continue;
+                    var f = Profile.FrameAt(Profile.Wrap(ps));
+                    Vector3 outward = f.Right * sideDir;
+                    Vector3 tang = f.ForwardXZ;
+                    float edge = f.HalfWidth * 1.18f;
+                    float yBase = f.Position.y - sideDir * edge * f.BankSlope - 0.035f;
+                    Vector3 basePos = f.Position + outward * (edge + latBeyond + postBehind);
+                    basePos.y = yBase;
+                    Vector3 wv = tang * 0.05f;
+                    int i0 = fv.Count;
+                    fv.Add(basePos - wv); fv.Add(basePos + wv);
+                    fv.Add(basePos + Vector3.up * postTopY + wv); fv.Add(basePos + Vector3.up * postTopY - wv);
+                    for (int q = 0; q < 4; q++) { fn.Add(-outward); fc.Add(postC); }
+                    ft.Add(i0); ft.Add(i0 + 1); ft.Add(i0 + 2);
+                    ft.Add(i0); ft.Add(i0 + 2); ft.Add(i0 + 3);
+                }
+                Vector3 fmin = fv[0], fmax = fv[0];
+                for (int i = 1; i < fv.Count; i++)
+                {
+                    Vector3 v = fv[i];
+                    if (v.x < fmin.x) fmin.x = v.x; if (v.x > fmax.x) fmax.x = v.x;
+                    if (v.y < fmin.y) fmin.y = v.y; if (v.y > fmax.y) fmax.y = v.y;
+                    if (v.z < fmin.z) fmin.z = v.z; if (v.z > fmax.z) fmax.z = v.z;
+                }
+                Vector3 fCenter = (fmin + fmax) * 0.5f;
+                for (int i = 0; i < fv.Count; i++) fv[i] -= fCenter;
+                var farMesh = new Mesh { name = "GuardRailFar" };
+                farMesh.SetVertices(fv);
+                farMesh.SetNormals(fn);
+                farMesh.SetColors(fc);
+                farMesh.SetTriangles(ft, 0);
+                farMesh.RecalculateBounds();
+
+                var go = new GameObject("GuardRailChunk");
+                go.transform.SetParent(group.transform, false);
+                go.transform.position = nCenter;
+                var nearGo = new GameObject("Near");
+                nearGo.transform.SetParent(go.transform, false);
+                nearGo.AddComponent<MeshFilter>().sharedMesh = nearMesh;
+                var nr = nearGo.AddComponent<MeshRenderer>();
+                nr.sharedMaterial = metalMat;
+                nr.shadowCastingMode = ShadowCastingMode.Off;
+                var farGo = new GameObject("Far");
+                farGo.transform.SetParent(go.transform, false);
+                farGo.transform.position = fCenter;
+                farGo.AddComponent<MeshFilter>().sharedMesh = farMesh;
+                var fr = farGo.AddComponent<MeshRenderer>();
+                fr.sharedMaterial = farMat;
+                fr.shadowCastingMode = ShadowCastingMode.Off;
+                fr.enabled = false;
+                var lod = go.AddComponent<RockChunkLod>();
+                lod.nearRenderer = nr;
+                lod.farRenderer = fr;
+                lod.nearDist = 65f;
+                lod.farDist = 100f;
+                lod.showDist = 560f;
+                lod.hideDist = 680f;
+                barrierChunks++;
+            }
+
             for (int side = -1; side <= 1; side += 2)
             {
                 int n = stations.Count - 1;
-                // Which station spans deserve a rail on this side.
                 var danger = new bool[n];
+                var guide = new bool[n];
                 for (int i = 0; i < n; i++)
                 {
                     float s0 = stations[i], s1 = stations[i + 1];
                     float sm = 0.5f * (s0 + s1);
                     if (sm < 10f || sm > Profile.Length - 10f) continue;
-                    if (side > 0 && def.pits != null)
-                    {
-                        bool inPit = false;
-                        foreach (var pit in def.pits)
-                            if (sm > pit.start - 15f && sm < pit.end + 15f) { inPit = true; break; }
-                        if (inPit) continue;
-                    }
+                    if (IsPitBlocked(side, sm)) continue;
                     var f0 = Profile.FrameAt(s0);
                     var f1 = Profile.FrameAt(s1);
                     float e0 = f0.HalfWidth * 1.18f + latBeyond;
                     float e1 = f1.HalfWidth * 1.18f + latBeyond;
-                    // Drop from the asphalt edge to the ground 5 m beyond it:
-                    // the fill embankment of the bench or any cliff edge.
                     float drop0 = (f0.Position.y - side * e0 * f0.BankSlope) - TerrainHeightAt(f0, side * (e0 + 5f), s0);
                     float drop1 = (f1.Position.y - side * e1 * f1.BankSlope) - TerrainHeightAt(f1, side * (e1 + 5f), s1);
                     danger[i] = Mathf.Min(drop0, drop1) >= 2.2f;
+                    if (sm >= 16f && sm <= Profile.Length - 16f)
+                    {
+                        float h1 = Profile.FrameAt(sm - 14f).HeadingRad * Mathf.Rad2Deg;
+                        float h2 = Profile.FrameAt(sm + 14f).HeadingRad * Mathf.Rad2Deg;
+                        float dh = Mathf.DeltaAngle(h1, h2);
+                        if (Mathf.Abs(dh) >= 28f)
+                        {
+                            float outside = dh > 0f ? -1f : 1f;
+                            if (Mathf.Abs(side - outside) < 0.5f) guide[i] = true;
+                        }
+                    }
                 }
-                // Build continuous runs so each collider is one welded piece.
                 int i0 = 0;
                 while (i0 < n)
                 {
-                    if (!danger[i0]) { i0++; continue; }
+                    if (!danger[i0] && !guide[i0]) { i0++; continue; }
                     int i1 = i0;
-                    while (i1 + 1 < n && danger[i1 + 1]) i1++;
+                    while (i1 + 1 < n && (danger[i1 + 1] || guide[i1 + 1])) i1++;
                     BuildRun(side, i0, i1);
                     i0 = i1 + 1;
                 }
@@ -3713,73 +4422,40 @@ namespace KareraSpec
                     float e = f.HalfWidth * 1.18f + latBeyond;
                     float o = e / f.HalfWidth;
                     float oB = (e + wallThick) / f.HalfWidth;
-                    vCol.Add(P(f, sideDir * o, -1.2f));  // 0 front bottom
-                    vCol.Add(P(f, sideDir * o, 0.82f));  // 1 front top
-                    vCol.Add(P(f, sideDir * oB, 0.82f)); // 2 back top
-                    vCol.Add(P(f, sideDir * oB, -1.2f)); // 3 back bottom
+                    vCol.Add(P(f, sideDir * o, -1.2f));
+                    vCol.Add(P(f, sideDir * o, colTop));
+                    vCol.Add(P(f, sideDir * oB, colTop));
+                    vCol.Add(P(f, sideDir * oB, -1.2f));
                 }
                 int segs = i1 - i0 + 1;
                 for (int j = 0; j < segs; j++)
                 {
                     int a = baseIdx + j * 4, b = a + 4;
-                    IQuad(tCol, a + 0, b + 0, b + 1, a + 1); // road-facing wall
-                    IQuad(tCol, a + 1, b + 1, b + 2, a + 2); // top
-                    IQuad(tCol, a + 2, b + 2, b + 3, a + 3); // back
+                    IQuad(tCol, a + 0, b + 0, b + 1, a + 1);
+                    IQuad(tCol, a + 1, b + 1, b + 2, a + 2);
+                    IQuad(tCol, a + 2, b + 2, b + 3, a + 3);
                 }
                 int first = baseIdx, last = baseIdx + segs * 4;
-                IQuad(tCol, first + 0, first + 1, first + 2, first + 3); // start cap
-                IQuad(tCol, last + 0, last + 1, last + 2, last + 3);     // end cap
+                IQuad(tCol, first + 0, first + 1, first + 2, first + 3);
+                IQuad(tCol, last + 0, last + 1, last + 2, last + 3);
+                railSegs += segs;
 
-                // ---- visuals ----
-                for (int i = i0; i <= i1; i++)
+                // ---- continuous curved W-beam visuals, split into <=34 m LOD chunks ----
+                float postAnchor = stations[i0];
+                int iv0 = i0;
+                bool firstChunk = true;
+                while (iv0 <= i1)
                 {
-                    float s0 = stations[i], s1 = stations[i + 1];
-                    var f0 = Profile.FrameAt(s0);
-                    var f1 = Profile.FrameAt(s1);
-                    float e0 = f0.HalfWidth * 1.18f + latBeyond;
-                    float e1 = f1.HalfWidth * 1.18f + latBeyond;
-                    float o0 = e0 / f0.HalfWidth, o1 = e1 / f1.HalfWidth;
-                    // W-beam: main band + dark lower lip (reads as a profile).
-                    Strip(vBeam, tBeam, P(f0, sideDir * o0, 0.50f), P(f0, sideDir * o0, 0.82f),
-                                          P(f1, sideDir * o1, 0.50f), P(f1, sideDir * o1, 0.82f));
-                    Strip(vLip, tLip, P(f0, sideDir * o0, 0.42f), P(f0, sideDir * o0, 0.50f),
-                                       P(f1, sideDir * o1, 0.42f), P(f1, sideDir * o1, 0.50f));
-                    // Reflector every ~8 m on the road-facing side of the beam.
-                    if (i % 4 == 0)
-                    {
-                        float or0 = (e0 - 0.02f) / f0.HalfWidth, or1 = (e1 - 0.02f) / f1.HalfWidth;
-                        Strip(vRefl, tRefl, P(f0, sideDir * or0, 0.56f), P(f0, sideDir * or0, 0.68f),
-                                              P(f1, sideDir * or1, 0.56f), P(f1, sideDir * or1, 0.68f));
-                    }
-                    // Post every other station (~4 m), behind the beam, from
-                    // the actual ground up to the beam top.
-                    if (i % 2 == 0)
-                    {
-                        float eP = e0 + 0.10f;
-                        float oP = eP / f0.HalfWidth;
-                        float gy = TerrainHeightAt(f0, sideDir * eP, s0);
-                        float top = P(f0, sideDir * oP, 0.86f).y;
-                        float bottom = Mathf.Min(gy, P(f0, sideDir * oP, 0f).y) - 0.12f;
-                        Vector3 pt = P(f0, sideDir * oP, 0.86f);
-                        Vector3 pb = new Vector3(pt.x, bottom, pt.z);
-                        Vector3 w = f0.ForwardXZ * 0.09f;
-                        int q = vPost.Count;
-                        vPost.Add(pb - w); vPost.Add(pt - w); vPost.Add(pt + w); vPost.Add(pb + w);
-                        tPost.Add(q); tPost.Add(q + 1); tPost.Add(q + 2);
-                        tPost.Add(q); tPost.Add(q + 2); tPost.Add(q + 3);
-                    }
-                    railSegs++;
+                    int iv1 = iv0;
+                    while (iv1 < i1 && stations[iv1 + 2] - stations[iv0] <= 34f) iv1++;
+                    BuildGuardRailVisual(stations[iv0], stations[iv1 + 1], sideDir, postAnchor, firstChunk);
+                    firstChunk = false;
+                    iv0 = iv1 + 1;
                 }
             }
 
-            if (vBeam.Count > 0) MeshObj("GuardRail", vBeam, tBeam, beamMat, false);
-            if (vLip.Count > 0) MeshObj("GuardRailLip", vLip, tLip, lipMat, false);
-            if (vPost.Count > 0) MeshObj("GuardRailPosts", vPost, tPost, postMat, false);
-            if (vRefl.Count > 0) MeshObj("GuardRailReflectors", vRefl, tRefl, reflMat, false);
             if (vCol.Count > 0)
             {
-                // Invisible slide wall (no renderer): welded closed prism +
-                // zero friction = the car glides along the rail, never catches.
                 var mesh = new Mesh { name = "GuardRailCollider" };
                 mesh.SetVertices(vCol);
                 mesh.SetTriangles(tCol, 0);
@@ -3790,7 +4466,8 @@ namespace KareraSpec
                 mc.sharedMaterial = slide;
                 go.AddComponent<GuardRail>();
             }
-            if (railSegs > 0) Debug.Log($"TrackBuilder: guardrails on {railSegs} edge segments of {def.id}");
+            if (railSegs > 0)
+                Debug.Log($"TrackBuilder: railings on {def.id}: {railSegs} edge segments in {barrierChunks} connected curved W-beam guardrail chunks ({postTotal} posts)");
         }
 
         // Vertical band quad (b0 bottom, t0 top at station A; b1/t1 at B).
@@ -3849,6 +4526,11 @@ namespace KareraSpec
 
         public float TerrainHeightAt(TrackFrame f, float signedOffset, float s)
         {
+            if (_fmReady)
+            {
+                Vector3 wp = f.Position + f.Right * signedOffset;
+                return FullMapHeightAt(wp.x, wp.z);
+            }
             float edge = f.HalfWidth * 1.18f;
             float d = Mathf.Max(0f, Mathf.Abs(signedOffset) - edge);
             float reach = 34f * FarScale(f.Curvature); // ribbon's actual lateral reach
@@ -4117,6 +4799,7 @@ namespace KareraSpec
             var cols = new List<Color>();
             var uvs = new List<Vector2>();
             bool useGroundTex = GroundTex() != null;
+            bool peaksTheme = def.theme == "peaks";
             var tris = new List<int>();
             Color baseGround = pal.Ground();
             Color dirt = baseGround * 0.62f;
@@ -4196,11 +4879,23 @@ namespace KareraSpec
                         gc.b * Mathf.Lerp(tint.b * mott, 1f, farT));
                     var rockCol = Color.Lerp(new Color(0.57f, 0.52f, 0.45f), new Color(0.68f, 0.64f, 0.57f), mid);
                     gc = Color.Lerp(gc, rockCol, rockF); // bare rock/earth on steep faces
-                    return Color.Lerp(gc, new Color(0.74f, 0.62f, 0.48f), dirtF);
+                    gc = Color.Lerp(gc, new Color(0.74f, 0.62f, 0.48f), dirtF);
+                    if (peaksTheme)
+                    {
+                        Color mt = MeadowTint(wxp, wzp);
+                        gc = new Color(gc.r * mt.r, gc.g * mt.g, gc.b * mt.b, gc.a);
+                    }
+                    return gc;
                 }
                 var c = baseGround * variation;
                 c = Color.Lerp(c, new Color(0.45f, 0.42f, 0.38f), rockF);
-                return Color.Lerp(c, dirt, dirtF);
+                c = Color.Lerp(c, dirt, dirtF);
+                if (peaksTheme)
+                {
+                    Color mt = MeadowTint(wxp, wzp);
+                    c = new Color(c.r * mt.r, c.g * mt.g, c.b * mt.b, c.a);
+                }
+                return c;
             }
 
             // 2 m steps match the road ribbon resolution so terrain chords track
@@ -4243,6 +4938,11 @@ namespace KareraSpec
                 }
             }
             var mesh = new Mesh { name = "Terrain" };
+            // The fine terrain ribbon has ~77k vertices on Malico; without a
+            // 32-bit index buffer the tail of the track (finish approach)
+            // wraps indices and leaves the ribbon missing under/next to the
+            // road (ground grid ~1-2 m below the asphalt edge).
+            if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
             mesh.SetVertices(verts);
             mesh.SetColors(cols);
             if (uvs.Count == verts.Count) mesh.SetUVs(0, uvs);
@@ -4608,12 +5308,25 @@ namespace KareraSpec
                 return TerrainHeightAt(f, Vector3.Dot(f.Right, pos - f.Position), s);
             }
 
-            // Scots pines (decimated model variants, shared meshes/materials): dense
-            // roadside rows just off the edge + extra-dense checkpoint/corner clusters
-            // so shortcut attempts meet trunks immediately (TreeFall: pass-through,
-            // sheds 15 mph per hit). Performance: shared mesh/material per variant, GPU
-            // instancing on, shadow casting off, per-tree frustum culling, ~8k tris.
-            var pineVariants = PineTreeFactory.GetVariants();
+            // Roadside pine rows/checkpoint/corner shortcut trees. On Malico all
+            // trees are replaced by the attached Low-poly Nature Pack species
+            // (pine / cypress / columnar / broadleaf / dead trees), keeping the
+            // same placement, TreeFall triggers and rock deconfliction.
+            bool malicoNature = def.id == "malico";
+            NatureSpecies nPine = null, nCypress = null, nColumnar = null, nBroadleaf = null, nDead = null, nBigDead = null;
+            Material natureTreeMat = null;
+            if (malicoNature)
+            {
+                NaturePackFactory.Ensure();
+                nPine = NaturePackFactory.Get("pine");
+                nCypress = NaturePackFactory.Get("cypress");
+                nColumnar = NaturePackFactory.Get("columnar");
+                nBroadleaf = NaturePackFactory.Get("broadleaf");
+                nDead = NaturePackFactory.Get("dead");
+                nBigDead = NaturePackFactory.Get("bigdead");
+                natureTreeMat = NaturePackFactory.Mat();
+            }
+            var pineVariants = malicoNature ? null : PineTreeFactory.GetVariants();
             int pineCount = 0;
             var pinePositions = new List<Vector3>(); // for rock deconfliction below
             int pineCap = Mathf.Max(480, Mathf.RoundToInt(Profile.Length / 5f)); // scales with track length (480 on short tracks)
@@ -4639,6 +5352,37 @@ namespace KareraSpec
                 // Keep off the bare cut wall of the benched mountainside.
                 if (OnBenchWallSide(nf, Vector3.Dot(nf.Right, pos - nf.Position), ns)) return;
                 pinePositions.Add(pos);
+                if (malicoNature)
+                {
+                    float roll = R01();
+                    NatureSpecies sp = roll < 0.40f ? nPine : roll < 0.62f ? nCypress : roll < 0.88f ? nColumnar
+                                     : roll < 0.96f ? nBroadleaf : roll < 0.99f ? nDead : nBigDead;
+                    if (sp == null) return;
+                    float sf = Mathf.Clamp(treeScale * 0.72f, 0.55f, 1.0f) * (0.92f + R01() * 0.16f);
+                    if (sp == nBroadleaf) sf *= 0.88f; // wide canopy: keep clear of the road view
+                    float stretch = 0.94f + R01() * 0.14f;
+                    var ntree = new GameObject("NaturePackTree");
+                    ntree.transform.SetParent(group.transform, false);
+                    ntree.transform.position = pos - Vector3.up * 0.22f;
+                    ntree.transform.rotation = Quaternion.Euler(0f, R01() * 360f, 0f);
+                    ntree.transform.localScale = new Vector3(sf, sf * stretch, sf);
+                    ntree.AddComponent<MeshFilter>().sharedMesh = sp.Detail;
+                    var nrend = ntree.AddComponent<MeshRenderer>();
+                    nrend.sharedMaterial = natureTreeMat;
+                    nrend.shadowCastingMode = ShadowCastingMode.On;
+                    var ncol = new GameObject("TrunkTrigger");
+                    ncol.transform.SetParent(ntree.transform, false);
+                    ncol.transform.localPosition = Vector3.up * 1.0f;
+                    var ntrig = ncol.AddComponent<CapsuleCollider>();
+                    ntrig.isTrigger = true;
+                    ntrig.radius = 0.42f;
+                    ntrig.height = 3.0f;
+                    ntrig.center = new Vector3(0f, 0.25f, 0f);
+                    var nfall = ncol.AddComponent<TreeFall>();
+                    nfall.treeHeight = sp.Height * sf * stretch;
+                    pineCount++;
+                    return;
+                }
                 var variant = pineVariants[rng.Next(pineVariants.Length)];
                 var treeRoot = new GameObject("PineTree");
                 treeRoot.transform.SetParent(group.transform, false);
@@ -4717,7 +5461,9 @@ namespace KareraSpec
                 float side = i % 2 == 0 ? -1f : 1f;
                 AddPine(R01() * Profile.Length, side, 8f + Mathf.Pow(R01(), 1.3f) * 38f, 0.95f + R01() * 0.65f);
             }
-            Debug.Log($"TrackBuilder: planted {pineCount} pines along {def.name} ({Profile.Length:0} m)");
+            Debug.Log(malicoNature
+                ? $"TrackBuilder: planted {pineCount} nature-pack trees along {def.name} ({Profile.Length:0} m)"
+                : $"TrackBuilder: planted {pineCount} pines along {def.name} ({Profile.Length:0} m)");
 
             // Pushable rocks (low-poly rock set): small ones line the road edge
             // (easy to shove, 10 mph shed per hit); big ones block the shortcut
@@ -4891,5 +5637,1054 @@ namespace KareraSpec
                 var bc = bush.GetComponent<Collider>(); if (bc != null) Destroy(bc);
             }
         }
+
+        // ------------------------------------------------------------------
+        // Stylized mountain rocks (PolyOne Free Stylized Rock pack)
+        // 11 low-poly rock meshes sharing one atlas texture. They are merged
+        // into a handful of world-chunked combined meshes with per-rock
+        // vertex tints (Karera/Lite does texture * vertex colour + cheap
+        // lambert/shadow/fog) so the whole mountain range gets rocky slopes,
+        // ridges and boulder fields with very few draw calls and zero
+        // per-object physics. Visual-only: nothing here blocks the car.
+        // ------------------------------------------------------------------
+        static Mesh[] _stylizedRockMeshes;
+        static bool _stylizedRocksTried;
+
+        static Mesh[] StylizedRockMeshes()
+        {
+            if (_stylizedRocksTried) return _stylizedRockMeshes;
+            _stylizedRocksTried = true;
+            var list = new List<Mesh>();
+            for (int i = 1; i <= 11; i++)
+            {
+                var prefab = Resources.Load<GameObject>($"Models/Props/stylized-rock-{i:00}");
+                if (prefab == null) continue;
+                var mf = prefab.GetComponentInChildren<MeshFilter>(true);
+                if (mf != null && mf.sharedMesh != null) list.Add(mf.sharedMesh);
+            }
+            _stylizedRockMeshes = list.ToArray();
+            return _stylizedRockMeshes;
+        }
+
+        static Texture2D _mountainRockTex;
+        static bool _mountainRockTexTried;
+
+        static Texture2D MountainRockTex()
+        {
+            if (_mountainRockTexTried) return _mountainRockTex;
+            _mountainRockTexTried = true;
+            _mountainRockTex = Resources.Load<Texture2D>("Textures/stylized_rock_color");
+            if (_mountainRockTex != null)
+            {
+                _mountainRockTex.wrapMode = TextureWrapMode.Clamp; // UV atlas: clamp avoids edge bleed
+                _mountainRockTex.filterMode = FilterMode.Trilinear;
+                _mountainRockTex.anisoLevel = 8; // crisp rock detail at grazing distances
+                _mountainRockTex.mipMapBias = -0.35f; // keep far rocks sharp instead of mushy
+            }
+            return _mountainRockTex;
+        }
+
+        class RockChunkBuilder
+        {
+            public readonly List<Vector3> verts = new List<Vector3>();
+            public readonly List<Vector3> normals = new List<Vector3>();
+            public readonly List<Vector2> uvs = new List<Vector2>();
+            public readonly List<Color> cols = new List<Color>();
+            public readonly List<int> tris = new List<int>();
+            public int count;
+        }
+
+        class RockChunkPair
+        {
+            public readonly RockChunkBuilder near = new RockChunkBuilder(); // all rocks
+            public readonly RockChunkBuilder far = new RockChunkBuilder();  // large rocks only (>= 5 m)
+        }
+
+        void BuildMountainRocks(TrackDef def)
+        {
+            _mountainRockDiscs.Clear();
+            var meshes = StylizedRockMeshes();
+            if (meshes == null || meshes.Length < 11)
+            {
+                Debug.LogWarning($"TrackBuilder: stylized rock meshes missing ({(meshes != null ? meshes.Length : 0)}/11)");
+                return;
+            }
+            bool peaks = def.theme == "peaks";
+            bool canyon = def.theme == "canyon";
+            var rng = new System.Random(def.propSeed + 90210);
+            float R01() => (float)rng.NextDouble();
+
+            // Shared material: lightweight textured diffuse (texture + vertex
+            // tint, sun + shadow + fog), tracked in _mats for ReleaseTrack.
+            var mat = MatUtil.CreateLite(Color.white);
+            mat.name = "StylizedMountainRock";
+            mat.SetColor("_Color", new Color(0.97f, 0.94f, 0.89f, 1f));
+            if (mat.HasProperty("_FillLight")) mat.SetFloat("_FillLight", 0.30f);
+            var tex = MountainRockTex();
+            if (tex != null) MatUtil.SetMainTex(mat, tex);
+            _mats.Add(mat);
+
+            // Source mesh data cached once (avoids per-rock mesh array allocs).
+            int nv = meshes.Length;
+            var mVerts = new Vector3[nv][];
+            var mNormals = new Vector3[nv][];
+            var mUvs = new Vector2[nv][];
+            var mTris = new int[nv][];
+            var mSizes = new Vector3[nv];
+            var mCenters = new Vector3[nv];
+            var mExtents = new Vector3[nv];
+            var mMinY = new float[nv];
+            var mMaxY = new float[nv];
+            for (int i = 0; i < nv; i++)
+            {
+                var m = meshes[i];
+                mVerts[i] = m.vertices;
+                mNormals[i] = m.normals;
+                mUvs[i] = m.uv;
+                mTris[i] = m.triangles;
+                var b = m.bounds;
+                mSizes[i] = b.size;
+                mCenters[i] = b.center;
+                mExtents[i] = b.extents;
+                mMinY[i] = b.center.y - b.extents.y;
+                mMaxY[i] = b.center.y + b.extents.y;
+            }
+
+            // Road centreline samples for exact clearance (ribbon reach is
+            // 34 m at most, plus kerb, so rocks stay well outside that).
+            var roadPts = new List<Vector2>();
+            int rStride = Mathf.Max(1, Profile.Count / 1200);
+            for (int i = 0; i < Profile.Count; i += rStride)
+                roadPts.Add(new Vector2(Profile.Points[i].x, Profile.Points[i].z));
+            if (Profile.IsSprint)
+            {
+                // Keep boulders clear of the scenic continuation roads too.
+                for (int e = 0; e < 2; e++)
+                {
+                    float sEnd = e == 0 ? 0f : Profile.Length;
+                    bool fwd = e == 1;
+                    for (float a = 4f; a <= RoadContinuationLen + 0.01f; a += 6f)
+                    {
+                        var cf = ContinuationFrame(sEnd, fwd, a);
+                        roadPts.Add(new Vector2(cf.Position.x, cf.Position.z));
+                    }
+                }
+            }
+
+            // Scenery-road centreline samples (capped) for side-street clearance.
+            var sceneryPts = new List<Vector2>();
+            if (_sceneryRoadPts.Count > 0)
+            {
+                int sStride = Mathf.Max(1, _sceneryRoadPts.Count / 900);
+                for (int i = 0; i < _sceneryRoadPts.Count; i += sStride)
+                    sceneryPts.Add(new Vector2(_sceneryRoadPts[i].x, _sceneryRoadPts[i].z));
+            }
+
+            float avgRoadY = 0f;
+            int ySamples = 0;
+            for (int i = 0; i < Profile.Count; i += 4) { avgRoadY += Profile.Points[i].y; ySamples++; }
+            avgRoadY /= Mathf.Max(1, ySamples);
+
+            float gx0 = _baseOrigin.x + 20f, gx1 = _baseOrigin.x + (_baseNX - 1) * _baseCell - 20f;
+            float gz0 = _baseOrigin.z + 20f, gz1 = _baseOrigin.z + (_baseNZ - 1) * _baseCell - 20f;
+            // Spatial chunks sized to ~7x7 cells over the map (tens of draw
+            // calls total instead of hundreds; each chunk still frustum- and
+            // distance-culled).
+            float mapSpan = Mathf.Max((_baseNX - 1) * _baseCell, (_baseNZ - 1) * _baseCell);
+            float chunkSize = Mathf.Max(180f, mapSpan / (peaks ? 7f : 6f));
+            var chunks = new Dictionary<long, RockChunkPair>();
+            var placed = new List<Vector4>(); // x, z, footprint radius, kind
+            int placedCount = 0, placedTris = 0, placedFarTris = 0;
+            int maxRocks = peaks ? 4200 : 2000;
+
+            float NearDist(List<Vector2> pts, float x, float z)
+            {
+                float best = float.MaxValue;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    float dx = pts[i].x - x, dz = pts[i].y - z;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < best) best = d2;
+                }
+                return Mathf.Sqrt(best);
+            }
+
+            float GroundSlope(Vector3 p, out Vector3 normal)
+            {
+                const float e = 2.5f;
+                float hl = BaseGroundY(new Vector3(p.x - e, 0f, p.z));
+                float hr = BaseGroundY(new Vector3(p.x + e, 0f, p.z));
+                float hd = BaseGroundY(new Vector3(p.x, 0f, p.z - e));
+                float hu = BaseGroundY(new Vector3(p.x, 0f, p.z + e));
+                float dx = (hr - hl) / (2f * e), dz = (hu - hd) / (2f * e);
+                normal = new Vector3(-dx, 1f, -dz).normalized;
+                return Mathf.Sqrt(dx * dx + dz * dz);
+            }
+
+            // Rock variant pools (indices into stylized-rock-01..11).
+            // 03=detailed flat slab (1438 tris), 04=detailed block (600),
+            // 05=tall block (316), 02=round boulder (206), 01=flat boulder (212),
+            // 09=spire (68), 07/06/08/11/10=low-poly boulders/shards (36-56)
+            // - scaled huge these cover big mountain areas for almost no tris.
+            // Larger / far-visible rocks lean on the sculpted meshes (01-05,
+            // 09) so distant mountains stay detailed and readable; the tiny
+            // 36-68 tri shapes are kept mostly for small near scatter.
+            int[] massiveV = { 2, 3, 4, 6, 5, 1, 0 };
+            float[] massiveW = { 0.11f, 0.16f, 0.14f, 0.16f, 0.14f, 0.14f, 0.15f };
+            int[] mediumV = { 6, 5, 7, 8, 10, 0, 1, 4, 3 };
+            float[] mediumW = { 0.23f, 0.18f, 0.12f, 0.11f, 0.07f, 0.10f, 0.07f, 0.07f, 0.05f };
+            int[] satV = { 6, 5, 7, 8, 10, 0, 1, 3, 4 };
+            float[] satW = { 0.20f, 0.16f, 0.12f, 0.12f, 0.06f, 0.12f, 0.09f, 0.05f, 0.08f };
+            int[] smallV = { 6, 7, 10, 9, 5, 0, 1, 8 };
+            float[] smallW = { 0.16f, 0.16f, 0.16f, 0.14f, 0.10f, 0.10f, 0.10f, 0.08f };
+
+            int Pick(int[] variants, float[] weights)
+            {
+                float total = 0f;
+                for (int i = 0; i < weights.Length; i++) total += weights[i];
+                float r = R01() * total;
+                for (int i = 0; i < variants.Length; i++)
+                {
+                    r -= weights[i];
+                    if (r <= 0f) return variants[i];
+                }
+                return variants[variants.Length - 1];
+            }
+
+            Color RockTint()
+            {
+                float b = 0.93f + R01() * 0.07f;
+                float r = R01();
+                Color c;
+                if (r < 0.34f) c = new Color(0.99f, 0.94f, 0.88f);       // warm limestone
+                else if (r < 0.60f) c = new Color(0.93f, 0.93f, 0.93f);  // neutral grey
+                else if (r < 0.78f) c = new Color(0.84f, 0.89f, 0.95f);  // cool slate
+                else if (r < 0.90f) c = new Color(0.99f, 0.90f, 0.79f);  // sun-warmed tan
+                else c = new Color(0.84f, 0.92f, 0.81f);                 // mossy rock
+                return new Color(c.r * b, c.g * b, c.b * b, 1f);
+            }
+
+            void AppendRock(RockChunkBuilder cb, int variant, Matrix4x4 M, Matrix4x4 nM, Color tint)
+            {
+                var sv = mVerts[variant]; var sn = mNormals[variant];
+                var su = mUvs[variant]; var st = mTris[variant];
+                int baseIndex = cb.verts.Count;
+                float y0 = mMinY[variant], yInv = 1f / Mathf.Max(mMaxY[variant] - y0, 1e-4f);
+                for (int i = 0; i < sv.Length; i++)
+                {
+                    Vector3 v = sv[i];
+                    cb.verts.Add(M.MultiplyPoint3x4(v));
+                    Vector3 nn = i < sn.Length ? nM.MultiplyVector(sn[i]) : Vector3.up;
+                    float mag = nn.magnitude;
+                    cb.normals.Add(mag > 1e-5f ? nn / mag : Vector3.up);
+                    cb.uvs.Add(i < su.Length ? su[i] : Vector2.zero);
+                    // Bake soft vertical AO into vertex colour (darker base,
+                    // bright top): grounds rocks on slopes and gives distant
+                    // silhouettes more depth at zero runtime cost.
+                    float hN = Mathf.Clamp01((v.y - y0) * yInv);
+                    float grad = 0.72f + 0.28f * (hN * hN * (3f - 2f * hN));
+                    cb.cols.Add(new Color(tint.r * grad, tint.g * grad, tint.b * grad, 1f));
+                }
+                for (int i = 0; i < st.Length; i++) cb.tris.Add(baseIndex + st[i]);
+            }
+
+            bool PlaceRock(float x, float z, float targetH, int[] pool, float[] weights, int kind,
+                           float embedMin, float embedMax, bool spacing, float spacingMul,
+                           out float outH, out float outR)
+            {
+                outH = 0f; outR = 0f;
+                if (placedCount >= maxRocks) return false;
+                if (x < gx0 || x > gx1 || z < gz0 || z > gz1) return false;
+                int variant = Pick(pool, weights);
+                Vector3 bs = mSizes[variant];
+                float s = targetH / Mathf.Max(bs.y, 0.02f);
+                float wx = 0.86f + R01() * 0.34f, wz = 0.86f + R01() * 0.34f;
+                float sx = s * wx, sy = s, sz = s * wz;
+                // Cap max horizontal extent by tier (huge slabs still cover
+                // big areas but cannot swallow the road corridor).
+                float cap = peaks ? (kind == 2 ? 50f : kind == 1 ? 28f : 10f)
+                                  : (kind == 2 ? 26f : kind == 1 ? 15f : 7f);
+                float horiz = Mathf.Max(bs.x * sx, bs.z * sz);
+                if (horiz > cap) { float f = cap / horiz; sx *= f; sy *= f; sz *= f; }
+                float H = bs.y * sy;
+                float footR = 0.5f * Mathf.Max(bs.x * sx, bs.z * sz);
+
+                // Keep well off the road ribbon (max reach 34 m + kerb).
+                float baseClear = peaks ? 40f : 45f;
+                if (NearDist(roadPts, x, z) < baseClear + footR) return false;
+                if (sceneryPts.Count > 0 && NearDist(sceneryPts, x, z) < 18f + footR * 0.85f) return false;
+
+                if (spacing)
+                {
+                    for (int i = 0; i < placed.Count; i++)
+                    {
+                        var pq = placed[i];
+                        float dx = pq.x - x, dz = pq.y - z;
+                        float minD = (pq.z + footR) * spacingMul;
+                        if (dx * dx + dz * dz < minD * minD) return false;
+                    }
+                }
+
+                Vector3 p = new Vector3(x, 0f, z);
+                Vector3 nrm;
+                GroundSlope(p, out nrm);
+                float gC = BaseGroundY(p);
+                // Sample the downhill ground around the footprint so big rocks
+                // on steep slopes are embedded into the hillside (no floating
+                // downhill gaps) instead of resting only on the centre point.
+                float gr = footR * 0.42f;
+                float gmin = gC;
+                gmin = Mathf.Min(gmin, BaseGroundY(new Vector3(x + gr, 0f, z)));
+                gmin = Mathf.Min(gmin, BaseGroundY(new Vector3(x - gr, 0f, z)));
+                gmin = Mathf.Min(gmin, BaseGroundY(new Vector3(x, 0f, z + gr)));
+                gmin = Mathf.Min(gmin, BaseGroundY(new Vector3(x, 0f, z - gr)));
+                float drop = Mathf.Max(0f, gC - gmin);
+                float embed = Mathf.Lerp(embedMin, embedMax, R01());
+                float bottomY = gC - embed * H - 0.40f * Mathf.Min(drop, H * 0.75f);
+
+                float yaw = R01() * 360f;
+                Vector3 upTarget = Vector3.Slerp(Vector3.up, nrm, 0.5f);
+                Quaternion q = Quaternion.FromToRotation(Vector3.up, upTarget)
+                               * Quaternion.Euler(0f, yaw, 0f)
+                               * Quaternion.Euler((R01() - 0.5f) * 10f, 0f, (R01() - 0.5f) * 10f);
+                // Lowest point of the transformed native bounds:
+                // pos.y = bottomY - minYt puts that point exactly at bottomY.
+                Vector3 bc = mCenters[variant], be = mExtents[variant];
+                float minYt = float.MaxValue;
+                for (int ix = -1; ix <= 1; ix += 2)
+                for (int iy = -1; iy <= 1; iy += 2)
+                for (int iz = -1; iz <= 1; iz += 2)
+                {
+                    Vector3 corner = new Vector3(bc.x + ix * be.x, bc.y + iy * be.y, bc.z + iz * be.z);
+                    Vector3 cs = new Vector3(corner.x * sx, corner.y * sy, corner.z * sz);
+                    float yy = (q * cs).y;
+                    if (yy < minYt) minYt = yy;
+                }
+                Vector3 pos = new Vector3(x, bottomY - minYt, z);
+                Matrix4x4 M = Matrix4x4.TRS(pos, q, new Vector3(sx, sy, sz));
+                Matrix4x4 nM = Matrix4x4.TRS(Vector3.zero, q, new Vector3(1f / sx, 1f / sy, 1f / sz));
+
+                int ci = Mathf.FloorToInt((x - _baseOrigin.x) / chunkSize);
+                int cj = Mathf.FloorToInt((z - _baseOrigin.z) / chunkSize);
+                long key = ((long)(ci + 10000) << 32) | (uint)(cj + 10000);
+                if (!chunks.TryGetValue(key, out var pair)) { pair = new RockChunkPair(); chunks[key] = pair; }
+                Color tint = RockTint();
+                AppendRock(pair.near, variant, M, nM, tint);
+                pair.near.count++;
+                int triCount = mTris[variant].Length / 3;
+                placedTris += triCount;
+                // Far mesh keeps the big boulders (>= 5 m) that actually read
+                // from a distance; tiny scatter is near-only detail.
+                if (H >= 5f)
+                {
+                    AppendRock(pair.far, variant, M, nM, tint);
+                    pair.far.count++;
+                    placedFarTris += triCount;
+                }
+                placedCount++;
+                placed.Add(new Vector4(x, z, footR, kind));
+                _mountainRockDiscs.Add(new Vector4(x, z, footR, kind));
+                outH = H; outR = footR;
+                return true;
+            }
+
+            // Weighted mountain-site sampler: prefers steep/rocky cells,
+            // higher elevations and clustered outcrop noise bands, and
+            // concentrates rocks in the mountain flanks visible beside the
+            // route (40-430 m from the road) instead of the far grid margin.
+            float maxRoadDist = peaks ? 430f : 480f;
+            bool FindSite(float minSlope, float rockThreshold, float highBias,
+                          float clusterFreq, float patchFreq, out float x, out float z)
+            {
+                x = z = 0f;
+                for (int t = 0; t < 22; t++)
+                {
+                    float px = _baseOrigin.x + Mathf.Lerp(0.03f, 0.97f, R01()) * (_baseNX - 1) * _baseCell;
+                    float pz = _baseOrigin.z + Mathf.Lerp(0.03f, 0.97f, R01()) * (_baseNZ - 1) * _baseCell;
+                    if (px < gx0 || px > gx1 || pz < gz0 || pz > gz1) continue;
+                    int ix = Mathf.Clamp(Mathf.FloorToInt((px - _baseOrigin.x) / _baseCell), 0, _baseNX - 1);
+                    int iz = Mathf.Clamp(Mathf.FloorToInt((pz - _baseOrigin.z) / _baseCell), 0, _baseNZ - 1);
+                    int gi = iz * _baseNX + ix;
+                    float rocky = _baseRock != null ? _baseRock[gi] : 0f;
+                    // Grid nearest-road distance: reject the road corridor and
+                    // the far map margin; exact Euclidean check happens in
+                    // PlaceRock.
+                    float nd = _baseNear != null ? _baseNear[gi] : 48f;
+                    if (nd < 24f || nd > maxRoadDist) continue;
+                    Vector3 p = new Vector3(px, 0f, pz);
+                    Vector3 nrm;
+                    float slope = GroundSlope(p, out nrm);
+                    if (slope < minSlope && rocky < rockThreshold) continue;
+                    float gy = BaseGroundY(p);
+                    float high = SmoothStepEdge(6f, 70f, gy - avgRoadY);
+                    float clus = ValueNoise(px * clusterFreq + 13.7f, pz * clusterFreq - 7.9f);
+                    float patch = ValueNoise(px * patchFreq - 5.1f, pz * patchFreq + 3.3f);
+                    float rockW = Mathf.Clamp01(slope * 0.75f + rocky * 0.75f);
+                    // Full density on the near flanks, fading toward the band edge.
+                    float prox = 1f - 0.78f * SmoothStepEdge(maxRoadDist * 0.45f, maxRoadDist, nd);
+                    float w = (0.28f + 0.72f * SmoothStepEdge(0.40f, 0.66f, clus))
+                            * (0.42f + 0.58f * SmoothStepEdge(0.36f, 0.68f, patch))
+                            * (0.42f + 0.58f * rockW)
+                            * Mathf.Lerp(1f, 0.35f + 0.65f * high, highBias)
+                            * prox;
+                    if (R01() > w) continue;
+                    x = px; z = pz;
+                    return true;
+                }
+                return false;
+            }
+
+            // 1) Massive anchor boulders: giant outcrops on steep or rocky
+            //    slopes, mostly on the high flanks and ridges.
+            int anchorTarget = peaks ? 520 : 140;
+            float anchorHMin = peaks ? 11f : 5.5f, anchorHMax = peaks ? 30f : 15f;
+            for (int n = 0; n < anchorTarget; n++)
+            {
+                for (int attempt = 0; attempt < 55; attempt++)
+                {
+                    if (!FindSite(0.26f, 0.18f, 0.46f, 0.016f, 0.0048f, out float cx, out float cz)) continue;
+                    float th = Mathf.Lerp(anchorHMin, anchorHMax, Mathf.Pow(R01(), 1.7f));
+                    if (!PlaceRock(cx, cz, th, massiveV, massiveW, 2, 0.20f, 0.32f, true, 0.62f,
+                                   out float ah, out float ar)) continue;
+                    // Satellite boulders clustered around the anchor so each
+                    // outcrop reads as a natural boulder field covering area.
+                    int satellites = 3 + (R01() < 0.40f ? 1 : 0);
+                    for (int sp = 0; sp < satellites; sp++)
+                    {
+                        for (int sa = 0; sa < 8; sa++)
+                        {
+                            float ang = R01() * Mathf.PI * 2f;
+                            float dist = Mathf.Min(ar * (0.45f + R01() * 1.20f), 32f);
+                            float sx2 = cx + Mathf.Cos(ang) * dist, sz2 = cz + Mathf.Sin(ang) * dist;
+                            float sth = Mathf.Clamp(ah * (0.38f + R01() * 0.34f), 3.5f, peaks ? 16f : 8f);
+                            if (PlaceRock(sx2, sz2, sth, satV, satW, 1, 0.14f, 0.26f, false, 0f,
+                                          out _, out _)) break;
+                        }
+                    }
+                    break;
+                }
+            }
+
+            // 2) Medium boulders scattered across the flanks.
+            int mediumTarget = peaks ? 680 : 420;
+            for (int n = 0; n < mediumTarget; n++)
+            {
+                for (int attempt = 0; attempt < 45; attempt++)
+                {
+                    if (!FindSite(0.13f, 0.05f, 0.28f, 0.020f, 0.0055f, out float cx, out float cz)) continue;
+                    float th = Mathf.Lerp(peaks ? 3.6f : 2.2f, peaks ? 11.5f : 6.5f, Mathf.Pow(R01(), 1.4f));
+                    if (PlaceRock(cx, cz, th, mediumV, mediumW, 1, 0.14f, 0.26f, true, 0.38f,
+                                  out _, out _)) break;
+                }
+            }
+
+            // 3) Small rocks/shards spread widely so the ground itself reads
+            //    as rocky mountain terrain.
+            int smallTarget = peaks ? 850 : 600;
+            for (int n = 0; n < smallTarget; n++)
+            {
+                for (int attempt = 0; attempt < 40; attempt++)
+                {
+                    if (!FindSite(0.04f, 0f, 0.12f, 0.028f, 0.0068f, out float cx, out float cz)) continue;
+                    float th = Mathf.Lerp(1.1f, peaks ? 4.2f : 2.8f, Mathf.Pow(R01(), 1.3f));
+                    if (PlaceRock(cx, cz, th, smallV, smallW, 0, 0.10f, 0.20f, true, 0.30f,
+                                  out _, out _)) break;
+                }
+            }
+
+            // Merge each spatial chunk into a near mesh (all rocks, shadows
+            // on) and a far mesh (large boulders only, shadows off); vertices
+            // are stored relative to each mesh's centre so bounds stay tight.
+            Mesh ChunkMesh(RockChunkBuilder cb, string meshName, out Vector3 center)
+            {
+                center = Vector3.zero;
+                if (cb == null || cb.verts.Count == 0) return null;
+                Vector3 min = cb.verts[0], max = cb.verts[0];
+                for (int i = 1; i < cb.verts.Count; i++)
+                {
+                    Vector3 v = cb.verts[i];
+                    if (v.x < min.x) min.x = v.x; if (v.x > max.x) max.x = v.x;
+                    if (v.y < min.y) min.y = v.y; if (v.y > max.y) max.y = v.y;
+                    if (v.z < min.z) min.z = v.z; if (v.z > max.z) max.z = v.z;
+                }
+                center = (min + max) * 0.5f;
+                for (int i = 0; i < cb.verts.Count; i++) cb.verts[i] -= center;
+                var mesh = new Mesh { name = meshName };
+                if (cb.verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+                mesh.SetVertices(cb.verts);
+                mesh.SetNormals(cb.normals);
+                mesh.SetUVs(0, cb.uvs);
+                mesh.SetColors(cb.cols);
+                mesh.SetTriangles(cb.tris, 0);
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+
+            var rocksRoot = new GameObject("MountainRocks");
+            rocksRoot.transform.SetParent(Root.transform, false);
+            int chunkMeshes = 0;
+            foreach (var kv in chunks)
+            {
+                var pair = kv.Value;
+                Mesh nearMesh = ChunkMesh(pair.near, "MountainRockChunkNear", out Vector3 nearCenter);
+                if (nearMesh == null) continue;
+                Mesh farMesh = ChunkMesh(pair.far, "MountainRockChunkFar", out Vector3 farCenter);
+
+                var go = new GameObject("MountainRockChunk");
+                go.transform.SetParent(rocksRoot.transform, false);
+                go.transform.position = nearCenter;
+
+                var nearGo = new GameObject("Near");
+                nearGo.transform.SetParent(go.transform, false);
+                nearGo.AddComponent<MeshFilter>().sharedMesh = nearMesh;
+                var nearRend = nearGo.AddComponent<MeshRenderer>();
+                nearRend.sharedMaterial = mat;
+                nearRend.shadowCastingMode = ShadowCastingMode.On;
+                nearRend.receiveShadows = true;
+
+                Renderer farRend = null;
+                if (farMesh != null)
+                {
+                    var farGo = new GameObject("Far");
+                    farGo.transform.SetParent(go.transform, false);
+                    farGo.transform.position = farCenter;
+                    farGo.AddComponent<MeshFilter>().sharedMesh = farMesh;
+                    var fr = farGo.AddComponent<MeshRenderer>();
+                    fr.sharedMaterial = mat;
+                    fr.shadowCastingMode = ShadowCastingMode.Off;
+                    fr.receiveShadows = true;
+                    fr.enabled = false;
+                    farRend = fr;
+                }
+
+                var lod = go.AddComponent<RockChunkLod>();
+                lod.nearRenderer = nearRend;
+                lod.farRenderer = farRend;
+                lod.nearDist = 260f;
+                lod.farDist = 310f;
+                lod.showDist = 1950f;
+                lod.hideDist = 2150f;
+                chunkMeshes++;
+            }
+            Debug.Log($"TrackBuilder: mountain rocks on {def.id}: {placedCount} rocks, near {placedTris} tris / far {placedFarTris} tris, {chunkMeshes} chunks" +
+                      (canyon ? " (canyon)" : ""));
+        }
+        class VegMeshBuilder
+        {
+            public readonly List<Vector3> verts = new List<Vector3>();
+            public readonly List<Vector3> normals = new List<Vector3>();
+            public readonly List<Color> cols = new List<Color>();
+            public readonly List<Vector2> uvs = new List<Vector2>();
+            public readonly List<int> tris = new List<int>();
+        }
+
+        class VegChunkPair
+        {
+            public readonly VegMeshBuilder near = new VegMeshBuilder();
+            public readonly VegMeshBuilder far = new VegMeshBuilder();
+        }
+
+        // Malico mountain nature: fills the slopes around the road band with
+        // the attached Low-poly Nature Pack (trees, bushes, rosettes/grass
+        // clumps, leafy plants, flowers, reeds, stones, logs, roots,
+        // mushrooms) and adds patchy meadow grass. All of it is merged into
+        // spatial chunks with a NEAR high-detail mesh (shadows, full pack
+        // meshes) and a FAR low-quality mesh (tiny 5-16 tri tree/bush/stone
+        // proxies, tiny plants/grass dropped) switched by RockChunkLod.
+        void BuildMalicoNatureFill(TrackDef def)
+        {
+            NaturePackFactory.Ensure();
+            var sPine = NaturePackFactory.Get("pine");
+            var sCypress = NaturePackFactory.Get("cypress");
+            var sColumnar = NaturePackFactory.Get("columnar");
+            var sBroadleaf = NaturePackFactory.Get("broadleaf");
+            var sDead = NaturePackFactory.Get("dead");
+            var sBigDead = NaturePackFactory.Get("bigdead");
+            var sBush1 = NaturePackFactory.Get("bush1");
+            var sBush2 = NaturePackFactory.Get("bush2");
+            var sPlant2 = NaturePackFactory.Get("plant2");
+            var sRosette = NaturePackFactory.Get("rosette");
+            var sLowleaf = NaturePackFactory.Get("lowleaf");
+            var sFlower = NaturePackFactory.Get("flower");
+            var sReeds = NaturePackFactory.Get("reeds");
+            var sGrassTuft = NaturePackFactory.Get("grasstuft");
+            var sStone1 = NaturePackFactory.Get("stone1");
+            var sStone2 = NaturePackFactory.Get("stone2");
+            var sStone3 = NaturePackFactory.Get("stone3");
+            var sMush1 = NaturePackFactory.Get("mushroom1");
+            var sMush2 = NaturePackFactory.Get("mushroom2");
+            var sLog = NaturePackFactory.Get("log");
+            var sRoot = NaturePackFactory.Get("root");
+            if (sPine == null || sCypress == null || sColumnar == null || sBroadleaf == null)
+            {
+                Debug.LogWarning("TrackBuilder: Malico nature pack meshes unavailable - skipping mountain nature fill");
+                return;
+            }
+            var natureMat = NaturePackFactory.Mat();
+            var grassVars = GrassPackFactory.GetVariants();
+            var gData = new List<(Vector3[] v, Vector2[] uv, int[] tris, float h, float w)>();
+            if (grassVars != null)
+            {
+                foreach (var gv in grassVars)
+                {
+                    if (gv == null || gv.Parts == null || gv.Parts.Length == 0) continue;
+                    var gm = gv.Parts[0].Mesh;
+                    if (gm == null || gm.vertexCount == 0) continue;
+                    var vv = gm.vertices; var uv = gm.uv; var tt = gm.triangles;
+                    if (vv == null || tt == null || tt.Length == 0) continue;
+                    gData.Add((vv, uv, tt, gv.Height, gv.Size.x > gv.Size.z ? gv.Size.x : gv.Size.z));
+                }
+            }
+            bool hasGrass = gData.Count > 0;
+            var grassFarMat = MatUtil.CreateLite(Color.white);
+            grassFarMat.name = "MalicoMeadowGrassFar";
+            if (grassFarMat.HasProperty("_Cull")) grassFarMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            if (grassFarMat.HasProperty("_WindStrength")) grassFarMat.SetFloat("_WindStrength", 0.045f);
+            grassFarMat.enableInstancing = true;
+            _mats.Add(grassFarMat);
+            var grassNearMat = GrassPackFactory.Mat();
+
+            var rng = new System.Random(def.propSeed + 884422);
+            float R01() => (float)rng.NextDouble();
+
+            Physics.SyncTransforms(); // exact ribbon height raycasts for roadside grass
+
+            float mapSpan = Mathf.Max((_baseNX - 1) * _baseCell, (_baseNZ - 1) * _baseCell);
+            float nChunkSize = Mathf.Max(220f, mapSpan / 8f); // ~290 m chunks for nature LOD
+            float gChunkSize = 140f;                         // grass LOD chunks (fewer draw calls)
+            float gx0 = _baseOrigin.x + 20f, gx1 = _baseOrigin.x + (_baseNX - 1) * _baseCell - 20f;
+            float gz0 = _baseOrigin.z + 20f, gz1 = _baseOrigin.z + (_baseNZ - 1) * _baseCell - 20f;
+            const float maxRoadDist = 620f; // fill the mountains well beyond the road edge
+
+            var sceneryPts = new List<Vector2>();
+            if (_sceneryRoadPts.Count > 0)
+            {
+                int sStride = Mathf.Max(1, _sceneryRoadPts.Count / 900);
+                for (int i = 0; i < _sceneryRoadPts.Count; i += sStride)
+                    sceneryPts.Add(new Vector2(_sceneryRoadPts[i].x, _sceneryRoadPts[i].z));
+            }
+            float NearDist(List<Vector2> pts, float x, float z)
+            {
+                float best = float.MaxValue;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    float dx = pts[i].x - x, dz = pts[i].y - z;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < best) best = d2;
+                }
+                return Mathf.Sqrt(best);
+            }
+            float GroundSlopeAt(Vector3 p, out Vector3 normal)
+            {
+                const float e = 2.5f;
+                float hl = BaseGroundY(new Vector3(p.x - e, 0f, p.z));
+                float hr = BaseGroundY(new Vector3(p.x + e, 0f, p.z));
+                float hd = BaseGroundY(new Vector3(p.x, 0f, p.z - e));
+                float hu = BaseGroundY(new Vector3(p.x, 0f, p.z + e));
+                float dx = (hr - hl) / (2f * e), dz = (hu - hd) / (2f * e);
+                normal = new Vector3(-dx, 1f, -dz).normalized;
+                return Mathf.Sqrt(dx * dx + dz * dz);
+            }
+            bool RockBlocked(float x, float z, float rad)
+            {
+                int n = _mountainRockDiscs.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    var d = _mountainRockDiscs[i];
+                    float dx = d.x - x, dz = d.y - z;
+                    float rr = d.z * 0.88f + rad;
+                    if (dx * dx + dz * dz < rr * rr) return true;
+                }
+                return false;
+            }
+            bool SceneryBlocked(float x, float z, float clearance)
+            {
+                if (sceneryPts.Count == 0 || clearance <= 0f) return false;
+                return NearDist(sceneryPts, x, z) < clearance;
+            }
+            long ChunkKey(float x, float z, float cs)
+            {
+                int ci = Mathf.FloorToInt((x - _baseOrigin.x) / cs);
+                int cj = Mathf.FloorToInt((z - _baseOrigin.z) / cs);
+                return ((long)(ci + 10000) << 32) | (uint)(cj + 10000);
+            }
+
+            var natureChunks = new Dictionary<long, VegChunkPair>();
+            var grassChunks = new Dictionary<long, VegChunkPair>();
+            int natureItems = 0, natureNearTris = 0, natureFarTris = 0;
+            int grassTufts = 0, grassNearTris = 0, grassFarTris = 0;
+            int mountainTrees = 0, understory = 0;
+
+            Color RandomTint()
+            {
+                float b = 0.86f + R01() * 0.22f;
+                float hue = R01();
+                Color c = Color.Lerp(new Color(1.02f, 0.99f, 0.87f), new Color(0.88f, 1.04f, 0.88f), hue);
+                return new Color(c.r * b, c.g * b, c.b * b, 1f);
+            }
+            void AppendVeg(VegMeshBuilder b, Vector3[] sv, Vector3[] sn, Color[] sc, int[] st,
+                           Vector3 pos, Quaternion rot, float sx, float sy, float sz, Color tint)
+            {
+                int baseIdx = b.verts.Count;
+                Matrix4x4 m = Matrix4x4.TRS(pos, rot, new Vector3(sx, sy, sz));
+                Matrix4x4 nm = Matrix4x4.TRS(Vector3.zero, rot, new Vector3(1f / sx, 1f / sy, 1f / sz));
+                int n = sv.Length;
+                for (int i = 0; i < n; i++)
+                {
+                    b.verts.Add(m.MultiplyPoint3x4(sv[i]));
+                    Vector3 nn = sn != null && i < sn.Length ? nm.MultiplyVector(sn[i]) : Vector3.up;
+                    float mag = nn.magnitude;
+                    b.normals.Add(mag > 1e-5f ? nn / mag : Vector3.up);
+                    Color c = sc != null && i < sc.Length ? sc[i] : Color.white;
+                    b.cols.Add(new Color(c.r * tint.r, c.g * tint.g, c.b * tint.b, 1f));
+                }
+                if (st != null) for (int i = 0; i < st.Length; i++) b.tris.Add(baseIdx + st[i]);
+            }
+            void PlaceNature(NatureSpecies sp, float x, float z, float y, float scale, float yStretch, float yaw)
+            {
+                if (sp == null || sp.Detail == null) return;
+                Color tint = RandomTint();
+                Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+                Vector3 pos = new Vector3(x, y, z);
+                long key = ChunkKey(x, z, nChunkSize);
+                if (!natureChunks.TryGetValue(key, out var pair)) { pair = new VegChunkPair(); natureChunks[key] = pair; }
+                AppendVeg(pair.near, sp.DVerts, sp.DNormals, sp.DColors, sp.DTris, pos, rot, scale, scale * yStretch, scale, tint);
+                natureNearTris += sp.DetailTris;
+                natureItems++;
+                if (sp.Proxy != null)
+                {
+                    AppendVeg(pair.far, sp.PVerts, sp.PNormals, sp.PColors, sp.PTris, pos, rot, scale, scale * yStretch, scale, tint);
+                    natureFarTris += sp.ProxyTris;
+                }
+            }
+            void AddGrassCard(VegMeshBuilder b, Vector3 basePos, Vector3 axis, float width, float height, Color cBot, Color cTop)
+            {
+                int i0 = b.verts.Count;
+                Vector3 bl = basePos - axis * (width * 0.5f);
+                Vector3 br = basePos + axis * (width * 0.5f);
+                Vector3 tl = bl + Vector3.up * (height * 1.05f) + axis * (width * 0.12f);
+                Vector3 tr = br + Vector3.up * (height * 1.05f) - axis * (width * 0.12f);
+                b.verts.Add(bl); b.verts.Add(br); b.verts.Add(tr); b.verts.Add(tl);
+                for (int k = 0; k < 4; k++) { b.normals.Add(Vector3.up); b.uvs.Add(Vector2.zero); }
+                b.cols.Add(cBot); b.cols.Add(cBot); b.cols.Add(cTop); b.cols.Add(cTop);
+                b.tris.Add(i0); b.tris.Add(i0 + 1); b.tris.Add(i0 + 2);
+                b.tris.Add(i0); b.tris.Add(i0 + 2); b.tris.Add(i0 + 3);
+            }
+            void AddGrassTuft(float x, float z, float y, float scale, float yaw)
+            {
+                if (!hasGrass) return;
+                int gi = rng.Next(gData.Count);
+                var gd = gData[gi];
+                float tb = 0.82f + R01() * 0.38f;
+                float th = R01();
+                Color tint = new Color(tb * (0.92f + 0.16f * th), tb, tb * (1.05f - 0.18f * th), 1f);
+                Vector3 pos = new Vector3(x, y, z);
+                long key = ChunkKey(x, z, gChunkSize);
+                if (!grassChunks.TryGetValue(key, out var pair)) { pair = new VegChunkPair(); grassChunks[key] = pair; }
+                int b = pair.near.verts.Count;
+                Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+                Matrix4x4 m = Matrix4x4.TRS(pos, rot, Vector3.one * scale);
+                float srcH = Mathf.Max(gd.h, 0.05f);
+                int nv = gd.v.Length;
+                for (int i = 0; i < nv; i++)
+                {
+                    pair.near.verts.Add(m.MultiplyPoint3x4(gd.v[i]));
+                    pair.near.normals.Add(Vector3.up);
+                    pair.near.uvs.Add(gd.uv != null && i < gd.uv.Length ? gd.uv[i] : Vector2.zero);
+                    var tc = tint;
+                    tc.a = Mathf.Clamp01(gd.v[i].y / srcH);
+                    pair.near.cols.Add(tc);
+                }
+                for (int i = 0; i < gd.tris.Length; i++) pair.near.tris.Add(b + gd.tris[i]);
+                grassNearTris += gd.tris.Length / 3;
+                // Far low-quality proxy: two crossed tapered cards (4 tris).
+                float H = srcH * scale;
+                float Wd = Mathf.Max(0.45f * H, 0.38f * gd.w * scale);
+                float yr = yaw * Mathf.Deg2Rad;
+                Vector3 ax1 = new Vector3(Mathf.Cos(yr), 0f, Mathf.Sin(yr));
+                Vector3 ax2 = new Vector3(-ax1.z, 0f, ax1.x);
+                Color cBot = new Color(tint.r * 0.72f, tint.g * 0.78f, tint.b * 0.70f, 0.12f);
+                Color cTop = new Color(Mathf.Min(1f, tint.r * 1.05f), Mathf.Min(1f, tint.g * 1.05f), Mathf.Min(1f, tint.b * 1.02f), 1f);
+                AddGrassCard(pair.far, pos, ax1, Wd, H, cBot, cTop);
+                AddGrassCard(pair.far, pos, ax2, Wd, H, cBot, cTop);
+                grassFarTris += 4;
+                grassTufts++;
+            }
+
+            // 1) Extra roadside grass on Malico (denser verge band beyond kerb).
+            for (float s = 3f; s < Profile.Length - 3f; s += 0.85f + R01() * 0.55f)
+            {
+                if (R01() < 0.28f) continue;
+                float sw = Profile.Wrap(s);
+                var f = Profile.FrameAt(sw);
+                float side = R01() < 0.5f ? -1f : 1f;
+                float edge = f.HalfWidth * 1.18f;
+                float latAbs = edge + 0.28f + Mathf.Pow(R01(), 1.7f) * 4.4f;
+                float lat = side * latAbs;
+                if (OnBenchWallSide(f, lat, sw) || TooSteepForGroundCover(f, lat, sw, 1.05f)) continue;
+                Vector3 p = f.Position + f.Right * lat;
+                float y = GroundCoverY(f, lat, sw) - 0.02f;
+                AddGrassTuft(p.x, p.z, y, 0.95f + R01() * 0.65f, R01() * 360f);
+            }
+
+            // 2) Large patchy mountain grass fields (meadow mask matches the
+            // warm/lush terrain field tint painted in BuildGround/BuildTerrain).
+            int fieldGrassTarget = 3800;
+            int fieldGrassPlaced = 0, fieldAttempts = 0;
+            while (fieldGrassPlaced < fieldGrassTarget && fieldAttempts < fieldGrassTarget * 45)
+            {
+                fieldAttempts++;
+                float px = Mathf.Lerp(gx0, gx1, R01());
+                float pz = Mathf.Lerp(gz0, gz1, R01());
+                int ix = Mathf.Clamp(Mathf.FloorToInt((px - _baseOrigin.x) / _baseCell), 0, _baseNX - 1);
+                int iz = Mathf.Clamp(Mathf.FloorToInt((pz - _baseOrigin.z) / _baseCell), 0, _baseNZ - 1);
+                int gi = iz * _baseNX + ix;
+                float nd = _baseNear != null ? _baseNear[gi] : 80f;
+                if (nd < 68f || nd > maxRoadDist) continue;
+                float mm = MeadowMask(px, pz);
+                bool stray = R01() < 0.05f;
+                if (!stray && mm < 0.12f) continue;
+                if (!stray && R01() > Mathf.Lerp(0.25f, 1f, mm) * (0.85f + 0.30f * SmoothStepEdge(80f, 260f, nd))) continue;
+                Vector3 p = new Vector3(px, 0f, pz);
+                Vector3 nrm; float slope = GroundSlopeAt(p, out nrm);
+                if (slope > 1.05f) continue;
+                if (RockBlocked(px, pz, 0.75f)) continue;
+                if (SceneryBlocked(px, pz, 6.5f)) continue;
+                float gy = BaseGroundY(p);
+                AddGrassTuft(px, pz, gy - 0.03f, 1.10f + R01() * 0.90f, R01() * 360f);
+                fieldGrassPlaced++;
+            }
+
+            // 3) Mountain forest fill: nature-pack trees scattered over the
+            // slopes in natural forest bands, kept clear of roads, rocks, steep
+            // cliffs and open meadow cores.
+            var treeGrid = new Dictionary<long, List<Vector2>>();
+            long CellKey(int cx, int cz) => ((long)(cx + 10000) << 32) | (uint)(cz + 10000);
+            bool TreeTooClose(float x, float z, float minD)
+            {
+                int cx = Mathf.FloorToInt(x / 6f), cz = Mathf.FloorToInt(z / 6f);
+                float md = minD * minD;
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (treeGrid.TryGetValue(CellKey(cx + dx, cz + dz), out var lst))
+                            for (int k = 0; k < lst.Count; k++)
+                            {
+                                float ddx = lst[k].x - x, ddz = lst[k].y - z;
+                                if (ddx * ddx + ddz * ddz < md) return true;
+                            }
+                return false;
+            }
+            void AddTreePos(float x, float z)
+            {
+                int cx = Mathf.FloorToInt(x / 6f), cz = Mathf.FloorToInt(z / 6f);
+                long k = CellKey(cx, cz);
+                if (!treeGrid.TryGetValue(k, out var lst)) { lst = new List<Vector2>(); treeGrid[k] = lst; }
+                lst.Add(new Vector2(x, z));
+            }
+            int treeTarget = 5600, treeAttempts = 0;
+            while (mountainTrees < treeTarget && treeAttempts < treeTarget * 50)
+            {
+                treeAttempts++;
+                float px = Mathf.Lerp(gx0, gx1, R01());
+                float pz = Mathf.Lerp(gz0, gz1, R01());
+                int ix = Mathf.Clamp(Mathf.FloorToInt((px - _baseOrigin.x) / _baseCell), 0, _baseNX - 1);
+                int iz = Mathf.Clamp(Mathf.FloorToInt((pz - _baseOrigin.z) / _baseCell), 0, _baseNZ - 1);
+                int gi = iz * _baseNX + ix;
+                float nd = _baseNear != null ? _baseNear[gi] : 80f;
+                if (nd < 68f || nd > maxRoadDist) continue;
+                float clus = ValueNoise(px * 0.014f + 21.3f, pz * 0.014f - 9.1f);
+                float patch = ValueNoise(px * 0.005f - 2.7f, pz * 0.005f + 4.4f);
+                float w = (0.25f + 0.75f * SmoothStepEdge(0.36f, 0.64f, clus))
+                        * (0.45f + 0.55f * SmoothStepEdge(0.34f, 0.66f, patch))
+                        * (0.85f + 0.30f * SmoothStepEdge(80f, 260f, nd));
+                if (R01() > w) continue;
+                float mm = MeadowMask(px, pz);
+                if (mm > 0.55f && R01() < 0.65f) continue; // keep large fields mostly open
+                Vector3 p = new Vector3(px, 0f, pz);
+                Vector3 nrm; float slope = GroundSlopeAt(p, out nrm);
+                if (slope > 1.12f) continue;
+                if (RockBlocked(px, pz, 1.7f)) continue;
+                if (SceneryBlocked(px, pz, 8f)) continue;
+                if (TreeTooClose(px, pz, 3.1f)) continue;
+                float gy = BaseGroundY(p);
+                float roll = R01();
+                NatureSpecies sp = roll < 0.40f ? sPine : roll < 0.62f ? sCypress : roll < 0.90f ? sColumnar
+                                 : roll < 0.98f ? sBroadleaf : roll < 0.998f ? sDead : sBigDead;
+                float hMin = sp == sBroadleaf ? 8f : sp == sCypress ? 8f : sp == sPine ? 9f : 10f;
+                float hMax = sp == sBroadleaf ? 15f : sp == sCypress ? 16f : sp == sPine ? 17f : 17f;
+                if (sp == sDead) { hMin = 8f; hMax = 15f; }
+                float targetH = Mathf.Lerp(hMin, hMax, Mathf.Pow(R01(), 1.2f));
+                float scale = targetH / Mathf.Max(sp.Height, 0.1f);
+                float stretch = 0.94f + R01() * 0.14f;
+                PlaceNature(sp, px, pz, gy - 0.22f, scale, stretch, R01() * 360f);
+                AddTreePos(px, pz);
+                mountainTrees++;
+            }
+
+            // 4) Mountain understory: bushes, leafy plants, grass rosettes,
+            // stones, logs, roots, mushrooms, flowers and reeds (full detail
+            // near, omitted or blob-proxied far).
+            int underTarget = 7000, underAttempts = 0;
+            while (understory < underTarget && underAttempts < underTarget * 45)
+            {
+                underAttempts++;
+                float px = Mathf.Lerp(gx0, gx1, R01());
+                float pz = Mathf.Lerp(gz0, gz1, R01());
+                int ix = Mathf.Clamp(Mathf.FloorToInt((px - _baseOrigin.x) / _baseCell), 0, _baseNX - 1);
+                int iz = Mathf.Clamp(Mathf.FloorToInt((pz - _baseOrigin.z) / _baseCell), 0, _baseNZ - 1);
+                int gi = iz * _baseNX + ix;
+                float nd = _baseNear != null ? _baseNear[gi] : 80f;
+                if (nd < 68f || nd > maxRoadDist) continue;
+                float mm = MeadowMask(px, pz);
+                float forest = ValueNoise(px * 0.018f + 7.7f, pz * 0.018f - 3.3f);
+                float uw = (0.22f + 0.50f * SmoothStepEdge(0.35f, 0.65f, forest) + 0.55f * mm)
+                         * (0.85f + 0.30f * SmoothStepEdge(80f, 260f, nd));
+                if (R01() > Mathf.Clamp01(uw)) continue;
+                Vector3 p = new Vector3(px, 0f, pz);
+                Vector3 nrm; float slope = GroundSlopeAt(p, out nrm);
+                if (slope > 1.20f) continue;
+                if (RockBlocked(px, pz, 0.85f)) continue;
+                if (SceneryBlocked(px, pz, 7f)) continue;
+                float gy = BaseGroundY(p);
+                float roll = R01();
+                NatureSpecies sp; float scale; float yStretch = 0.90f + R01() * 0.22f; float yOff = -0.04f;
+                if (roll < 0.16f)
+                {
+                    sp = R01() < 0.35f ? sBush1 : sBush2;
+                    scale = 0.34f + R01() * 0.48f;
+                    yStretch = 0.82f + R01() * 0.28f; yOff = -0.07f;
+                }
+                else if (roll < 0.68f)
+                {
+                    float r2 = R01();
+                    sp = r2 < 0.40f ? sRosette : r2 < 0.75f ? sLowleaf : sGrassTuft;
+                    scale = 0.32f + R01() * 0.50f;
+                    yStretch = 0.85f + R01() * 0.32f; yOff = -0.03f;
+                }
+                else if (roll < 0.76f)
+                {
+                    sp = sPlant2;
+                    scale = 0.38f + R01() * 0.50f;
+                    yStretch = 0.86f + R01() * 0.28f; yOff = -0.05f;
+                }
+                else if (roll < 0.88f)
+                {
+                    float r2 = R01();
+                    sp = r2 < 0.34f ? sStone1 : r2 < 0.68f ? sStone2 : sStone3;
+                    scale = 0.65f + R01() * 1.30f;
+                    yStretch = 0.85f + R01() * 0.30f; yOff = -0.22f * scale;
+                }
+                else if (roll < 0.91f)
+                {
+                    sp = sLog; scale = 0.70f + R01() * 0.60f; yStretch = 1f; yOff = -0.08f;
+                }
+                else if (roll < 0.935f)
+                {
+                    sp = sRoot; scale = 0.60f + R01() * 0.60f; yStretch = 0.9f + R01() * 0.2f; yOff = -0.06f;
+                }
+                else if (roll < 0.965f)
+                {
+                    sp = R01() < 0.55f ? sMush1 : sMush2;
+                    scale = 0.45f + R01() * 0.55f; yStretch = 0.9f + R01() * 0.2f; yOff = -0.03f;
+                }
+                else if (roll < 0.98f)
+                {
+                    sp = sFlower; scale = 0.55f + R01() * 0.55f; yStretch = 0.9f + R01() * 0.2f; yOff = -0.03f;
+                }
+                else
+                {
+                    sp = sReeds; scale = 0.45f + R01() * 0.45f; yStretch = 0.9f + R01() * 0.2f; yOff = -0.03f;
+                }
+                if (sp == null) continue;
+                PlaceNature(sp, px, pz, gy + yOff, scale, yStretch, R01() * 360f);
+                understory++;
+            }
+
+            // Merge both layers into chunked meshes with near/far LOD switches.
+            Mesh MakeVegMesh(VegMeshBuilder b, string meshName, bool recalcNormals, out Vector3 center)
+            {
+                center = Vector3.zero;
+                if (b.verts.Count == 0) return null;
+                Vector3 min = b.verts[0], max = b.verts[0];
+                for (int i = 1; i < b.verts.Count; i++)
+                {
+                    Vector3 v = b.verts[i];
+                    if (v.x < min.x) min.x = v.x; if (v.x > max.x) max.x = v.x;
+                    if (v.y < min.y) min.y = v.y; if (v.y > max.y) max.y = v.y;
+                    if (v.z < min.z) min.z = v.z; if (v.z > max.z) max.z = v.z;
+                }
+                center = (min + max) * 0.5f;
+                for (int i = 0; i < b.verts.Count; i++) b.verts[i] -= center;
+                var mesh = new Mesh { name = meshName };
+                if (b.verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+                mesh.SetVertices(b.verts);
+                if (!recalcNormals && b.normals.Count == b.verts.Count) mesh.SetNormals(b.normals);
+                if (b.uvs.Count == b.verts.Count) mesh.SetUVs(0, b.uvs);
+                if (b.cols.Count == b.verts.Count) mesh.SetColors(b.cols);
+                mesh.SetTriangles(b.tris, 0);
+                if (recalcNormals) mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+            int FinishChunks(Dictionary<long, VegChunkPair> chunks, string prefix, Transform parent,
+                             Material nearMat, Material farMat, float nearDist, float farDist,
+                             float showDist, float hideDist, bool nearRecalcNormals,
+                             bool nearShadows, bool nearReceiveShadows)
+            {
+                int count = 0;
+                foreach (var kv in chunks)
+                {
+                    var pair = kv.Value;
+                    var nearMesh = MakeVegMesh(pair.near, prefix + "Near", nearRecalcNormals, out Vector3 nc);
+                    if (nearMesh == null) continue;
+                    var farMesh = MakeVegMesh(pair.far, prefix + "Far", false, out Vector3 fc);
+                    var go = new GameObject(prefix + "Chunk");
+                    go.transform.SetParent(parent, false);
+                    go.transform.position = nc;
+                    var nearGo = new GameObject("Near");
+                    nearGo.transform.SetParent(go.transform, false);
+                    nearGo.AddComponent<MeshFilter>().sharedMesh = nearMesh;
+                    var nr = nearGo.AddComponent<MeshRenderer>();
+                    nr.sharedMaterial = nearMat;
+                    nr.shadowCastingMode = nearShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                    nr.receiveShadows = nearReceiveShadows;
+                    Renderer farRend = null;
+                    if (farMesh != null)
+                    {
+                        var farGo = new GameObject("Far");
+                        farGo.transform.SetParent(go.transform, false);
+                        farGo.transform.position = fc;
+                        farGo.AddComponent<MeshFilter>().sharedMesh = farMesh;
+                        var fr = farGo.AddComponent<MeshRenderer>();
+                        fr.sharedMaterial = farMat;
+                        fr.shadowCastingMode = ShadowCastingMode.Off;
+                        fr.receiveShadows = nearReceiveShadows;
+                        fr.enabled = false;
+                        farRend = fr;
+                    }
+                    var lod = go.AddComponent<RockChunkLod>();
+                    lod.nearRenderer = nr;
+                    lod.farRenderer = farRend;
+                    lod.nearDist = nearDist;
+                    lod.farDist = farDist;
+                    lod.showDist = showDist;
+                    lod.hideDist = hideDist;
+                    count++;
+                }
+                return count;
+            }
+
+            var natureRoot = new GameObject("MalicoNaturePack");
+            natureRoot.transform.SetParent(Root.transform, false);
+            var meadowRoot = new GameObject("MalicoMeadowGrass");
+            meadowRoot.transform.SetParent(Root.transform, false);
+            int natureChunksMade = FinishChunks(natureChunks, "MalicoNature", natureRoot.transform,
+                natureMat, natureMat, 150f, 200f, 1100f, 1250f, false, true, true);
+            int grassChunksMade = FinishChunks(grassChunks, "MalicoMeadow", meadowRoot.transform,
+                grassNearMat, grassFarMat, 70f, 110f, 470f, 560f, true, false, false);
+            Debug.Log($"TrackBuilder: malico nature pack: {natureItems} items ({mountainTrees} mountain trees, {understory} understory), near {natureNearTris} tris / far {natureFarTris} tris, {natureChunksMade} chunks");
+            Debug.Log($"TrackBuilder: malico meadow grass: {grassTufts} tufts, near {grassNearTris} tris / far {grassFarTris} tris, {grassChunksMade} chunks");
+        }
+
     }
 }

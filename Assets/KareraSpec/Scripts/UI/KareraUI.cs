@@ -83,6 +83,15 @@ namespace KareraSpec
         float _mapHeadingDeg;
         bool _mapHeadingInit;
         bool _built;
+        // Full map: live local minimap showing the real road network around the player.
+        bool _fullMapLocalMinimap;
+        Texture2D _fmMiniTex;
+        Color32[] _fmMiniPx;
+        Vector2 _fmMiniCenter = new Vector2(float.MaxValue, float.MaxValue);
+        float _fmMiniNextUpdate;
+        int _mapTexSize = MapTexSize;
+        const float FullMapMiniSpanM = 1000f;
+        const int FullMapMiniTexSize = 512; // cheaper repaint/upload on integrated GPUs
 
         const int MapTexSize = 1024;
         const float MapViewportPx = 200f;
@@ -601,9 +610,16 @@ namespace KareraSpec
                 if (i < GameData.Tracks.Length)
                 {
                     var t = GameData.Tracks[i];
-                    _trackLabels[i].text = $"{t.name}  ·  {Mathf.RoundToInt(m.TrackLengthOf(t.id))} m  ·  diff {t.difficulty}";
+                    float tlen = m.TrackLengthOf(t.id);
+                    string tlenTxt = tlen >= 10000f ? $"{tlen / 1000f:0.0} km" : $"{Mathf.RoundToInt(tlen)} m";
+                    _trackLabels[i].text = $"{t.name}  ·  {tlenTxt}  ·  diff {t.difficulty}";
                     SetButtonColor(_trackButtons[i], i == m.SelectedTrackIndex ? Accent : PanelMid);
                 }
+            }
+            if (_modeRaceButton != null && _modeRaceButton.GetComponentInChildren<Text>() != null)
+            {
+                var sel = GameData.Tracks[Mathf.Clamp(m.SelectedTrackIndex, 0, GameData.Tracks.Length - 1)];
+                _modeRaceButton.GetComponentInChildren<Text>().text = (sel != null && sel.sprint) ? "RACE (SPRINT)" : "RACE (3 LAPS)";
             }
             SetButtonColor(_modeRaceButton, m.IsRaceMode ? Accent : PanelMid);
             SetButtonColor(_modeFreeButton, !m.IsRaceMode ? Accent : PanelMid);
@@ -961,9 +977,49 @@ namespace KareraSpec
             return tex;
         }
 
-        public void BuildMinimap(TrackProfile profile)
+        public void BuildMinimap(TrackProfile profile, bool fullMapLocal = false)
         {
             if (profile == null || profile.Points == null || profile.Points.Length <= 0 || profile.Count <= 0) return;
+
+            if (fullMapLocal)
+            {
+                _fullMapLocalMinimap = true;
+                _mapTexSize = FullMapMiniTexSize;
+                _mapVisibleSpan = MapDefaultSpanM;
+                _mapScale = (_mapTexSize - 1) / FullMapMiniSpanM;
+                _mapDisplayScale = MinimapPxPerMetre / _mapScale;
+                _mapMidX = profile.Points[0].x; _mapMidZ = profile.Points[0].z;
+                _mapMinX = _mapMidX - FullMapMiniSpanM * 0.5f; _mapMaxX = _mapMidX + FullMapMiniSpanM * 0.5f;
+                _mapMinZ = _mapMidZ - FullMapMiniSpanM * 0.5f; _mapMaxZ = _mapMidZ + FullMapMiniSpanM * 0.5f;
+                _mapHeadingDeg = 0f; _mapHeadingInit = false;
+                _fmMiniCenter = new Vector2(float.MaxValue, float.MaxValue);
+                _fmMiniNextUpdate = 0f;
+                if (_minimapRaw != null)
+                {
+                    if (_fmMiniTex == null || _fmMiniTex.width != _mapTexSize)
+                    {
+                        if (_fmMiniTex != null) Destroy(_fmMiniTex);
+                        _fmMiniTex = new Texture2D(_mapTexSize, _mapTexSize, TextureFormat.RGBA32, false)
+                        {
+                            name = "FullMapMinimap",
+                            filterMode = FilterMode.Bilinear,
+                            wrapMode = TextureWrapMode.Clamp,
+                        };
+                        _fmMiniPx = new Color32[_mapTexSize * _mapTexSize];
+                    }
+                    _minimapRaw.texture = _fmMiniTex;
+                    if (_minimapMapRect != null)
+                    {
+                        float mapPx = _mapTexSize * _mapDisplayScale;
+                        _minimapMapRect.sizeDelta = new Vector2(mapPx, mapPx);
+                    }
+                }
+                if (_minimapRotator != null) _minimapRotator.localRotation = Quaternion.identity;
+                EnsureMapDots();
+                return;
+            }
+            _fullMapLocalMinimap = false;
+            _mapTexSize = MapTexSize;
 
             // Mapping state first so the public values stay valid even when
             // no HUD view has been built yet.
@@ -1026,9 +1082,27 @@ namespace KareraSpec
             if (_hudInfo != null)
                 _hudInfo.text = m.IsRaceMode ? $"P{m.PlayerPlace}/{m.TotalRacers}" : "FREE DRIVE";
             if (_hudTime != null)
-                _hudTime.text = m.IsRaceMode
-                    ? $"Lap {m.CurrentLap}/{m.TotalLaps}   ·   {FormatTime(m.RaceTimeSec)}\nLast {FormatTime(m.LastLapSec)}   Best {FormatTime(m.BestLapSecSession)}"
-                    : $"Time {FormatTime(m.RaceTimeSec)}";
+            {
+                if (m.IsFullMapWorld)
+                {
+                    float routeKm = Mathf.Max(0.01f, m.RouteLengthM / 1000f);
+                    if (m.IsRaceMode)
+                    {
+                        float doneKm = Mathf.Clamp(m.PlayerRouteDistance / 1000f, 0f, routeKm);
+                        _hudTime.text = $"Road trip  {doneKm:0.0} / {routeKm:0.0} km  ·  {FormatTime(m.RaceTimeSec)}\nLast {FormatTime(m.LastLapSec)}   Best {FormatTime(m.BestLapSecSession)}";
+                    }
+                    else
+                    {
+                        _hudTime.text = $"Road trip  ·  {routeKm:0.0} km real OSM route\nTime {FormatTime(m.RaceTimeSec)}";
+                    }
+                }
+                else
+                {
+                    _hudTime.text = m.IsRaceMode
+                        ? $"Lap {m.CurrentLap}/{m.TotalLaps}   ·   {FormatTime(m.RaceTimeSec)}\nLast {FormatTime(m.LastLapSec)}   Best {FormatTime(m.BestLapSecSession)}"
+                        : $"Time {FormatTime(m.RaceTimeSec)}";
+                }
+            }
             if (_hudSpeed != null) _hudSpeed.text = $"{Mathf.RoundToInt(c.SpeedKmh)}";
             if (_hudGear != null) _hudGear.text = c.IsReversing ? "R" : c.GearIndex.ToString();
             if (_rpmFill != null) _rpmFill.localScale = new Vector3(Mathf.Clamp01(c.Rpm01), 1f, 1f);
@@ -1098,8 +1172,27 @@ namespace KareraSpec
                 // while the rotator spins around it, and the bias vector is
                 // counter-rotated into the rotator's local frame so the car
                 // stays below centre (more road ahead visible) at any heading.
+                // Full map: repaint the local road-network window as the player moves
+                // (throttled; texture buffer reused -> no per-frame allocations).
+                if (_fullMapLocalMinimap && Manager != null && _fmMiniTex != null && _fmMiniPx != null)
+                {
+                    float nowT = Time.unscaledTime;
+                    float ddx = playerXZ.x - _fmMiniCenter.x, ddz = playerXZ.y - _fmMiniCenter.y;
+                    if (nowT >= _fmMiniNextUpdate || ddx * ddx + ddz * ddz > 45f * 45f)
+                    {
+                        _fmMiniNextUpdate = nowT + 0.8f;
+                        _fmMiniCenter = playerXZ;
+                        Manager.PaintFullMapMinimap(_fmMiniPx, _mapTexSize, playerXZ.x, playerXZ.y, FullMapMiniSpanM);
+                        _fmMiniTex.SetPixels32(_fmMiniPx);
+                        _fmMiniTex.Apply(false);
+                        _mapMidX = playerXZ.x; _mapMidZ = playerXZ.y;
+                        _mapMinX = _mapMidX - FullMapMiniSpanM * 0.5f; _mapMaxX = _mapMidX + FullMapMiniSpanM * 0.5f;
+                        _mapMinZ = _mapMidZ - FullMapMiniSpanM * 0.5f; _mapMaxZ = _mapMidZ + FullMapMiniSpanM * 0.5f;
+                    }
+                }
+
                 float bias = MinimapForwardBiasPx;
-                float texC = (MapTexSize - 1) * 0.5f;
+                float texC = (_mapTexSize - 1) * 0.5f;
                 float ptx = (playerXZ.x - _mapMidX) * _mapScale + texC;
                 float ptz = (playerXZ.y - _mapMidZ) * _mapScale + texC;
                 _minimapMapRect.anchoredPosition = new Vector2(

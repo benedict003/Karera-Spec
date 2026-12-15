@@ -44,9 +44,35 @@ namespace KareraSpec
     /// </summary>
     public static class CarVisualFactory
     {
+        // Real-world overall lengths (m): AE86 Sprinter Trueno 4,210 mm;
+        // Civic Type R (FK8) 4,557 mm.
         static readonly Dictionary<string, float> TargetLengths = new Dictionary<string, float>
         {
-            { "trueno", 4.41f }, { "civic", 4.68f },
+            { "trueno", 4.21f }, { "civic", 4.56f },
+        };
+
+        // Real-world dimensions (m) for the procedural cars:
+        // length, width, height, wheelbase, tyre outer radius.
+        // Sources: manufacturer overall dimensions for the named models
+        // (Silvia S13, Impreza WRX GD, BMW M3 E30, Mustang GT S550, RX-7 FD,
+        // Supra MK4, Sport quattro, 911 Carrera 991, GT-R R35); the generic
+        // catalogue cars use their archetype's typical dimensions.
+        static readonly Dictionary<string, (float L, float W, float H, float WB, float R)> RealDims =
+            new Dictionary<string, (float, float, float, float, float)>
+        {
+            { "coupe",     (4.45f, 1.83f, 1.37f, 2.68f, 0.32f) },
+            { "eco",       (4.10f, 1.75f, 1.48f, 2.55f, 0.30f) },
+            { "speedster", (3.96f, 1.74f, 1.25f, 2.32f, 0.31f) },
+            { "silvia",    (4.30f, 1.69f, 1.30f, 2.48f, 0.31f) },
+            { "turbo",     (4.35f, 1.80f, 1.35f, 2.60f, 0.32f) },
+            { "wrx",       (4.42f, 1.73f, 1.44f, 2.53f, 0.33f) },
+            { "m3",        (4.34f, 1.68f, 1.37f, 2.56f, 0.32f) },
+            { "mustang",   (4.78f, 1.92f, 1.39f, 2.72f, 0.35f) },
+            { "rx7",       (4.30f, 1.75f, 1.24f, 2.43f, 0.32f) },
+            { "supra",     (4.52f, 1.81f, 1.27f, 2.58f, 0.33f) },
+            { "quattro",   (4.08f, 1.80f, 1.34f, 2.52f, 0.33f) },
+            { "porsche",   (4.49f, 1.85f, 1.30f, 2.45f, 0.33f) },
+            { "gtr",       (4.72f, 1.90f, 1.37f, 2.78f, 0.36f) },
         };
 
         public static BuiltCar Build(CarDef def, string paintHex, bool drivable, Tuning tuning)
@@ -66,6 +92,18 @@ namespace KareraSpec
                 prefab = Resources.Load<GameObject>($"Models/{def.id}");
             if (prefab != null) BuildFromModel(visualRoot, prefab, def, paint, built);
             else BuildProcedural(visualRoot, def, paint, built);
+
+            // Cars are built at true 1:1 real-world size (the previous global
+            // 0.85x shrink made every car 15% too small against real-size
+            // roads, houses and parked traffic). CarScale is kept as the
+            // single alignment hook for visual rig / wheel rig / collider.
+            const float CarScale = 1.0f;
+            visualRoot.transform.localScale *= CarScale;
+            if (built.WheelPositions != null)
+                for (int i = 0; i < built.WheelPositions.Length; i++) built.WheelPositions[i] *= CarScale;
+            built.WheelRadius *= CarScale;
+            built.BodyColliderSize *= CarScale;
+            built.BodyColliderCenter *= CarScale;
 
             // Strip every visual collider (WheelColliders are added below and kept).
             foreach (var c in root.GetComponentsInChildren<Collider>(true))
@@ -378,11 +416,16 @@ namespace KareraSpec
 
         static void BuildProcedural(GameObject root, CarDef def, Color paint, BuiltCar built)
         {
-            float L = Mathf.Clamp(4.3f + (def.topSpeed - 60f) * 0.025f, 4.05f, 4.95f);
-            float W = 1.82f;
-            float wb = L * 0.62f;
+            // True-size body: real length/width/height/wheelbase per model
+            // (fallback: the old top-speed-derived length for unknown ids).
+            float L, W, H, wb, R;
+            if (RealDims.TryGetValue(def.id, out var dims)) { L = dims.L; W = dims.W; H = dims.H; wb = dims.WB; R = dims.R; }
+            else
+            {
+                L = Mathf.Clamp(4.3f + (def.topSpeed - 60f) * 0.025f, 4.05f, 4.95f);
+                W = 1.82f; H = 1.35f; wb = L * 0.62f; R = 0.32f;
+            }
             float track = W * 0.90f;
-            float R = 0.32f;
             built.WheelRadius = R;
             built.BodyColliderSize = new Vector3(W, 0.5f, L * 0.94f);
             built.BodyColliderCenter = new Vector3(0f, 0.58f, 0f);
@@ -399,8 +442,12 @@ namespace KareraSpec
 
             Box(root, "Body", new Vector3(W, 0.52f, L * 0.92f), new Vector3(0f, 0.58f, 0f), paintMat);
             Box(root, "Nose", new Vector3(W * 0.94f, 0.34f, L * 0.30f), new Vector3(0f, 0.46f, L * 0.36f), paintMat);
-            Box(root, "Cabin", new Vector3(W * 0.80f, 0.48f, L * 0.44f), new Vector3(0f, 1.02f, -L * 0.04f), glassMat);
-            Box(root, "Roof", new Vector3(W * 0.82f, 0.08f, L * 0.30f), new Vector3(0f, 1.28f, -L * 0.04f), paintMat);
+            // Cabin/roof sized to the model's real overall height (glasshouse
+            // from the body top, 0.78 m, to 80 mm below the roof skin).
+            float cabinTop = H - 0.08f, cabinBot = 0.78f;
+            float cabinH = Mathf.Max(cabinTop - cabinBot, 0.25f);
+            Box(root, "Cabin", new Vector3(W * 0.80f, cabinH, L * 0.44f), new Vector3(0f, cabinBot + cabinH * 0.5f, -L * 0.04f), glassMat);
+            Box(root, "Roof", new Vector3(W * 0.82f, 0.08f, L * 0.30f), new Vector3(0f, H - 0.04f, -L * 0.04f), paintMat);
             Box(root, "BumperF", new Vector3(W, 0.22f, 0.18f), new Vector3(0f, 0.36f, L * 0.47f), darkMat);
             Box(root, "BumperR", new Vector3(W, 0.22f, 0.18f), new Vector3(0f, 0.36f, -L * 0.47f), darkMat);
             Box(root, "HeadL", new Vector3(0.34f, 0.12f, 0.06f), new Vector3(-W * 0.28f, 0.62f, L * 0.465f), lampMat);
@@ -431,17 +478,19 @@ namespace KareraSpec
             for (int i = 0; i < 4; i++)
             {
                 var spin = built.SpinPivots[i];
+                // Real tyre section widths (~0.20-0.29 m), not the old 0.12 m slabs.
+                float tyreW = Mathf.Clamp(W * 0.135f, 0.20f, 0.29f);
                 var tyre = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 tyre.name = "Tyre";
                 tyre.transform.SetParent(spin, false);
                 tyre.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                tyre.transform.localScale = new Vector3(R * 2f, 0.12f, R * 2f);
+                tyre.transform.localScale = new Vector3(R * 2f, tyreW, R * 2f);
                 tyre.GetComponent<MeshRenderer>().sharedMaterial = tyreMat;
                 var hub = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 hub.name = "Hub";
                 hub.transform.SetParent(spin, false);
                 hub.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                hub.transform.localScale = new Vector3(R * 1.05f, 0.13f, R * 1.05f);
+                hub.transform.localScale = new Vector3(R * 1.05f, tyreW + 0.01f, R * 1.05f);
                 hub.GetComponent<MeshRenderer>().sharedMaterial = hubMat;
             }
         }

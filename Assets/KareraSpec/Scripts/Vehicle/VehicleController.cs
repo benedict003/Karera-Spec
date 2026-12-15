@@ -121,6 +121,10 @@ namespace KareraSpec
         float _bounceTime;
         bool _bouncePending;
         bool _counterSteering;
+        // Guardrail scrape physics: contact timer set by collision callbacks,
+        // queued Coulomb friction impulse from rail impacts.
+        float _railContactTimer;
+        Vector3 _railPendingDeltaV;
 
         void EnsureComponents()
         {
@@ -264,12 +268,50 @@ namespace KareraSpec
             // bounce scan below must still run for those events.
             if (approach >= 2.5f)
                 PlayImpactFX(col.contacts[0].point, normal, Mathf.Clamp(approach / 16f, 0.25f, 1.4f));
-            // Guardrails are slide surfaces (GuardRail marker + zero-friction
-            // collider): never apply the wall ricochet to them - it would scrub
-            // tangential speed and kick the car away on every contact, which
-            // reads as "stuck on the rail". The solver + ice material glide the
-            // car along instead.
-            if (col.collider.GetComponentInParent<GuardRail>() != null) return;
+            // Guardrails: slide surface (no hard wall ricochet / no snagging),
+            // but real friction. Impact model: Coulomb friction impulse along
+            // the contact tangent driven by the normal closing speed:
+            //   Jn = m*(1+e)*vn ;  Jt = min(m*vt, mu*Jn)
+            // so delta_vt = min(vt, mu*(1+e)*vn) with steel-guardrail
+            // restitution e~0.06 and scrape friction mu~0.38. Continuous
+            // contact friction is applied in FixedUpdate (OnCollisionStay).
+            if (col.collider.GetComponentInParent<GuardRail>() != null)
+            {
+                Vector3 vPre = rb.linearVelocity;
+                Vector3 nBest = Vector3.zero;
+                float closeBest = 0f;
+                for (int i = 0; i < col.contacts.Length; i++)
+                {
+                    var c = col.contacts[i];
+                    if (c.normal.y > 0.65f) continue; // ground-like top contact
+                    float closeCar = -Vector3.Dot(vPre, c.normal);
+                    float closeRel = -Vector3.Dot(col.relativeVelocity, c.normal);
+                    float close = Mathf.Max(closeCar, closeRel);
+                    if (close > closeBest) { closeBest = close; nBest = c.normal; }
+                }
+                if (closeBest > 0.05f && nBest.sqrMagnitude > 0.5f)
+                {
+                    Vector3 hv = new Vector3(vPre.x, 0f, vPre.z);
+                    Vector3 nH = new Vector3(nBest.x, 0f, nBest.z);
+                    if (nH.sqrMagnitude < 1e-4f) nH = hv;
+                    nH.Normalize();
+                    Vector3 vtVec = hv - nH * Vector3.Dot(hv, nH);
+                    float vt = vtVec.magnitude;
+                    if (vt > 0.1f)
+                    {
+                        const float railRestitution = 0.06f;
+                        const float railFrictionImpact = 0.38f;
+                        float dv = Mathf.Min(vt, railFrictionImpact * (1f + railRestitution) * closeBest);
+                        if (dv > 0.05f)
+                        {
+                            _railPendingDeltaV += -(vtVec / vt) * dv;
+                            Debug.Log($"Guardrail impact friction: closing {closeBest * 3.6f:0} km/h, tangential -{dv * 3.6f:0} km/h");
+                        }
+                    }
+                }
+                _railContactTimer = 0.08f;
+                return;
+            }
             // Realistic wall bounce: queue a rebound off STATIC obstacles only
             // (houses, fences, poles, parked vehicles, buildings). Applied next
             // FixedUpdate (velocity changes inside physics callbacks are unsafe).
@@ -306,6 +348,13 @@ namespace KareraSpec
             }
         }
 
+        void OnCollisionStay(Collision col)
+        {
+            if (!ControlsEnabled) return;
+            if (col.collider.GetComponentInParent<GuardRail>() != null)
+                _railContactTimer = 0.08f;
+        }
+
         /// <summary>Clear all transient driving state (unstuck pulse/timers, queued
         /// slowdowns, drift/recovery factors, reverse flag, powertrain gear/RPM).
         /// Called on respawn so nothing from before the teleport (e.g. an active
@@ -318,6 +367,8 @@ namespace KareraSpec
             _stuckTimer = 0f;
             _slowAmount = 0f;
             _slowRate = 0f;
+            _railContactTimer = 0f;
+            _railPendingDeltaV = Vector3.zero;
             _reversing = false;
             _throttle = 0f;
             _handbrakeAmount = 0f;
@@ -467,6 +518,32 @@ namespace KareraSpec
             if (rb == null || wheels == null || wheels.Length < 4) return;
             EnsureComponents();
             if (!ControlsEnabled) { UpdateWheelTelemetryOnly(); ZeroControls(); return; }
+
+            // Guardrail friction (Coulomb model): first the queued impact
+            // friction impulse, then continuous scrape deceleration while the
+            // car is in contact with a guardrail.
+            if (_railPendingDeltaV.sqrMagnitude > 1e-8f)
+            {
+                rb.AddForce(_railPendingDeltaV * massKg, ForceMode.Impulse);
+                _railPendingDeltaV = Vector3.zero;
+            }
+            if (_railContactTimer > 0f)
+            {
+                _railContactTimer -= Time.fixedDeltaTime;
+                Vector3 hv = rb.linearVelocity; hv.y = 0f;
+                float spd = hv.magnitude;
+                if (spd > 0.25f)
+                {
+                    // Scrape friction force = mu * normal contact pressure.
+                    // Effective pressure ~0.85g from the car leaning/steering
+                    // into the rail, rising slightly with speed (curvature
+                    // centripetal push): a = mu * (8.5 + 0.18*v) m/s^2
+                    // (~2.9 m/s^2 at 10 m/s, ~4.7 m/s^2 at 50 m/s).
+                    const float railMu = 0.34f;
+                    float scrapeDecel = railMu * (8.5f + 0.18f * spd);
+                    rb.AddForce(-(hv / spd) * scrapeDecel, ForceMode.Acceleration);
+                }
+            }
 
             // Apply queued wall bounce (see OnCollisionEnter): the solver has
             // already removed the normal velocity, so reconstruct the rebound

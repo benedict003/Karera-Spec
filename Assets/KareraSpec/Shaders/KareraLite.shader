@@ -11,6 +11,7 @@ Shader "Karera/Lite"
         _MainTex ("Map", 2D) = "white" {}
         _Cull ("Cull", Float) = 2
         _WindStrength ("Wind Strength", Float) = 0
+        _FillLight ("Fill Light", Float) = 0
     }
     SubShader
     {
@@ -36,6 +37,7 @@ Shader "Karera/Lite"
                 float4 _Color;
                 float4 _MainTex_ST;
                 float _WindStrength;
+                float _FillLight;
             CBUFFER_END
 
             TEXTURE2D(_MainTex);
@@ -102,7 +104,10 @@ Shader "Karera/Lite"
                 Light mainLight = GetMainLight(i.shadowCoord, true, false);
                 float diff = saturate(dot(N, mainLight.direction));
                 float3 ambient = SampleSH(N);
-                float3 col = tex * _Color.rgb * (ambient + mainLight.color * diff * mainLight.shadowAttenuation);
+                // Optional flat sky fill (default 0): lifts the shadowed side of
+                // stylized rocks so steep faces never read as black silhouettes.
+                float3 fill = _FillLight * float3(0.86, 0.90, 0.95);
+                float3 col = tex * _Color.rgb * (ambient + fill + mainLight.color * diff * mainLight.shadowAttenuation);
                 col = BlendDistanceFog(col, i.positionCS);
                 return float4(col, _Color.a);
             }

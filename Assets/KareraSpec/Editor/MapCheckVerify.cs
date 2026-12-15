@@ -34,16 +34,18 @@ namespace KareraSpec.Editor
 
         // Malico POIs in game-frame world coords, from the swarm's verification
         // against real OSM/Google positions (endpoint-anchored fit of the real
-        // N114 segment). The old screenshot-pixel expectations are obsolete:
-        // the corrected road legitimately moved up to ~170 m from them.
+        // N114 segment), rescaled to the 1:1 frame about anchor (856,144)
+        // by 1/0.46638 on 2026-12-15 (Tools/apply_real_scale.js). The old
+        // screenshot-pixel expectations are obsolete: the corrected road
+        // legitimately moved up to ~170 m from them.
         // Hingi Falls / Jhenfer / Sang-Atan / Cristina's could not be located
         // on any map or web source, so they are not asserted here.
         static readonly (string name, float wx, float wz)[] MalicoPois =
         {
             ("CorlandiaFarm_A", 856f, 144f),
-            ("MalicoRockView", 528f, 179f),
-            ("MalicoViewpoint", 370f, 253f),
-            ("CupOfStories", 91f, -105f),
+            ("MalicoRockView", 152.7f, 219.1f),
+            ("MalicoViewpoint", -186.1f, 377.7f),
+            ("CupOfStories", -784.3f, -389.9f),
         };
 
         static Vector2 MalicoPxToWorld(float px, float py) => new Vector2((px - 600f) * 1.6f, -(py - 415f) * 1.6f); // legacy: Corlandia start check only
@@ -202,12 +204,15 @@ namespace KareraSpec.Editor
                     // The track is rebuilt from the TerraPrinter GLB road:
                     // it starts at the road's east end and finishes at its
                     // south-west end (both ends of the mapped winding road).
+                    // Limits are the old compressed-frame tolerances scaled
+                    // by 1/0.46638 (45 m -> 100 m, 20 m -> 45 m): same
+                    // relative tolerance in real metres.
                     var pA = profile.FrameAt(0f).Position;
                     var pB = profile.FrameAt(profile.Length).Position;
-                    float startD = Vector2.Distance(new Vector2(pA.x, pA.z), new Vector2(1242.3f, -42.4f));
-                    float endD = Vector2.Distance(new Vector2(pB.x, pB.z), new Vector2(260.9f, -302.2f));
-                    Check("A4.pois[malico]", worst < 45f && startD < 20f && endD < 20f,
-                        $"worstPoi={worstName} dist={N(worst)}m (limit 45) startDist={N(startD)}m endDist={N(endD)}m (limit 20)");
+                    float startD = Vector2.Distance(new Vector2(pA.x, pA.z), new Vector2(1684.3f, -255.7f));
+                    float endD = Vector2.Distance(new Vector2(pB.x, pB.z), new Vector2(-420.0f, -812.7f));
+                    Check("A4.pois[malico]", worst < 100f && startD < 45f && endD < 45f,
+                        $"worstPoi={worstName} dist={N(worst)}m (limit 100) startDist={N(startD)}m endDist={N(endD)}m (limit 45)");
                 }
                 else
                 {
