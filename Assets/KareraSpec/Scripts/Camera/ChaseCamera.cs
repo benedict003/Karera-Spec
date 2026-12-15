@@ -15,16 +15,17 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing: close behind the car, 2.25 m up - clearly above the
-        // hatchback's roofline (~1.35 m at true 1:1 car size) so the road
-        // ahead stays visible over the car. The scene asset stores this
-        // same offset - keep the two in sync (see CameraVerify).
-        public Vector3 offset = new Vector3(0f, 2.25f, -4.0f);
+        // Chase framing: close behind the car, 1.575 m up (0.7 × the former
+        // 2.25 m to match the now-30%-smaller cars) - clearly above the
+        // hatchback's roofline (~0.95 m at 0.7 scale) so the road ahead stays
+        // visible over the car. The scene asset stores this same offset -
+        // keep the two in sync (see CameraVerify).
+        public Vector3 offset = new Vector3(0f, 1.575f, -4.0f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
         public float orbitRadius = 7.5f;
-        public float orbitHeight = 2.4f;
+        public float orbitHeight = 1.68f; // 0.7 × former 2.4 m podium height
         public float orbitSpeedDeg = 10f; // legacy field: menu view no longer orbits
         // Wide Forza-style chase FOV. Quoted horizontally (the way players ask
         // for it) and converted to Unity's vertical field of view for the
@@ -33,8 +34,8 @@ namespace KareraSpec
         // Look target sits at the car's roofline; from the higher camera this
         // pitches the view down gently so the car occupies the lower part of
         // the frame and the road ahead stays clear.
-        const float LookHeight = 1.20f;
-        const float MenuLookHeight = 0.8f;
+        const float LookHeight = 0.84f;      // 0.7 × former 1.20 m roofline
+        const float MenuLookHeight = 0.56f;  // 0.7 × former 0.8 m podium look height
         const float MenuFovDeg = 50f; // static menu showcase keeps its tighter look
         // Follow delay: exponential rate (1/s) of the camera's orbit yaw around
         // the car. ~0.3 s time constant - enough lag to read a drift angle.
