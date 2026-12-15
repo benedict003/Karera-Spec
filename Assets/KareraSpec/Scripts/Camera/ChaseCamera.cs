@@ -15,16 +15,16 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing: close behind the car, 1.575 m up (0.7 × the former
-        // 2.25 m to match the now-30%-smaller cars) - clearly above the
-        // hatchback's roofline (~0.95 m at 0.7 scale) so the road ahead stays
-        // visible over the car. The scene asset stores this same offset -
-        // keep the two in sync (see CameraVerify).
-        public Vector3 offset = new Vector3(0f, 1.575f, -4.0f);
+        // Chase framing: close behind the car, 1.575 m up and 2.8 m back
+        // (0.7 × the former 2.25 m / 4.0 m to match the now-30%-smaller cars)
+        // - clearly above the hatchback's roofline (~0.95 m at 0.7 scale) so
+        // the road ahead stays visible over the car. The scene asset stores
+        // this same offset - keep the two in sync (see CameraVerify).
+        public Vector3 offset = new Vector3(0f, 1.575f, -2.8f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
-        public float orbitRadius = 7.5f;
+        public float orbitRadius = 5.25f; // 0.7 × former 7.5 m podium radius
         public float orbitHeight = 1.68f; // 0.7 × former 2.4 m podium height
         public float orbitSpeedDeg = 10f; // legacy field: menu view no longer orbits
         // Wide Forza-style chase FOV. Quoted horizontally (the way players ask

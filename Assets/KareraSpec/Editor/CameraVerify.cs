@@ -153,9 +153,11 @@ namespace KareraSpec.Editor
         {
             var o = cam.offset;
             float horizontal = Mathf.Sqrt(o.x * o.x + o.z * o.z);
+            // Bounds track the 0.7x car scale: the chase rig sits ~2.8 m back
+            // and ~1.6 m up, scaled with the smaller car (was 4.0 / 2.25).
             bool ok = o.z < 0f
-                      && horizontal >= 3.2f && horizontal <= 4.8f
-                      && o.y >= 1.8f && o.y <= 2.8f
+                      && horizontal >= 2.2f && horizontal <= 3.4f
+                      && o.y >= 1.1f && o.y <= 1.9f
                       && cam.fovHorizontalDeg >= 90f && cam.fovHorizontalDeg <= 110f;
             Check(name, ok,
                 $"{source} offset=({N(o.x)},{N(o.y)},{N(o.z)}) horiz={N(horizontal)} fovH={N(cam.fovHorizontalDeg)}");
