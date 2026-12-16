@@ -296,29 +296,46 @@ placement philosophy, then anchor every object to its real-world location:
   (2,864 tris; 42% duplicate leaf cards thinned). Textures:
   `Resources/Textures/oak_bark.jpg` (512²), `oak_leaves.png` (1024×665 RGBA),
   `oak_leaves_bush.png` (512×914 RGBA). All FBX metas have `isReadable: 1`.
-- Materials: `OakFactory` shares `OakBark` (URP Lit double-sided) and
+- Real forest land cover (`FullMapForests`): `Tools/extract_fullmap_forests.js`
+  parses the cached OSM XML extracts (`osm_A1.xml`..`osm_F4.xml`) and writes
+  `Resources/Data/fullmap_forests.json` (875 polygons, 56.8 km²; kinds
+  natural=wood / landuse=forest / scrub / park / orchard / protected area,
+  weights 1.0/1.0/0.55/0.65/0.45/0.35, holes kept, 2 m simplification,
+  0.1 m quantization). Runtime `FullMapForests.WeightAt(x,z)` maps world XZ
+  to tile `A1..F4` (same projection as fullmap.bytes) and does bbox +
+  even-odd point-in-polygon; `OverlapsRect` gates whole cells. This is the
+  same open land-cover data Google Maps draws forest green from.
+- Materials: `OakFactory` shares `OakBark` (URP Lit, back-face culled) and
   `OakLeaves` / `OakLeavesBush` (`Karera/Foliage` alpha-cutout, double-sided,
-  upward sky ambient/wrap sun, no shadow-caster pass) across every cell;
-  `FmTexAddVariant` merges them into `FmTex_*` (up to 2 extra submeshes per
+  upward sky ambient evaluated per-vertex/wrap sun, no shadow-map sampling
+  or instancing variants, no shadow-caster pass) across every cell;
+  `FmTexAddOak` merges them into `FmTex_*` (up to 2 extra submeshes per
   cell, no per-tree GameObjects/colliders).
-- Density: `fullmap_tiles.json` `oaks` knob per tile (0.30–0.55
-  highland/ridge, 0.80–0.90 forest, 0.85–1.30 valley/farmland, 0.45–0.65
-  town; recommended values from terrain/land-cover analysis). Per cell:
-  `target = clamp(round(10*oaks), 1, 14)` trees; LOD1 emits strict prefix
-  `min(8, ceil(0.4*target))` using the same fixed random draw order, no
-  bushes. Bushes LOD0 only, target `clamp(round(3*oaks), 0, 4)`, 6k tri cap.
+- Density: `fullmap_tiles.json` `oaks` knob per tile (0.8–1.1
+  highland/ridge, 1.5 forest, 0.95–1.3 valley/farmland, 0.45–0.65 town;
+  forest-bearing tiles are bumped to match their OSM forest area). Per cell:
+  base `target = clamp(round(8*oaks), 1, 12)` trees; cells overlapping a
+  real forest polygon use `clamp(round(target*1.9)+4, 10, 26)`. LOD1 emits a
+  strict prefix `min(6/8, ceil(0.4*target))` using the same fixed random draw
+  order, no bushes. Bushes LOD0 only, target `clamp(round(2.5*oaks), 0, 3)`
+  (min 3 in forest cells), 6k tri cap.
 - Placement (`AddFmDressing` oak block): deterministic xorshift per cell;
-  grove masks `SStep(0.30,0.62,FmNoise(x*0.0024,z*0.0024))` and
+  inside an OSM forest polygon acceptance is `(0.55 + 0.45*forestW) *
+  (1 - 0.35*SStep(400,620,h))` (fill real forests, montane forests included),
+  elsewhere only a light clumpy scatter `clamp((0.06 + 0.26*stand +
+  0.34*clump)*elevW, 0.02, 0.55)` with grove masks
+  `SStep(0.30,0.62,FmNoise(x*0.0024,z*0.0024))` and
   `SStep(0.46,0.70,FmNoise(x*0.0065,z*0.0065))` (GLSL-style smoothstep helper
   — Unity `Mathf.SmoothStep(from,to,t)` is an interpolation, not an edge
   threshold!), elevation weight fade 320→560 m (hard cap 620 m), `Free`
   rejection with road 7.5 m / water 3.0 m / trail 2.5 m / buildings
   4.5–5.5 m clearance and slope ny ≥ 0.866 (~30°), urban skip
-  `clamp01((hulls-5)/135)*0.55`. Per-cell triangle budgets 36k rural / 30k
-  mid / 24k dense at LOD0, 16k at LOD1. Flat compact per-submesh oak caches
-  in FmTexAddOak avoid per-tree mesh allocations. Scale target height 5–10 m
-  (`targetH / variant.Size.y`), width jitter ±13%, yaw random, root sunk
-  0.18 m, subtle vertex tint.
+  `clamp01((hulls-5)/135)*0.55`. Per-cell triangle budgets 38k rural / 32k
+  mid / 26k dense at LOD0 (+8k in forest cells), 16k at LOD1 (20k forest).
+  Flat compact per-submesh oak caches in FmTexAddOak avoid per-tree mesh
+  allocations; `FmTexFinish` calls `UploadMeshData(true)` to drop the CPU
+  copy. Scale target height 5–10 m (`targetH / variant.Size.y`), width
+  jitter ±13%, yaw random, root sunk 0.18 m, subtle vertex tint.
 - Diagnostics: `RoadGroundAudit.RunTiles` logs `TILEAUDIT <tile> OAK
   trees=... bushes=... cells=.../... knob=...` for all 24 quadrants and
   `TILEAUDIT OAKS treeCells=... treeQuadrants=24/24 trees=... | bush...`;

@@ -117,10 +117,19 @@ Unity batchmode (Windows):
   valley/farmland 0.85–1.30, town 0.45–0.65); deterministic grove-clump
   scatter (FmNoise stand/clump, elevation fade 320–560 m, slope ≤ ~30°,
   road 7.5 m / water 3 m / trail 2.5 m / building 4.5–5.5 m clearance,
-  urban-density skip), LOD1 = strict prefix (40%, max 6), per-cell
-  triangle budgets (36/30/24k LOD0, 16k LOD1) + 6k bush budget. Audit:
-  `TILEAUDIT <tile> OAK ...`, `TILEAUDIT OAKS ...` (all 24 quadrants),
-  `node Tools/verify_fullmap_oaks.js`, table `Docs/FullMapOaksPerTile.md`.
+  urban-density skip), LOD1 = strict prefix (40%, max 6/8), per-cell
+  triangle budgets (38/32/26k LOD0 +8k forest, 16k LOD1 / 20k forest) +
+  6k bush budget. **Forest accuracy:** `Tools/extract_fullmap_forests.js`
+  extracts natural=wood / landuse=forest / scrub / park / orchard /
+  protected polygons from the cached OSM XML extracts into
+  `Resources/Data/fullmap_forests.json` (875 polygons, 56.8 km²), and
+  `FullMapForests` masks cells (base target x1.9 + 4, max 26 trees/cell,
+  acceptance `0.55 + 0.45*weight` inside polygons, light scatter outside)
+  so forests fill where Google Maps shows forest. Leaf textures use
+  preserve-coverage mips; `FmTexFinish` calls `UploadMeshData(true)`.
+  Audit: `TILEAUDIT <tile> OAK ...`, `TILEAUDIT OAKS ...` (all 24
+  quadrants), `node Tools/verify_fullmap_oaks.js`, table
+  `Docs/FullMapOaksPerTile.md`. In-game on Intel UHD: ~57 FPS average.
 - Hills per tile (real-DEM anchored): `fullmap_tiles.json` `hillSteep` /
   `hillWide` / `hillRock` feed `ShapeFullMapTerrain` (monotone DEM contrast,
   8% relief cap, 120-360 m road-distance mask); terrain LOD grids are

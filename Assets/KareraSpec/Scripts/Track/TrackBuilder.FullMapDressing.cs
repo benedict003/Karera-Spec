@@ -583,6 +583,10 @@ namespace KareraSpec
             mesh.SetColors(allC);
             for (int i = 0; i < batch.Count; i++) mesh.SetTriangles(trisList[i], i);
             mesh.RecalculateBounds();
+            // Release the CPU-side copy: the merged FmTex mesh is never read
+            // back, and on the shared-memory Intel UHD every kept copy costs
+            // bandwidth. KeepIsReadable=false also lets Unity drop the buffer.
+            mesh.UploadMeshData(true);
             cell.texMesh = mesh;
             var go = new GameObject($"FmTex_{d.ci}_{d.cz}");
             go.transform.SetParent(Root.transform, false);
@@ -1777,11 +1781,17 @@ namespace KareraSpec
                 // 8) of the same accepted RNG stream so trees never pop/move.
                 float oakKnob = Mathf.Clamp(th.oaks, 0f, 1.5f);
                 int fullTarget = oakKnob <= 0.001f ? 0 : Mathf.Clamp(Mathf.RoundToInt(8f * oakKnob), 1, 12);
-                int target = lod0 ? fullTarget : Mathf.Min(6, Mathf.CeilToInt(fullTarget * 0.40f));
+                // Real OSM forest cover (FullMapForests, from the same open
+                // land-cover data Google Maps draws): cells overlapping actual
+                // forest get a denser fill target; elsewhere stays a light
+                // scatter so real forests read as forest and open land stays open.
+                bool cellForest = FullMapForests.OverlapsRect(x0, z0, x0 + spanX, z0 + spanZ);
+                if (cellForest) fullTarget = Mathf.Clamp(Mathf.RoundToInt(fullTarget * 1.9f) + 4, 10, 26);
+                int target = lod0 ? fullTarget : Mathf.Min(cellForest ? 8 : 6, Mathf.CeilToInt(fullTarget * 0.40f));
                 int bcount = d.buildings != null ? d.buildings.Count : 0;
                 float oakTriBudget = lod0
-                    ? (bcount >= 80 ? 26000f : bcount >= 40 ? 32000f : 38000f)
-                    : 16000f;
+                    ? (bcount >= 80 ? 26000f : bcount >= 40 ? 32000f : 38000f) + (cellForest ? 8000f : 0f)
+                    : (cellForest ? 20000f : 16000f);
                 float usedOakTris = 0f;
                 // GLSL-style smoothstep thresholds (Unity Mathf.SmoothStep is
                 // an interpolation from..to, not an edge0/edge1 threshold).
@@ -1792,7 +1802,7 @@ namespace KareraSpec
                 }
                 var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x4f1bbcdcu)));
                 int placedTrees = 0, placedBushes = 0;
-                int attemptsMax = fullTarget * 8;
+                int attemptsMax = fullTarget * 10;
                 for (int att = 0; att < attemptsMax && placedTrees < target; att++)
                 {
                     // Fixed random draw order keeps the accepted stream
@@ -1805,7 +1815,19 @@ namespace KareraSpec
                     float stand = SStep(0.30f, 0.62f, FmNoise(x * 0.0024f + 9.0f, z * 0.0024f - 3.0f));
                     float clump = SStep(0.46f, 0.70f, FmNoise(x * 0.0065f + 17.3f, z * 0.0065f - 9.1f));
                     float elevW = 1f - 0.70f * SStep(320f, 560f, h);
-                    float p = Mathf.Clamp((0.16f + 0.50f * stand + 0.60f * clump) * elevW, 0.05f, 0.92f);
+                    float forestW = FullMapForests.WeightAt(x, z);
+                    float p;
+                    if (forestW > 0f)
+                        // Inside a real forest polygon: fill it. Weight comes
+                        // from the OSM kind (wood/forest 1.0, park 0.65,
+                        // scrub 0.55, orchard 0.45, protected 0.35) and the
+                        // elevation fade is softened (montane forest is real).
+                        p = Mathf.Clamp(0.55f + 0.45f * forestW, 0.05f, 1f)
+                            * (1f - 0.35f * SStep(400f, 620f, h));
+                    else
+                        // Open land: light clumpy scatter only, so the map is
+                        // not uniformly wooded and real forests stand out.
+                        p = Mathf.Clamp((0.06f + 0.26f * stand + 0.34f * clump) * elevW, 0.02f, 0.55f);
                     if (rRoll > p) continue;
                     float urbanSkip = bcount >= 5 ? Mathf.Clamp01((bcount - 5f) / 135f) * 0.55f : 0f;
                     if (urbanSkip > 0f && rUrban < urbanSkip) continue;
@@ -1833,6 +1855,7 @@ namespace KareraSpec
                 if (lod0 && _fmmOakBush != null && _fmmOakBush.Size.y > 0.05f)
                 {
                     int btarget = oakKnob <= 0.001f ? 0 : Mathf.Clamp(Mathf.RoundToInt(2.5f * oakKnob), 0, 3);
+                    if (cellForest) btarget = Mathf.Max(btarget, 3);
                     float bushTris = 6000f;
                     int oneBushTris = OakFactory.BushTris();
                     var brng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x4f1bbcd2u)));

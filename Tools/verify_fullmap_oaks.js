@@ -17,6 +17,21 @@ const mdPath = getArg('--md');
 const cfg = {};
 for (const t of JSON.parse(fs.readFileSync(path.join(DATA, 'fullmap_tiles.json'), 'utf8')).tiles) cfg[t.tile] = t;
 
+// ---- real OSM forest cover per tile (fullmap_forests.json) ----
+const forestKm2 = {};
+try {
+  const ff = JSON.parse(fs.readFileSync(path.join(DATA, 'fullmap_forests.json'), 'utf8'));
+  const ringArea = (a) => { let s = 0; const n = a.length / 2; for (let i = 0, j = n - 1; i < n; j = i++) s += a[j * 2] * a[i * 2 + 1] - a[i * 2] * a[j * 2 + 1]; return Math.abs(s) * 0.5; };
+  for (const t of ff.tiles) {
+    let a = 0;
+    for (const p of t.polys) {
+      a += ringArea(p.o);
+      if (p.h && p.hc) { let at = 0; for (const hc of p.hc) { a -= ringArea(p.h.slice(at * 2, (at + hc) * 2)); at += hc; } }
+    }
+    forestKm2[t.tile] = Math.max(0, a) / 1e6;
+  }
+} catch (e) { /* forests optional */ }
+
 // ---- parse terrain heights from fullmap.bytes (24 tiles, KFM1 v2) ----
 const buf = fs.readFileSync(path.join(DATA, 'fullmap.bytes'));
 let off = 12;
@@ -61,16 +76,20 @@ for (const t of names) {
   const knob = c ? c.oaks : undefined;
   const okKnob = typeof knob === 'number' && knob >= 0.15 && knob <= 1.5;
   const target = okKnob ? Math.max(1, Math.min(12, Math.round(8 * knob))) : 0;
+  const forest = forestKm2[t] || 0;
+  // Forest-bearing tiles must be wooded enough: >= 2 km2 needs oaks >= 1.0,
+  // >= 0.5 km2 needs >= 0.8.
+  const okForest = forest < 0.5 || (typeof knob === 'number' && knob >= (forest >= 2 ? 1.0 : 0.8));
   const tr = terrain[t];
-  let ok = okKnob;
+  let ok = okKnob && okForest;
   if (actual) {
     const a = actual[t];
     ok = ok && !!a && a.trees > 0 && a.cells >= Math.ceil(a.place * 0.5);
   }
   if (ok) pass++;
-  rows.push({ t, theme: c ? c.theme : '?', knob, target, min: tr.min, mean: tr.mean, max: tr.max, slope: tr.slope, actual: actual ? actual[t] : null, ok });
+  rows.push({ t, theme: c ? c.theme : '?', knob, target, forest, min: tr.min, mean: tr.mean, max: tr.max, slope: tr.slope, actual: actual ? actual[t] : null, ok });
   const a = actual && actual[t];
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${t} theme=${c ? c.theme : '?'} oaks=${knob} target/cell=${target} elev=${tr.min.toFixed(0)}-${tr.max.toFixed(0)}m slope=${tr.slope.toFixed(1)}deg` +
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${t} theme=${c ? c.theme : '?'} oaks=${knob} target/cell=${target} forest=${forest.toFixed(2)}km2 elev=${tr.min.toFixed(0)}-${tr.max.toFixed(0)}m slope=${tr.slope.toFixed(1)}deg` +
     (a ? ` | placed trees=${a.trees} bushes=${a.bushes} cells=${a.cells}/${a.place}` : ''));
 }
 console.log(`OAKS AUDIT: ${pass === 24 ? 'PASS' : 'FAIL'} (${pass}/24 quadrants)`);
@@ -83,13 +102,13 @@ if (mdPath) {
   lines.push('');
   lines.push('Source assets: `Oak+trees+ZIP.zip` / `oak+tree+files+1.blend`; Blender generated `Models/TreesPack/oak_tree_0..2.fbx` (thick / round / thin oak, 1,750–2,586 tris, bark + alpha-cutout leaf-card submeshes) and `oak_bush.fbx` (2,864 tris after thinning duplicate leaf cards), textures `oak_bark.jpg`, `oak_leaves.png` (RGBA), `oak_leaves_bush.png` (RGBA). One `Karera/Foliage` alpha-cutout material for leaves + one bark material are shared by all variants and merged into the existing `FmTex_*` cell batch (no per-tree GameObjects/colliders).');
   lines.push('');
-  lines.push('Placement is deterministic per cell and biome-aware: per-tile `oaks` density from `fullmap_tiles.json` -> target `clamp(round(10*oaks), 1, 14)` trees/cell (LOD1 = strict prefix first 40%, max 8); grove clumps from 0.0024/0.0065 `FmNoise` masks, elevation fade above 320–560 m, slope <= ~30 deg (`Free` ny >= 0.866), 7.5 m road / 3.0 m water / 2.5 m trail / 4.5–5.5 m building clearance, urban-density skip, per-cell triangle budgets (36k rural / 30k mid / 24k dense, 16k LOD1) and 6k bush budget. All 24 quadrants get oaks; highland/ridge tiles are sparse (0.30–0.55), valley/farmland dense (0.85–1.30), towns moderate (0.45–0.65).');
+  lines.push('Placement is deterministic per cell and follows real land cover: per-tile `oaks` density from `fullmap_tiles.json` -> base target `clamp(round(8*oaks), 1, 12)` trees/cell, multiplied x1.9 (max 22) for cells overlapping real OSM forest polygons from `fullmap_forests.json` (LOD1 = strict prefix first 40%, max 6/8). Inside forest polygons acceptance is `0.55 + 0.45*weight` (wood/forest 1.0, park 0.65, scrub 0.55, orchard 0.45, protected 0.35); open land keeps only a light clumpy scatter. Grove clumps from 0.0024/0.0065 `FmNoise` masks, elevation fade above 320–560 m, slope <= ~30 deg (`Free` ny >= 0.866), 7.5 m road / 3.0 m water / 2.5 m trail / 4.5–5.5 m building clearance, urban-density skip, per-cell triangle budgets (38k rural / 32k mid / 26k dense + 8k in forest, 16k LOD1 / 20k forest) and 6k bush budget. All 24 quadrants get oaks; highland/ridge tiles are sparse (0.30–0.55), valley/farmland dense (0.85–1.30), towns moderate (0.45–0.65), forest dense (1.5).');
   lines.push('');
-  lines.push('| Tile | Theme | oaks | Target trees/cell | Terrain elev min–mean–max (m) | Mean slope (°) | Placed trees | Bushes | Cells with oak | Check |');
-  lines.push('|---|---|---:|---:|---|---:|---:|---:|---:|---|');
+  lines.push('| Tile | Theme | oaks | Target trees/cell | OSM forest (km²) | Terrain elev min–mean–max (m) | Mean slope (°) | Placed trees | Bushes | Cells with oak | Check |');
+  lines.push('|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|');
   for (const r of rows) {
     const a = r.actual;
-    lines.push(`| ${r.t} | ${r.theme} | ${r.knob} | ${r.target} | ${r.min.toFixed(0)}–${r.mean.toFixed(0)}–${r.max.toFixed(0)} | ${r.slope.toFixed(1)} | ${a ? a.trees : '-'} | ${a ? a.bushes : '-'} | ${a ? a.cells + '/' + a.place : '-'} | ${r.ok ? 'PASS' : 'FAIL'} |`);
+    lines.push(`| ${r.t} | ${r.theme} | ${r.knob} | ${r.target} | ${r.forest.toFixed(2)} | ${r.min.toFixed(0)}–${r.mean.toFixed(0)}–${r.max.toFixed(0)} | ${r.slope.toFixed(1)} | ${a ? a.trees : '-'} | ${a ? a.bushes : '-'} | ${a ? a.cells + '/' + a.place : '-'} | ${r.ok ? 'PASS' : 'FAIL'} |`);
   }
   const totTrees = actual ? Object.values(actual).reduce((s, a) => s + a.trees, 0) : 0;
   const totBushes = actual ? Object.values(actual).reduce((s, a) => s + a.bushes, 0) : 0;

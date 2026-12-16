@@ -31,8 +31,9 @@ namespace KareraSpec
             _barkMat = MatUtil.Create(Color.white, 0f, 0.25f);
             _barkMat.name = "OakBark";
             if (tex != null) MatUtil.SetMainTex(_barkMat, tex);
-            if (_barkMat.HasProperty("_Cull")) _barkMat.SetFloat("_Cull", 0f);
-            _barkMat.enableInstancing = true;
+            // Bark is a closed trunk mesh: back faces are never visible, so
+            // cull them (2 = Back). Only the leaf cards need two-sided.
+            if (_barkMat.HasProperty("_Cull")) _barkMat.SetFloat("_Cull", 2f);
             return _barkMat;
         }
 
@@ -62,7 +63,9 @@ namespace KareraSpec
             }
             if (tex != null) MatUtil.SetMainTex(m, tex);
             m.renderQueue = 2450;
-            m.enableInstancing = true;
+            // No enableInstancing: each merged FmTex cell mesh is a single
+            // instance and URP uses the SRP Batcher, so instancing variants
+            // only add shader cost.
             return m;
         }
 
