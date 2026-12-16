@@ -1780,7 +1780,7 @@ namespace KareraSpec
                 int target = lod0 ? fullTarget : Mathf.Min(6, Mathf.CeilToInt(fullTarget * 0.40f));
                 int bcount = d.buildings != null ? d.buildings.Count : 0;
                 float oakTriBudget = lod0
-                    ? (bcount >= 80 ? 24000f : bcount >= 40 ? 30000f : 36000f)
+                    ? (bcount >= 80 ? 26000f : bcount >= 40 ? 32000f : 38000f)
                     : 16000f;
                 float usedOakTris = 0f;
                 // GLSL-style smoothstep thresholds (Unity Mathf.SmoothStep is
