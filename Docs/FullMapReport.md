@@ -170,15 +170,16 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 
 ## Verification
 
-- `VerifyAll.RunRelevant` (FullMap-only; final re-run after the railing /
-  landscape / driving pass): **30/30 pass**
+- `VerifyAll.RunRelevant` (FullMap-only; final re-run after the minimap /
+  interactive-map / city-kit pass): **30/30 pass**
   (RoadGroundAudit fullmap 2, Horizon 4 incl. the far-collar mesh/material,
   Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
   the classic quirino/malico RoadGround tests are retired with those tracks and
   log `SKIP`; the shipping tile sweep `RoadGroundAudit.RunTiles` is
-  **24/24 PASS**, 1,408 cells, **109.8 s** final run (all `OBJGROUND
-  railPost` grounding gates pass after the railing rework).
-- Player build succeeds with 0 compile errors (**170.3 MB**).
+  **24/24 PASS**, 1,408 cells, **103.6 s** final run (all `OBJGROUND
+  railPost` grounding gates pass), with **TILEAUDIT CITYKIT cells=386
+  quadrants=24/24** confirming the modular pavement plazas reach every tile.
+- Player build succeeds with 0 compile errors (**171.0 MB**).
 - Live player checks on Intel UHD: **60 FPS** once the spawn stream settles
   (28 FPS briefly during the initial 23-cell preload), with the 4.2 km
   sightline ring (LOD0–LOD3), local road-network minimap, merged vegetation and
@@ -304,3 +305,57 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 - Known residual: a small local terrain/skirt poke remains at one near-level
   junction just ahead of the southern start grid (converter grade/bench
   source residual; road centreline alignment is unaffected).
+
+## Minimap road classes, interactive landscape map, city-builder kit (2026-12-17)
+
+### Colour-coded road classes (HUD minimap + full map)
+- `FullMapMapStyle` classifies each road triangle's width (runtime triangles
+  are `SmoothFmRoadMesh` 1→4 subdivided, so shortest edge × 2 recovers the
+  converter width) into four classes, used consistently by the local HUD
+  minimap, the full-map overview, the tile overview and the legend:
+  - **4-lane main road** (≥9.0 m, trunk/highways): amber `#FFB440`, widest.
+  - **2-lane + bike lane** (6.0–9.0 m, primary/secondary/tertiary): teal `#40D4BE`.
+  - **2-lane road** (4.5–6.0 m, residential/unclassified/local): sky blue `#7CB4FF`.
+  - **1-lane road** (<4.5 m, service/access): warm sand `#B4AC9A`.
+- Overview road masks are dilated per class (7/5/3/3 px at 1536²) so major
+  roads read heavier than local lanes; route spine is hot pink `#FF4E7C`
+  with dark casing and white start/finish discs; faint 4×6 tile grid and
+  A1..F4 labels help map the teleport grid; parks, water, trails, buildings
+  tuned to a dark slate baseline.
+- `node Tools/verify_fullmap_road_classes.js` audits all 24 quadrants from
+  `fullmap_road_widths.json` + `fullmap.bytes`: 24/24 quadrants have road
+  triangles (min F4 810), 83,420 runtime-classified triangles
+  (4-lane 1,178 · 2+bike 19,361 · 2-lane 58,199 · 1-lane 4,682; 96 odd
+  junction/fan triangles flagged informational, 0 invalid), **PASS**.
+  The full 24-tile sweep confirms the city-kit plazas cover all quadrants
+  (`TILEAUDIT CITYKIT cells=386 quadrants=24/24`).
+
+### Interactive landscape full map (`M`)
+- The `M` overlay is now a **1220×760 landscape viewport** (clipped with
+  `RectMask2D`) showing the overview cropped to the exact 20.8 × 28.2 km
+  world rectangle (no empty side bands). Default zoom is **2.31×** (fills
+  the width, centered on the player) so the map opens zoomed in and can be
+  panned through the world; zoom out to 1.00× (FIT) shows the whole map.
+- Controls: drag to pan (both axes, clamped to map edges), mouse wheel to
+  zoom around the cursor (1.0×–4.5×), on-screen `− / + / FIT / CAR` buttons,
+  live zoom pill and hint bar. Tile teleport grid remains on the right; a
+  tile click teleports, snaps the car/camera and focuses the map on the car.
+- `FullMapPanZoom` forwards pointer drag/scroll to the UI; panned labels and
+  player/bot markers stay attached to map coordinates. Measured 60 FPS in
+  player with the overview built in ~275 ms (once, cached).
+
+### Modular city-builder kit (all 24 quadrants)
+- Imported three pavement pieces extracted from the attached
+  `modular-kit-city-builder-starter-kit` FBX (two 5.7 m square paving slabs
+  and one 8×17 m plaza patch; 2/2/6 tris; original kit atlas downscaled
+  4096→1024 JPEG, `citykit_pavement.jpg`) into `Resources/Models/CityKit/`
+  via `CityKitFactory`. The kit is a modular road/pavement/arch-bridge kit;
+  it is used as town **plaza pavement** rather than replacing the real OSM
+  road ribbons (road geometry/accuracy untouched).
+- `FullMapDressing` places a deterministic 2×2 cluster (11.4 m square) of
+  textured kit slabs in LOD0 cells across all quadrants, weighted by
+  `houses` + town/farmland themes; every vertex is conformed to the terrain
+  grid (+7 cm) and the candidate is rejected unless the centre and outer
+  corners clear roads (≥4.8–8.5 m), water, trails and buildings. Plazas join
+  the cell's `FmTex_*` textured batch (one extra submesh only in cells that
+  receive a plaza); no new GameObjects or colliders.

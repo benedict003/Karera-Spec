@@ -1167,6 +1167,23 @@ namespace KareraSpec
             return h00 + (h01 - h00) * tz + (h11 - h01) * tx;
         }
 
+        // Unique cells where a modular city-kit pavement plaza was emitted
+        // (diagnostics for the all-quadrant coverage check).
+        readonly HashSet<int> _fmCityKitCells = new HashSet<int>();
+        public void FullMapCityKitCoverage(out int cells, out int quadrants)
+        {
+            cells = _fmCityKitCells.Count;
+            var q = new HashSet<string>();
+            foreach (int id in _fmCityKitCells)
+            {
+                int ci = id % FM_COLS, cz = id / FM_COLS;
+                float cx = FM_MIN_X + (ci + 0.5f) * FM_CELL;
+                float czw = FM_MIN_Z + (cz + 0.5f) * FM_CELL;
+                q.Add(FmTileNameAt(cx, czw));
+            }
+            quadrants = q.Count;
+        }
+
         // ------------------------------------------------------------------
         // Streaming / LOD cells
         // ------------------------------------------------------------------
@@ -2499,50 +2516,97 @@ namespace KareraSpec
         public void PaintFullMapMinimap(Color32[] px, int size, float centerX, float centerZ, float spanM)
         {
             if (px == null || size < 8) return;
-            var bg = new Color32(11, 16, 20, 255);
+            var bg = FullMapMapStyle.Background;
             for (int i = 0; i < px.Length; i++) px[i] = bg;
             if (!_fmDataLoaded || _fmCellData == null) return;
             float x0 = centerX - spanM * 0.5f, z0 = centerZ - spanM * 0.5f;
             float scale = (size - 1) / Mathf.Max(spanM, 1f);
             float x1 = x0 + spanM, z1 = z0 + spanM;
 
-            // Content within the local window: parks -> water -> trails -> buildings -> roads.
+            // Land cover: parks -> water -> trails -> buildings.
             for (int ci = 0; ci < _fmCellData.Length; ci++)
             {
                 var d = _fmCellData[ci];
                 if (d.x1 < x0 || d.x0 > x1 || d.z1 < z0 || d.z0 > z1) continue;
-                if (d.parks.Count > 0) FmPaintTris(d.parks, new Color32(27, 47, 29, 255), px, size, x0, z0, scale);
-                if (d.water.Count > 0) FmPaintTris(d.water, new Color32(30, 66, 90, 255), px, size, x0, z0, scale);
-                if (d.trails.Count > 0) FmPaintTris(d.trails, new Color32(86, 68, 46, 255), px, size, x0, z0, scale);
+                if (d.parks.Count > 0) FmPaintTris(d.parks, FullMapMapStyle.Park, px, size, x0, z0, scale);
+                if (d.water.Count > 0) FmPaintTris(d.water, FullMapMapStyle.Water, px, size, x0, z0, scale);
+                if (d.trails.Count > 0) FmPaintTris(d.trails, FullMapMapStyle.Trail, px, size, x0, z0, scale);
                 if (d.buildings.Count > 0) FmPaintBuildings(d.buildings, px, size, x0, z0, scale);
-                if (d.roadTop.Count > 0) FmPaintTris(d.roadTop, new Color32(202, 206, 204, 255), px, size, x0, z0, scale);
             }
-            // Route spine highlight (accent) + start disc.
+            // Roads by class, thin -> thick so main roads stay readable on top.
+            for (int k = 0; k < 4; k++)
+            {
+                var col = FullMapMapStyle.RoadColors[k];
+                var kind = (FullMapRoadKind)k;
+                for (int ci = 0; ci < _fmCellData.Length; ci++)
+                {
+                    var d = _fmCellData[ci];
+                    if (d.x1 < x0 || d.x0 > x1 || d.z1 < z0 || d.z0 > z1) continue;
+                    if (d.roadTop.Count > 0)
+                        FmPaintRoadTrisByKind(d.roadTop, kind, col, px, size, x0, z0, scale);
+                }
+            }
+            // Route spine: dark casing first, then bright route colour.
             if (Profile != null && Profile.Points != null)
             {
                 var pts = Profile.Points;
-                var accent = new Color32(255, 90, 60, 255);
-                float rad = 1.7f;
-                for (int i = 0; i < pts.Length; i += 2)
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    float pxa = (pts[i].x - x0) * scale, pya = (pts[i].z - z0) * scale;
-                    if (pxa < -4 || pya < -4 || pxa > size + 4 || pya > size + 4) continue;
-                    int ix = Mathf.RoundToInt(pxa), iy = Mathf.RoundToInt(pya);
-                    int r = Mathf.CeilToInt(rad);
-                    for (int dy = -r; dy <= r; dy++)
+                    float rad = pass == 0 ? 2.8f : 1.6f;
+                    var col = pass == 0 ? FullMapMapStyle.RouteCasing : FullMapMapStyle.Route;
+                    for (int i = 0; i < pts.Length; i += 2)
                     {
-                        int yy = iy + dy; if (yy < 0 || yy >= size) continue;
-                        for (int dx = -r; dx <= r; dx++)
-                        {
-                            int xx = ix + dx; if (xx < 0 || xx >= size) continue;
-                            if (dx * dx + dy * dy <= rad * rad) px[yy * size + xx] = accent;
-                        }
+                        float pxa = (pts[i].x - x0) * scale, pya = (pts[i].z - z0) * scale;
+                        if (pxa < -4 || pya < -4 || pxa > size + 4 || pya > size + 4) continue;
+                        FmPaintDisc(px, size, Mathf.RoundToInt(pxa), Mathf.RoundToInt(pya), rad, col);
                     }
                 }
-                // start marker
                 int sx = Mathf.RoundToInt((pts[0].x - x0) * scale), sy = Mathf.RoundToInt((pts[0].z - z0) * scale);
-                FmPaintDisc(px, size, sx, sy, 5f, new Color32(255, 255, 255, 255));
-                FmPaintDisc(px, size, sx, sy, 3.2f, accent);
+                FmPaintDisc(px, size, sx, sy, 5.2f, FullMapMapStyle.Start);
+                FmPaintDisc(px, size, sx, sy, 3.2f, FullMapMapStyle.Route);
+                if (pts.Length > 1)
+                {
+                    int ex = Mathf.RoundToInt((pts[pts.Length - 1].x - x0) * scale);
+                    int ey = Mathf.RoundToInt((pts[pts.Length - 1].z - z0) * scale);
+                    FmPaintDisc(px, size, ex, ey, 4.2f, FullMapMapStyle.Start);
+                    FmPaintDisc(px, size, ex, ey, 2.4f, FullMapMapStyle.RouteCasing);
+                }
+            }
+        }
+
+        static void FmPaintRoadTrisByKind(List<float> src, FullMapRoadKind kind, Color32 col,
+            Color32[] px, int size, float x0, float z0, float scale)
+        {
+            int n = src.Count;
+            for (int i = 0; i + 8 < n; i += 9)
+            {
+                float axw = src[i], azw = src[i + 2], bxw = src[i + 3], bzw = src[i + 5], cxw = src[i + 6], czw = src[i + 8];
+                float w = FullMapMapStyle.TriangleWidth(axw, azw, bxw, bzw, cxw, czw);
+                if (FullMapMapStyle.KindOfWidth(w) != kind) continue;
+                float ax = (axw - x0) * scale, ay = (azw - z0) * scale;
+                float bx = (bxw - x0) * scale, by = (bzw - z0) * scale;
+                float cx = (cxw - x0) * scale, cy = (czw - z0) * scale;
+                float minx = Mathf.Min(ax, Mathf.Min(bx, cx)), maxx = Mathf.Max(ax, Mathf.Max(bx, cx));
+                float miny = Mathf.Min(ay, Mathf.Min(by, cy)), maxy = Mathf.Max(ay, Mathf.Max(by, cy));
+                if (maxx < 0 || maxy < 0 || minx > size - 1 || miny > size - 1) continue;
+                int ix0 = Mathf.Max(0, Mathf.FloorToInt(minx)), ix1 = Mathf.Min(size - 1, Mathf.CeilToInt(maxx));
+                int iy0 = Mathf.Max(0, Mathf.FloorToInt(miny)), iy1 = Mathf.Min(size - 1, Mathf.CeilToInt(maxy));
+                float area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+                if (Mathf.Abs(area) < 1e-5f) continue;
+                float invA = 1f / area;
+                for (int y = iy0; y <= iy1; y++)
+                {
+                    float pyc = y + 0.5f;
+                    int row = y * size;
+                    for (int x = ix0; x <= ix1; x++)
+                    {
+                        float pxc = x + 0.5f;
+                        float w0 = ((bx - pxc) * (cy - pyc) - (cx - pxc) * (by - pyc)) * invA;
+                        float w1 = ((cx - pxc) * (ay - pyc) - (ax - pxc) * (cy - pyc)) * invA;
+                        float w2 = 1f - w0 - w1;
+                        if (w0 >= -0.02f && w1 >= -0.02f && w2 >= -0.02f) px[row + x] = col;
+                    }
+                }
             }
         }
 
@@ -2561,15 +2625,15 @@ namespace KareraSpec
             minZ = (FM_MIN_Z + FM_MAX_Z) * 0.5f - spanM * 0.5f;
             if (px == null || size < 64 || px.Length < size * size) return false;
             int n2 = size * size;
-            var bg = new Color32(14, 19, 17, 255);
+            var bg = FullMapMapStyle.Background;
             for (int i = 0; i < n2; i++) px[i] = bg;
             if (!_fmDataLoaded || _fmCellData == null || _fmTiles == null) return false;
             float scale = (size - 1) / spanM;
 
             // Broad land cover first; parks/water polygons stay readable at
             // the full-map texel size (~18 m).
-            var park = new Color32(27, 43, 30, 255);
-            var water = new Color32(26, 52, 70, 255);
+            var park = FullMapMapStyle.Park;
+            var water = FullMapMapStyle.Water;
             for (int ci = 0; ci < _fmCellData.Length; ci++)
             {
                 var d = _fmCellData[ci];
@@ -2578,10 +2642,21 @@ namespace KareraSpec
                 if (d.water.Count > 0) FmPaintTris(d.water, water, px, size, minX, minZ, scale);
             }
 
-            // Roads: triangle edges -> mask -> 2 px dilation (36 m). This
-            // keeps every OSM road continuous at world scale, including the
-            // one-lane barangay roads, instead of painting a dot soup.
-            var roadMask = new bool[n2];
+            // Faint 4 x 6 tile grid under the roads so the A1..F4 teleport
+            // buttons map directly to regions on the overview.
+            float[] gridX = { FM_MIN_X, -5200f, 0f, 5200f, FM_MAX_X };
+            float[] gridZ = { FM_MIN_Z, -13000f, -7800f, -2600f, 2600f, 7800f, FM_MAX_Z };
+            var gridCol = FullMapMapStyle.GridLine;
+            for (int gi = 0; gi < gridX.Length; gi++)
+                FmBlendLineV(px, size, gridX[gi], minX, scale, gridCol, gi == 0 || gi == gridX.Length - 1 ? 0.26f : 0.15f);
+            for (int gi = 0; gi < gridZ.Length; gi++)
+                FmBlendLineH(px, size, gridZ[gi], minZ, scale, gridCol, gi == 0 || gi == gridZ.Length - 1 ? 0.26f : 0.15f);
+
+            // Roads: classify each triangle by its cross-section width, build
+            // one edge mask per class, then dilate thin -> thick so the four
+            // road types are distinct in colour and visual weight.
+            var masks = new bool[4][];
+            for (int k = 0; k < 4; k++) masks[k] = new bool[n2];
             for (int ci = 0; ci < _fmCellData.Length; ci++)
             {
                 var d = _fmCellData[ci];
@@ -2589,38 +2664,83 @@ namespace KareraSpec
                 var src = d.roadTop;
                 for (int i = 0; i + 8 < src.Count; i += 9)
                 {
-                    float ax = (src[i] - minX) * scale, ay = (src[i + 2] - minZ) * scale;
-                    float bx = (src[i + 3] - minX) * scale, by = (src[i + 5] - minZ) * scale;
-                    float cx = (src[i + 6] - minX) * scale, cy = (src[i + 8] - minZ) * scale;
-                    FmMaskLine(roadMask, size, ax, ay, bx, by);
-                    FmMaskLine(roadMask, size, bx, by, cx, cy);
-                    FmMaskLine(roadMask, size, cx, cy, ax, ay);
+                    float axw = src[i], azw = src[i + 2], bxw = src[i + 3], bzw = src[i + 5], cxw = src[i + 6], czw = src[i + 8];
+                    float w = FullMapMapStyle.TriangleWidth(axw, azw, bxw, bzw, cxw, czw);
+                    int kind = (int)FullMapMapStyle.KindOfWidth(w);
+                    var mask = masks[kind];
+                    float ax = (axw - minX) * scale, ay = (azw - minZ) * scale;
+                    float bx = (bxw - minX) * scale, by = (bzw - minZ) * scale;
+                    float cx = (cxw - minX) * scale, cy = (czw - minZ) * scale;
+                    FmMaskLine(mask, size, ax, ay, bx, by);
+                    FmMaskLine(mask, size, bx, by, cx, cy);
+                    FmMaskLine(mask, size, cx, cy, ax, ay);
                 }
             }
             var tmp = new bool[n2];
-            FmDilateMask(roadMask, tmp, size, 1, true);
-            FmDilateMask(tmp, roadMask, size, 1, false);
-            var road = new Color32(203, 208, 206, 255);
-            for (int i = 0; i < n2; i++) if (roadMask[i]) px[i] = road;
+            int[] dilate = { 1, 1, 2, 3 }; // local 1/2-lane 3px, 2-lane+bike 5px, 4-lane main 7px
+            for (int k = 0; k < 4; k++)
+            {
+                var mask = masks[k];
+                int r = dilate[k];
+                if (r > 0)
+                {
+                    FmDilateMask(mask, tmp, size, r, true);
+                    FmDilateMask(tmp, mask, size, r, false);
+                }
+                var col = FullMapMapStyle.RoadColors[k];
+                for (int i = 0; i < n2; i++) if (mask[i]) px[i] = col;
+            }
 
-            // Route spine accent and start disc on top.
+            // Route spine: dark casing then bright route colour; start/finish discs.
             if (Profile != null && Profile.Points != null && Profile.Points.Length > 1)
             {
                 var pts = Profile.Points;
-                var accent = new Color32(255, 104, 46, 255);
-                for (int i = 0; i < pts.Length; i += 2)
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    int ix = Mathf.RoundToInt((pts[i].x - minX) * scale);
-                    int iy = Mathf.RoundToInt((pts[i].z - minZ) * scale);
-                    if (ix < 0 || iy < 0 || ix >= size || iy >= size) continue;
-                    FmPaintDisc(px, size, ix, iy, 1.6f, accent);
+                    float rad = pass == 0 ? 2.8f : 1.65f;
+                    var col = pass == 0 ? FullMapMapStyle.RouteCasing : FullMapMapStyle.Route;
+                    for (int i = 0; i < pts.Length; i += 2)
+                    {
+                        int ix = Mathf.RoundToInt((pts[i].x - minX) * scale);
+                        int iy = Mathf.RoundToInt((pts[i].z - minZ) * scale);
+                        if (ix < -4 || iy < -4 || ix > size + 4 || iy > size + 4) continue;
+                        FmPaintDisc(px, size, ix, iy, rad, col);
+                    }
                 }
                 int sxp = Mathf.RoundToInt((pts[0].x - minX) * scale);
                 int syp = Mathf.RoundToInt((pts[0].z - minZ) * scale);
-                FmPaintDisc(px, size, sxp, syp, 5f, new Color32(255, 255, 255, 255));
-                FmPaintDisc(px, size, sxp, syp, 3f, accent);
+                FmPaintDisc(px, size, sxp, syp, 5.2f, FullMapMapStyle.Start);
+                FmPaintDisc(px, size, sxp, syp, 3.1f, FullMapMapStyle.Route);
+                int ex = Mathf.RoundToInt((pts[pts.Length - 1].x - minX) * scale);
+                int ey = Mathf.RoundToInt((pts[pts.Length - 1].z - minZ) * scale);
+                FmPaintDisc(px, size, ex, ey, 4.4f, FullMapMapStyle.Start);
+                FmPaintDisc(px, size, ex, ey, 2.5f, FullMapMapStyle.RouteCasing);
             }
             return true;
+        }
+
+        static void FmBlendPixel(Color32[] px, int idx, Color32 c, float a)
+        {
+            var p = px[idx];
+            px[idx] = new Color32(
+                (byte)Mathf.RoundToInt(p.r + (c.r - p.r) * a),
+                (byte)Mathf.RoundToInt(p.g + (c.g - p.g) * a),
+                (byte)Mathf.RoundToInt(p.b + (c.b - p.b) * a), 255);
+        }
+
+        static void FmBlendLineV(Color32[] px, int size, float wx, float minX, float scale, Color32 col, float a)
+        {
+            int ix = Mathf.RoundToInt((wx - minX) * scale);
+            if (ix < 0 || ix >= size) return;
+            for (int y = 0; y < size; y++) FmBlendPixel(px, y * size + ix, col, a);
+        }
+
+        static void FmBlendLineH(Color32[] px, int size, float wz, float minZ, float scale, Color32 col, float a)
+        {
+            int iy = Mathf.RoundToInt((wz - minZ) * scale);
+            if (iy < 0 || iy >= size) return;
+            int row = iy * size;
+            for (int x = 0; x < size; x++) FmBlendPixel(px, row + x, col, a);
         }
 
         static void FmMaskLine(bool[] mask, int size, float x0, float y0, float x1, float y1)

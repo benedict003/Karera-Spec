@@ -716,6 +716,8 @@ namespace KareraSpec.Editor
                     acc.ExpectedCells = expected;
                     ReportTile(tile, acc);
                 }
+                tb.FullMapCityKitCoverage(out int ckCells, out int ckTiles);
+                Debug.Log($"TILEAUDIT CITYKIT cells={ckCells} quadrants={ckTiles}/24 (modular pavement plazas, road-cleared)");
                 Debug.Log($"TILEAUDIT SUMMARY label={label} foci={foci.Count} cellsAudited={auditedCells.Count} elapsedMs={swAll.ElapsedMilliseconds}");
             }
             finally { Object.DestroyImmediate(go); }

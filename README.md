@@ -21,7 +21,7 @@ browse/buy/upgrade/paint cars on the podium.
 `W` throttle · `S` front brake (hold at standstill = reverse) · `Space`/`H` handbrake (rear tyres lock & slide) ·
 `A/D` steer · `Shift` nitro · `H` handbrake · `E/Q` manual gear shifts ·
 `T` auto/manual gears · `B` ABS · `C` TCS · `V` stability ·
-`R` restart race · `F` reset to track centre · `Esc`/`P` pause · `M` full map + tile teleport · `N` mute
+`R` restart race · `F` reset to track centre · `Esc`/`P` pause · `M` full map (drag pan / wheel zoom / tile teleport) · `N` mute
 
 ## Folder map
 

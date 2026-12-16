@@ -99,15 +99,29 @@ namespace KareraSpec
         // bot markers update per frame.
         GameObject _fullMapOverlay;
         Transform _canvasRoot;
-        RectTransform _fullMapMapRect, _fullMapDots;
+        RectTransform _fullMapViewport, _fullMapMapRect, _fullMapDots, _fullMapTileLabels;
         RawImage _fullMapRaw;
         Texture2D _fullMapTex;
         Color32[] _fullMapPx;
         readonly List<RectTransform> _fullMapDotList = new List<RectTransform>();
+        readonly RectTransform[] _fullMapTileLabelRects = new RectTransform[24];
+        Text _fullMapZoomLabel;
         float _fullMapMinX, _fullMapMinZ, _fullMapSpanM;
         bool _fullMapOpen;
-        const int FullMapOverlayTexSize = 1536; // whole map: roads ~0.3 px, dilated to 2 px
-        const float FullMapOverlayPx = 940f;
+        const int FullMapOverlayTexSize = 1536; // whole map: 1 px ≈ 19 m at world scale
+        // Interactive landscape map viewport: the overview is cropped to the
+        // exact 20.8 x 28.2 km world rectangle. Zoom 1 = whole map fits the
+        // viewport height; default ~2.3× fills the width so the player can pan
+        // through the map (drag / wheel / FIT / CAR buttons).
+        const float FullMapViewportW = 1220f;
+        const float FullMapViewportH = 760f;
+        const float FullMapBaseH = FullMapViewportH;
+        const float FullMapBaseW = FullMapViewportH * (20800f / 28234.96f);
+        const float FullMapDefaultZoom = FullMapViewportW / FullMapBaseW * 1.06f;
+        const float FullMapMinZoom = 1f;
+        const float FullMapMaxZoom = 4.5f;
+        float _fmZoom = FullMapDefaultZoom;
+        float _fmPanX, _fmPanY;
         float _notifyUntil;
         float _resetConfirmUntil;
         float _mapMinX, _mapMaxX, _mapMinZ, _mapMaxZ;
@@ -1478,11 +1492,14 @@ namespace KareraSpec
                 }
                 _fullMapOverlay.SetActive(true);
                 _fullMapOpen = true;
+                ResetFullMapView();
                 UpdateFullMapDots();
             }
             else if (_fullMapOverlay != null) _fullMapOverlay.SetActive(false);
             _fullMapOpen = open;
         }
+
+        static readonly Vector2 TC = new Vector2(0.5f, 1f);
 
         void BuildFullMapOverlay()
         {
@@ -1493,46 +1510,67 @@ namespace KareraSpec
                 return;
             }
             var root = Fill(parent, "FullMapOverlay", Vector2.zero, Vector2.zero,
-                new Color(0.012f, 0.016f, 0.022f, 0.88f)).gameObject;
+                new Color(0.012f, 0.016f, 0.022f, 0.90f)).gameObject;
             _fullMapOverlay = root;
             var bgi = root.GetComponent<Image>();
-            if (bgi != null) bgi.raycastTarget = false;
+            if (bgi != null) bgi.raycastTarget = true;
 
-            float panelW = FullMapOverlayPx + 48f;
-            float panelH = FullMapOverlayPx + 120f;
-            var panel = At(root.transform, "FullMapPanel", C, C, Vector2.zero, new Vector2(panelW, panelH),
-                new Color(0.055f, 0.038f, 0.022f, 0.98f));
+            const float panelW = 1260f, panelH = 990f;
+            var panel = At(root.transform, "FullMapPanel", C, C, new Vector2(-165f, 0f), new Vector2(panelW, panelH),
+                new Color(0.045f, 0.052f, 0.065f, 0.98f));
             var pimg = panel.GetComponent<Image>();
-            if (pimg != null) pimg.raycastTarget = false;
+            if (pimg != null) pimg.raycastTarget = true;
 
-            TxtAt(panel, "QUIRINO · FULL MAP", 30, TextAnchor.MiddleLeft, Accent, TL,
-                new Vector2(22, -16), new Vector2(660, 40), true);
-            float km = Manager != null ? Manager.RouteLengthM / 1000f : 0f;
-            TxtAt(panel, km > 0.1f ? $"{km:0.0} km OSM route · 24 tiles · north up" : "24 tiles · north up",
-                17, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(24, -54), new Vector2(660, 26));
-            TxtAt(panel, "M · CLOSE MAP", 17, TextAnchor.MiddleRight, TxtDim, TR,
-                new Vector2(-22, -30), new Vector2(300, 26), true);
+            TxtAt(panel, "QUIRINO · FULL MAP", 28, TextAnchor.MiddleLeft, Accent, TL,
+                new Vector2(24, -12), new Vector2(620, 36), true);
+            TxtAt(panel, "20.8 × 28.2 km · 24 tiles · north up · drag to pan · scroll to zoom",
+                14, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(26, -46), new Vector2(860, 22));
+            TxtAt(panel, "M · CLOSE MAP", 16, TextAnchor.MiddleRight, Txt, TR,
+                new Vector2(-22, -26), new Vector2(220, 26), true);
 
-            // Thin accent frame behind the map.
-            var frame = At(panel, "MapFrame", BC, BC, new Vector2(0f, 16f),
-                new Vector2(FullMapOverlayPx + 6f, FullMapOverlayPx + 6f),
+            // Landscape map viewport with clip mask + pan/zoom interaction.
+            var frame = At(panel, "MapFrame", TC, TC, new Vector2(0f, -78f),
+                new Vector2(FullMapViewportW + 6f, FullMapViewportH + 6f),
                 new Color(1f, 0.55f, 0.12f, 0.35f));
             var fimg = frame.GetComponent<Image>();
             if (fimg != null) fimg.raycastTarget = false;
 
-            _fullMapMapRect = At(panel, "Map", BC, BC, new Vector2(0f, 19f),
-                new Vector2(FullMapOverlayPx, FullMapOverlayPx));
+            _fullMapViewport = At(panel, "MapViewport", TC, TC, new Vector2(0f, -78f),
+                new Vector2(FullMapViewportW, FullMapViewportH));
+            var vimg = _fullMapViewport.gameObject.AddComponent<Image>();
+            vimg.color = new Color(0.028f, 0.036f, 0.045f, 1f);
+            vimg.raycastTarget = true;
+            _fullMapViewport.gameObject.AddComponent<RectMask2D>();
+            var pz = _fullMapViewport.gameObject.AddComponent<FullMapPanZoom>();
+            pz.ui = this; pz.viewport = _fullMapViewport;
+
+            _fullMapMapRect = At(_fullMapViewport, "Map", C, C, Vector2.zero,
+                new Vector2(FullMapBaseW, FullMapBaseH));
             _fullMapRaw = _fullMapMapRect.gameObject.AddComponent<RawImage>();
             _fullMapRaw.raycastTarget = false;
             _fullMapRaw.color = Color.white;
 
+            // Subtle A1..F4 tile labels (move/pan with the map).
+            _fullMapTileLabels = At(_fullMapMapRect, "TileLabels", C, C, Vector2.zero,
+                new Vector2(FullMapBaseW, FullMapBaseH));
+            for (int r = 0; r < 6; r++)
+            {
+                for (int c = 0; c < 4; c++)
+                {
+                    string tid = ((char)('A' + r)).ToString() + (c + 1);
+                    var lt = TxtAt(_fullMapTileLabels, tid, 12, TextAnchor.MiddleCenter,
+                        new Color(0.82f, 0.90f, 0.96f, 0.44f), C, Vector2.zero, new Vector2(40f, 18f), true);
+                    _fullMapTileLabelRects[r * 4 + c] = lt.rectTransform;
+                }
+            }
+
             _fullMapDots = At(_fullMapMapRect, "Dots", C, C, Vector2.zero,
-                new Vector2(FullMapOverlayPx, FullMapOverlayPx));
+                new Vector2(FullMapBaseW, FullMapBaseH));
             // Dark under-arrow so the white marker stays readable on the
-            // dense white street grids in town.
+            // dense street grids in town.
             var you = At(_fullMapDots, "You", C, C, Vector2.zero, new Vector2(22f, 22f));
             var shadow = At(you, "Shadow", C, C, Vector2.zero, new Vector2(22f, 22f),
-                new Color(0.02f, 0.025f, 0.03f, 0.92f));
+                new Color(0.02f, 0.025f, 0.03f, 0.94f));
             var simg = shadow.gameObject.GetComponent<Image>();
             if (simg != null) { simg.sprite = MinimapArrowSprite(); simg.raycastTarget = false; }
             var arrow = At(you, "Arrow", C, C, Vector2.zero, new Vector2(15f, 15f));
@@ -1549,6 +1587,50 @@ namespace KareraSpec
                 if (dimg != null) dimg.raycastTarget = false;
                 _fullMapDotList.Add(dot);
             }
+
+            // Zoom / pan controls over the viewport (outside the clip mask).
+            var controls = At(panel, "MapControls", TC, TC, new Vector2(0f, -78f),
+                new Vector2(FullMapViewportW, FullMapViewportH));
+            var ctrlCol = new Color(0.05f, 0.065f, 0.085f, 0.94f);
+            CardButton(controls, "−", () => ZoomFullMapBy(1f / 1.22f), TR, TR,
+                new Vector2(-12f, -12f), new Vector2(42f, 36f), ctrlCol, 20);
+            CardButton(controls, "+", () => ZoomFullMapBy(1.22f), TR, TR,
+                new Vector2(-60f, -12f), new Vector2(42f, 36f), ctrlCol, 20);
+            CardButton(controls, "FIT", FitFullMapWhole, TR, TR,
+                new Vector2(-108f, -12f), new Vector2(64f, 36f), ctrlCol, 13);
+            CardButton(controls, "CAR", FocusFullMapOnPlayer, TR, TR,
+                new Vector2(-178f, -12f), new Vector2(64f, 36f), ctrlCol, 13);
+            var zpill = At(controls, "ZoomPill", TR, TR, new Vector2(-248f, -12f), new Vector2(86f, 36f), ctrlCol);
+            var zimg = zpill.GetComponent<Image>();
+            if (zimg != null) zimg.raycastTarget = false;
+            _fullMapZoomLabel = TxtAt(zpill, "1.00×", 13, TextAnchor.MiddleCenter, Txt, C,
+                Vector2.zero, new Vector2(86f, 36f), true);
+            var hintBg = At(controls, "HintBg", BL, BL, new Vector2(8f, 6f), new Vector2(474f, 30f),
+                new Color(0.03f, 0.04f, 0.055f, 0.82f));
+            var himg = hintBg.GetComponent<Image>();
+            if (himg != null) himg.raycastTarget = false;
+            var hint = TxtAt(hintBg, "DRAG TO PAN  ·  SCROLL TO ZOOM  ·  CLICK TILE TO TELEPORT",
+                11, TextAnchor.MiddleLeft, new Color(1f, 1f, 1f, 0.78f), TL,
+                new Vector2(12f, 5f), new Vector2(450f, 20f), true);
+            hint.raycastTarget = false;
+
+            // Legend below the map.
+            void Legend(int idx, Color32 sw, string title, string sub)
+            {
+                float x = 28f + idx * 238f;
+                var swatch = At(panel, "LegendSw" + idx, TL, TL, new Vector2(x, -856f), new Vector2(26f, 12f), sw);
+                var si = swatch.GetComponent<Image>();
+                if (si != null) si.raycastTarget = false;
+                TxtAt(panel, title, 13, TextAnchor.MiddleLeft, Txt, TL, new Vector2(x + 34f, -848f), new Vector2(198f, 20f), true);
+                TxtAt(panel, sub, 11, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(x + 34f, -868f), new Vector2(198f, 18f));
+            }
+            Legend(0, FullMapMapStyle.RoadFourLane, "4-LANE MAIN ROAD", "trunk · main highway");
+            Legend(1, FullMapMapStyle.RoadTwoLaneBike, "2-LANE + BIKE LANE", "secondary · tertiary");
+            Legend(2, FullMapMapStyle.RoadTwoLane, "2-LANE ROAD", "residential · local");
+            Legend(3, FullMapMapStyle.RoadLane1, "1-LANE ROAD", "service · access");
+            Legend(4, FullMapMapStyle.Route, "ROUTE", "47.2 km road trip");
+            TxtAt(panel, "F is the short southern row · race/lap progress is preserved when teleporting",
+                12, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(28f, -902f), new Vector2(900f, 20f));
 
             // Tile teleport panel (right of the map): 4 x 6 grid A1..F4,
             // north-up so the buttons match the overview orientation.
@@ -1568,7 +1650,8 @@ namespace KareraSpec
                     string tid = ((char)('A' + r)).ToString() + (c + 1);
                     var tb = CardButton(tp, tid, () =>
                     {
-                        if (Manager != null) Manager.TeleportToTile(tid);
+                        if (Manager != null && Manager.TeleportToTile(tid))
+                            FocusFullMapOnPlayer();
                         UpdateFullMapDots();
                     }, TL, TL, new Vector2(16 + c * 71f, -(100 + r * 54f)),
                         new Vector2(63f, 46f), FullMapTileIdle, 16);
@@ -1579,6 +1662,123 @@ namespace KareraSpec
                 11, TextAnchor.UpperLeft, TxtDim, TL, new Vector2(16, -436), new Vector2(278, 64));
 
             _fullMapOverlay.SetActive(false);
+        }
+
+        // ---------- full-map pan / zoom ----------
+
+        public void FullMapPan(Vector2 delta)
+        {
+            if (!_fullMapOpen || _fullMapMapRect == null) return;
+            _fmPanX += delta.x;
+            _fmPanY += delta.y;
+            ApplyFullMapView();
+        }
+
+        public void FullMapZoomAt(float scroll, Vector2 relToCenter)
+        {
+            if (!_fullMapOpen || _fullMapMapRect == null) return;
+            float old = _fmZoom;
+            float neu = Mathf.Clamp(old * Mathf.Pow(1.18f, scroll), FullMapMinZoom, FullMapMaxZoom);
+            if (Mathf.Abs(neu - old) < 0.0001f) return;
+            float k = neu / old;
+            _fmPanX = relToCenter.x - (relToCenter.x - _fmPanX) * k;
+            _fmPanY = relToCenter.y - (relToCenter.y - _fmPanY) * k;
+            _fmZoom = neu;
+            ApplyFullMapView();
+        }
+
+        void ZoomFullMapBy(float factor)
+        {
+            if (_fullMapMapRect == null) return;
+            float neu = Mathf.Clamp(_fmZoom * factor, FullMapMinZoom, FullMapMaxZoom);
+            if (Mathf.Abs(neu - _fmZoom) < 0.0001f) return;
+            float k = neu / _fmZoom;
+            _fmPanX *= k;
+            _fmPanY *= k;
+            _fmZoom = neu;
+            ApplyFullMapView();
+        }
+
+        void FitFullMapWhole()
+        {
+            _fmZoom = FullMapMinZoom;
+            _fmPanX = 0f; _fmPanY = 0f;
+            ApplyFullMapView();
+        }
+
+        void ResetFullMapView()
+        {
+            _fmZoom = FullMapDefaultZoom;
+            CenterFullMapOnPlayerInternal();
+        }
+
+        void FocusFullMapOnPlayer()
+        {
+            _fmZoom = Mathf.Max(_fmZoom, 2.0f);
+            CenterFullMapOnPlayerInternal();
+        }
+
+        void CenterFullMapOnPlayerInternal()
+        {
+            if (Manager == null || Manager.PlayerRoot == null)
+            {
+                _fmPanX = 0f; _fmPanY = 0f;
+                ApplyFullMapView();
+                return;
+            }
+            var p = Manager.PlayerRoot.position;
+            float cw = FullMapBaseW * _fmZoom, ch = FullMapBaseH * _fmZoom;
+            float cx = (FullMapMapStyle.WorldMinX + FullMapMapStyle.WorldMaxX) * 0.5f;
+            float cz = (FullMapMapStyle.WorldMinZ + FullMapMapStyle.WorldMaxZ) * 0.5f;
+            _fmPanX = -((p.x - cx) / FullMapMapStyle.WorldW) * cw;
+            _fmPanY = -((p.z - cz) / FullMapMapStyle.WorldH) * ch;
+            ApplyFullMapView();
+        }
+
+        void ApplyFullMapView()
+        {
+            if (_fullMapMapRect == null) return;
+            float cw = FullMapBaseW * _fmZoom, ch = FullMapBaseH * _fmZoom;
+            float maxX = Mathf.Max(0f, (cw - FullMapViewportW) * 0.5f);
+            float maxY = Mathf.Max(0f, (ch - FullMapViewportH) * 0.5f);
+            _fmPanX = Mathf.Clamp(_fmPanX, -maxX, maxX);
+            _fmPanY = Mathf.Clamp(_fmPanY, -maxY, maxY);
+            _fullMapMapRect.sizeDelta = new Vector2(cw, ch);
+            _fullMapMapRect.anchoredPosition = new Vector2(_fmPanX, _fmPanY);
+            if (_fullMapDots != null) _fullMapDots.sizeDelta = new Vector2(cw, ch);
+            if (_fullMapTileLabels != null) _fullMapTileLabels.sizeDelta = new Vector2(cw, ch);
+            // Crop the square overview texture to the exact world rectangle
+            // (3.5% padding is only needed for the texel border, not the view).
+            if (_fullMapRaw != null && _fullMapSpanM > 1f)
+            {
+                float u0 = (FullMapMapStyle.WorldMinX - _fullMapMinX) / _fullMapSpanM;
+                float u1 = (FullMapMapStyle.WorldMaxX - _fullMapMinX) / _fullMapSpanM;
+                float v0 = (FullMapMapStyle.WorldMinZ - _fullMapMinZ) / _fullMapSpanM;
+                float v1 = (FullMapMapStyle.WorldMaxZ - _fullMapMinZ) / _fullMapSpanM;
+                _fullMapRaw.uvRect = new Rect(u0, v0, u1 - u0, v1 - v0);
+            }
+            UpdateFullMapTileLabels(cw, ch);
+            if (_fullMapZoomLabel != null) _fullMapZoomLabel.text = $"{_fmZoom:0.00}×";
+            UpdateFullMapDots();
+        }
+
+        void UpdateFullMapTileLabels(float cw, float ch)
+        {
+            float[] colX = { -7800f, -2600f, 2600f, 7800f };
+            float[] rowZ = { 10400f, 5200f, 0f, -5200f, -10400f, -14117.48f };
+            float cx = (FullMapMapStyle.WorldMinX + FullMapMapStyle.WorldMaxX) * 0.5f;
+            float cz = (FullMapMapStyle.WorldMinZ + FullMapMapStyle.WorldMaxZ) * 0.5f;
+            for (int r = 0; r < 6; r++)
+            {
+                for (int c = 0; c < 4; c++)
+                {
+                    var rt = _fullMapTileLabelRects[r * 4 + c];
+                    if (rt == null) continue;
+                    rt.anchoredPosition = new Vector2(
+                        (colX[c] - cx) / FullMapMapStyle.WorldW * cw,
+                        (rowZ[r] - cz) / FullMapMapStyle.WorldH * ch);
+                }
+            }
         }
 
         void UpdateFullMapTileHighlight()
@@ -1605,10 +1805,11 @@ namespace KareraSpec
             if (!_fullMapOpen || Manager == null || _fullMapDotList.Count == 0 || _fullMapSpanM <= 1f) return;
             var player = Manager.PlayerRoot;
             if (player == null) return;
-            float size = FullMapOverlayPx;
+            float cw = _fullMapMapRect != null ? _fullMapMapRect.sizeDelta.x : FullMapBaseW;
+            float ch = _fullMapMapRect != null ? _fullMapMapRect.sizeDelta.y : FullMapBaseH;
             Vector2 MapPos(float wx, float wz) => new Vector2(
-                (wx - _fullMapMinX) / _fullMapSpanM * size - size * 0.5f,
-                (wz - _fullMapMinZ) / _fullMapSpanM * size - size * 0.5f);
+                (wx - FullMapMapStyle.WorldMinX) / FullMapMapStyle.WorldW * cw - cw * 0.5f,
+                (wz - FullMapMapStyle.WorldMinZ) / FullMapMapStyle.WorldH * ch - ch * 0.5f);
 
             Vector3 fwd = player.forward;
             float yawDeg = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
@@ -1791,6 +1992,41 @@ namespace KareraSpec
                         if (_mapDots[i] != null) _mapDots[i].gameObject.SetActive(false);
                 }
             }
+        }
+    }
+
+    /// <summary>Pointer bridge for the full-map landscape viewport:
+    /// drag to pan, mouse wheel to zoom around the cursor.</summary>
+    public class FullMapPanZoom : MonoBehaviour, IBeginDragHandler, IDragHandler, IScrollHandler
+    {
+        public KareraUI ui;
+        public RectTransform viewport;
+        Vector2 _last;
+
+        Vector2 LocalPoint(PointerEventData e)
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(viewport, e.position, e.pressEventCamera, out var lp);
+            return lp;
+        }
+
+        public void OnBeginDrag(PointerEventData e)
+        {
+            if (viewport != null) _last = LocalPoint(e);
+        }
+
+        public void OnDrag(PointerEventData e)
+        {
+            if (viewport == null || ui == null) return;
+            var cur = LocalPoint(e);
+            ui.FullMapPan(cur - _last);
+            _last = cur;
+        }
+
+        public void OnScroll(PointerEventData e)
+        {
+            if (viewport == null || ui == null) return;
+            var lp = LocalPoint(e) - viewport.rect.center;
+            ui.FullMapZoomAt(e.scrollDelta.y, lp);
         }
     }
 }

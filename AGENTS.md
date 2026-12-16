@@ -13,9 +13,10 @@ quirino/malico tracks are retired; `tracks.json` contains only `fullmap`.
 - `Assets/KareraSpec/Resources/Data/` — runtime JSON/bytes (tracks, fullmap,
   per-tile themes).
 - `Assets/KareraSpec/Resources/Models/` — FBX packs from the user Downloads
-  (HousesPack, Buildings, TreesPack, GrassPack, Props, Railings).
+  (HousesPack, Buildings, TreesPack, GrassPack, Props, Railings, CityKit).
 - `Assets/KareraSpec/Resources/Textures/` — pack textures, including
-  `grey.png` + `Barrier_Yellow_Left/Right.png` for the railing barriers.
+  `grey.png` + `Barrier_Yellow_Left/Right.png` for the railing barriers and
+  `citykit_pavement.jpg` for the modular city-kit plazas.
 - `Docs/` — audit and design records.
 - `AGENTS.md` (this file) and `Docs/AgentsCookbook.md` (workflow).
 
@@ -44,10 +45,17 @@ Unity batchmode (Windows):
 - Horizon: one always-on `FullMapFarTerrain` collar (138x169 verts, 46,032
   tris, 6 km outside the bounds, sunk 120 m) shares the cell terrain palette;
   fog ends at 4,200 m and the camera far clip is 6,200 m.
-- Whole-map overlay: `M` paints a cached 1,536² overview (north-up) with
-  player/bot markers and a 4×6 A1..F4 **teleport to tile** grid
-  (`GameManager.TeleportToTile` → `TrackBuilder.TryTeleportPointInTile`); `N`
-  toggles mute.
+- Whole-map overlay (`M`): cached 1,536² overview cropped to the world rect
+  in a 1220×760 landscape viewport, default 2.31× zoom centered on the player,
+  drag-pan + wheel-zoom + `−/+/FIT/CAR` controls, A1..F4 labels and a
+  **teleport to tile** grid (`GameManager.TeleportToTile` →
+  `TrackBuilder.TryTeleportPointInTile`); `N` toggles mute.
+- Minimap road classes (`FullMapMapStyle`): 4-lane main (amber), 2-lane + bike
+  (teal), 2-lane (sky blue), 1-lane (sand); shared by HUD minimap, overview
+  and legend. Audit: `node Tools/verify_fullmap_road_classes.js`.
+- City-kit plazas: `CityKitFactory` pavement slabs placed as terrain-conformed
+  2×2 plazas in LOD0 cells across all quadrants by `FullMapDressing`, cleared
+  from roads/water/trails/buildings.
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into

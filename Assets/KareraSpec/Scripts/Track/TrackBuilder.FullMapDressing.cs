@@ -72,6 +72,8 @@ namespace KareraSpec
         PineVariant _fmmSpruce1, _fmmSpruce2, _fmmSpruceTiny, _fmmBushAvg;
         PineVariant _fmmFlowerRed, _fmmFlowerWhite;
         PineVariant _fmmPalm, _fmmAcacia;
+        PineVariant[] _fmmCityKit;
+        bool _fmCityKitLogged;
         FmModel[] _fmmCars;
         FmModel _fmmCone, _fmmConeRt, _fmmConeRtBand, _fmmBarrier, _fmmFence, _fmmSideBarrier;
         FmModel[] _fmmSigns;
@@ -160,6 +162,7 @@ namespace KareraSpec
                 _fmmFlowerWhite = TreePackFactory.Get("Flower_bush_white");
                 _fmmPalm = TreePackFactory.GetPalm();
                 _fmmAcacia = TreePackFactory.GetAcacia();
+                _fmmCityKit = CityKitFactory.GetVariants();
 
                 _fmmCars = new[]
                 {
@@ -1107,6 +1110,89 @@ namespace KareraSpec
                         FmEmitModel(mdl, new Vector3(x, CellY(x, z) - 0.12f, z), r1 * 360f,
                             new Vector3(sc, sy, sc), 2, FmWhite(), FmWhite(), v, nrm, col, tris);
                         placed++;
+                    }
+                }
+            }
+
+            // ---- 3b. modular city-builder kit pavement plazas (LOD0) ----
+            // Applied across all 24 quadrants, weighted by settlement density.
+            // A 2x2 cluster of 5.7 m kit slabs (terrain-conformed vertices,
+            // exactly road/water/trail/building cleared) forms a small paved
+            // town plaza.
+            if (lod0 && _fmmCityKit != null && _fmmCityKit.Length >= 2)
+            {
+                uint ckh = FmHash((uint)(d.id * 2654435761u + 0x51ed270bu));
+                float rollP = (ckh & 0xffff) / 65535f;
+                float prob = 0.10f + th.houses * 0.35f + (townish ? 0.12f : 0f);
+                if (rollP < prob)
+                {
+                    var prng = new FmRng(FmHash(ckh | 1u));
+                    for (int att = 0; att < 10; att++)
+                    {
+                        float px = x0 + 9f + prng.Next() * (spanX - 18f);
+                        float pz = z0 + 9f + prng.Next() * (spanZ - 18f);
+                        float pyaw = Mathf.Floor(prng.Next() * 4f) * 90f;
+                        Quaternion pq = Quaternion.Euler(0f, pyaw, 0f);
+                        bool ok = Free(px, pz, 8.5f, 4f, 3f, 6f, 0.80f);
+                        for (int ci = 0; ci < 4 && ok; ci++)
+                        {
+                            float ox = (ci & 1) == 0 ? -5.7f : 5.7f;
+                            float oz = (ci & 2) == 0 ? -5.7f : 5.7f;
+                            Vector3 cp = pq * new Vector3(ox, 0f, oz);
+                            float qx = px + cp.x, qz = pz + cp.z;
+                            if (!InCell(qx, qz) || !Free(qx, qz, 4.8f, 2.5f, 2f, 2.5f, 0.78f)) { ok = false; break; }
+                        }
+                        if (!ok) continue;
+                        for (int ti = 0; ti < 4; ti++)
+                        {
+                            float ox = (ti & 1) == 0 ? -2.85f : 2.85f;
+                            float oz = (ti & 2) == 0 ? -2.85f : 2.85f;
+                            Vector3 off = pq * new Vector3(ox, 0f, oz);
+                            float tx = px + off.x, tz = pz + off.z;
+                            float tyaw = pyaw + (ti & 1) * 90f + ((ti & 2) != 0 ? 180f : 0f);
+                            var pv = _fmmCityKit[(ti + (int)(ckh & 1u)) & 1];
+                            if (pv == null || pv.Parts == null || pv.Parts.Length == 0) continue;
+                            var part = pv.Parts[0];
+                            var mesh = part.Mesh;
+                            if (mesh == null) continue;
+                            var vs = mesh.vertices;
+                            var ns = mesh.normals;
+                            var uvs = mesh.uv;
+                            var idx = mesh.GetIndices(0, false);
+                            var slot = FmTexSlotFor(batch, part.Materials[0]);
+                            var rot = Quaternion.Euler(0f, tyaw, 0f);
+                            int baseIdx = slot.V.Count;
+                            var map = new int[vs.Length];
+                            for (int q = 0; q < map.Length; q++) map[q] = -1;
+                            for (int ii = 0; ii + 2 < idx.Length; ii += 3)
+                            {
+                                for (int kk = 0; kk < 3; kk++)
+                                {
+                                    int oi = idx[ii + kk];
+                                    int ni2 = map[oi];
+                                    if (ni2 < 0)
+                                    {
+                                        ni2 = slot.V.Count - baseIdx;
+                                        map[oi] = ni2;
+                                        Vector3 wp = new Vector3(tx, 0f, tz) + rot * vs[oi];
+                                        wp.y = CellY(wp.x, wp.z) + 0.07f;
+                                        slot.V.Add(wp);
+                                        Vector3 nn = ns != null && ns.Length == vs.Length ? rot * ns[oi] : Vector3.up;
+                                        slot.N.Add(nn.sqrMagnitude > 1e-6f ? nn.normalized : Vector3.up);
+                                        slot.Uv.Add(uvs != null && uvs.Length == vs.Length ? uvs[oi] : Vector2.zero);
+                                        slot.C.Add(texTint);
+                                    }
+                                    slot.T.Add(baseIdx + ni2);
+                                }
+                            }
+                        }
+                        _fmCityKitCells.Add(d.id);
+                        if (!_fmCityKitLogged)
+                        {
+                            _fmCityKitLogged = true;
+                            UnityEngine.Debug.Log($"TrackBuilder: citykit plaza placed at ({px:0},{pz:0}) cell {d.ci},{d.cz}");
+                        }
+                        break;
                     }
                 }
             }
