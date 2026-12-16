@@ -2,17 +2,17 @@
   "_comment": "FullMap per-tile dressing themes (A1..F4, see Docs/AgentsCookbook.md). Knobs: houses, landmarks, trees, grass, flowers, understory, palms, rocks, oaks, roadWorks, plus per-tile hill character hillSteep (0..0.7 real-DEM slope contrast), hillWide (0..0.04 high-ground widening) and hillRock (0..1 cliff rock exposure).",
   "tiles": [
     { "tile": "A1", "theme": "highland", "houses": 0.22, "landmarks": 0.35, "trees": 1.20, "grass": 0.75, "flowers": 0.35, "understory": 0.90, "palms": 0.15, "rocks": 0.85, "oaks": 0.6, "roadWorks": 0.12, "hillSteep": 0.42, "hillWide": 0.020, "hillRock": 0.70 },
-    { "tile": "A2", "theme": "forest",   "houses": 0.25, "landmarks": 0.35, "trees": 1.35, "grass": 0.90, "flowers": 0.45, "understory": 1.10, "palms": 0.30, "rocks": 0.55, "oaks": 1.3, "roadWorks": 0.12, "hillSteep": 0.24, "hillWide": 0.006, "hillRock": 0.35 },
+    { "tile": "A2", "theme": "forest",   "houses": 0.25, "landmarks": 0.35, "trees": 1.35, "grass": 0.90, "flowers": 0.45, "understory": 1.10, "palms": 0.30, "rocks": 0.55, "oaks": 1.5, "roadWorks": 0.12, "hillSteep": 0.24, "hillWide": 0.006, "hillRock": 0.35 },
     { "tile": "A3", "theme": "town",     "houses": 0.72, "landmarks": 0.85, "trees": 0.75, "grass": 1.05, "flowers": 0.80, "understory": 0.85, "palms": 0.85, "rocks": 0.25, "oaks": 0.45, "roadWorks": 0.22, "hillSteep": 0.26, "hillWide": 0.007, "hillRock": 0.35 },
     { "tile": "A4", "theme": "farmland", "houses": 0.50, "landmarks": 0.45, "trees": 0.70, "grass": 1.35, "flowers": 0.70, "understory": 0.95, "palms": 0.80, "rocks": 0.45, "oaks": 1.05, "roadWorks": 0.18, "hillSteep": 0.20, "hillWide": 0.005, "hillRock": 0.30 },
 
     { "tile": "B1", "theme": "ridge",    "houses": 0.18, "landmarks": 0.30, "trees": 1.05, "grass": 0.70, "flowers": 0.30, "understory": 0.80, "palms": 0.15, "rocks": 0.90, "oaks": 0.35, "roadWorks": 0.10, "hillSteep": 0.46, "hillWide": 0.022, "hillRock": 0.90 },
-    { "tile": "B2", "theme": "forest",   "houses": 0.25, "landmarks": 0.35, "trees": 1.30, "grass": 0.90, "flowers": 0.45, "understory": 1.10, "palms": 0.30, "rocks": 0.60, "oaks": 1.3, "roadWorks": 0.12, "hillSteep": 0.44, "hillWide": 0.018, "hillRock": 0.70 },
+    { "tile": "B2", "theme": "forest",   "houses": 0.25, "landmarks": 0.35, "trees": 1.30, "grass": 0.90, "flowers": 0.45, "understory": 1.10, "palms": 0.30, "rocks": 0.60, "oaks": 1.5, "roadWorks": 0.12, "hillSteep": 0.44, "hillWide": 0.018, "hillRock": 0.70 },
     { "tile": "B3", "theme": "valley",   "houses": 0.45, "landmarks": 0.55, "trees": 0.95, "grass": 1.10, "flowers": 0.65, "understory": 1.05, "palms": 0.70, "rocks": 0.40, "oaks": 0.95, "roadWorks": 0.16, "hillSteep": 0.32, "hillWide": 0.010, "hillRock": 0.45 },
     { "tile": "B4", "theme": "farmland", "houses": 0.52, "landmarks": 0.45, "trees": 0.70, "grass": 1.35, "flowers": 0.70, "understory": 0.95, "palms": 0.80, "rocks": 0.45, "oaks": 1.2, "roadWorks": 0.18, "hillSteep": 0.20, "hillWide": 0.005, "hillRock": 0.30 },
 
     { "tile": "C1", "theme": "highland", "houses": 0.20, "landmarks": 0.32, "trees": 1.18, "grass": 0.72, "flowers": 0.32, "understory": 0.85, "palms": 0.15, "rocks": 0.90, "oaks": 0.3, "roadWorks": 0.10, "hillSteep": 0.48, "hillWide": 0.024, "hillRock": 0.95 },
-    { "tile": "C2", "theme": "forest",   "houses": 0.28, "landmarks": 0.38, "trees": 1.30, "grass": 0.92, "flowers": 0.48, "understory": 1.10, "palms": 0.35, "rocks": 0.60, "oaks": 1.3, "roadWorks": 0.12, "hillSteep": 0.46, "hillWide": 0.020, "hillRock": 0.80 },
+    { "tile": "C2", "theme": "forest",   "houses": 0.28, "landmarks": 0.38, "trees": 1.30, "grass": 0.92, "flowers": 0.48, "understory": 1.10, "palms": 0.35, "rocks": 0.60, "oaks": 1.5, "roadWorks": 0.12, "hillSteep": 0.46, "hillWide": 0.020, "hillRock": 0.80 },
     { "tile": "C3", "theme": "town",     "houses": 0.75, "landmarks": 0.90, "trees": 0.72, "grass": 1.05, "flowers": 0.85, "understory": 0.85, "palms": 0.88, "rocks": 0.25, "oaks": 0.65, "roadWorks": 0.24, "hillSteep": 0.30, "hillWide": 0.010, "hillRock": 0.45 },
     { "tile": "C4", "theme": "farmland", "houses": 0.52, "landmarks": 0.48, "trees": 0.70, "grass": 1.35, "flowers": 0.72, "understory": 0.95, "palms": 0.82, "rocks": 0.45, "oaks": 1.2, "roadWorks": 0.18, "hillSteep": 0.20, "hillWide": 0.005, "hillRock": 0.30 },
 
@@ -23,12 +23,12 @@
 
     { "tile": "E1", "theme": "highland", "houses": 0.18, "landmarks": 0.30, "trees": 1.12, "grass": 0.70, "flowers": 0.30, "understory": 0.82, "palms": 0.15, "rocks": 0.92, "oaks": 0.45, "roadWorks": 0.10, "hillSteep": 0.46, "hillWide": 0.022, "hillRock": 0.85 },
     { "tile": "E2", "theme": "ridge",    "houses": 0.20, "landmarks": 0.32, "trees": 1.08, "grass": 0.75, "flowers": 0.32, "understory": 0.85, "palms": 0.18, "rocks": 0.88, "oaks": 0.45, "roadWorks": 0.11, "hillSteep": 0.46, "hillWide": 0.022, "hillRock": 0.85 },
-    { "tile": "E3", "theme": "forest",   "houses": 0.32, "landmarks": 0.42, "trees": 1.25, "grass": 0.95, "flowers": 0.50, "understory": 1.10, "palms": 0.42, "rocks": 0.55, "oaks": 1.3, "roadWorks": 0.13, "hillSteep": 0.42, "hillWide": 0.018, "hillRock": 0.65 },
+    { "tile": "E3", "theme": "forest",   "houses": 0.32, "landmarks": 0.42, "trees": 1.25, "grass": 0.95, "flowers": 0.50, "understory": 1.10, "palms": 0.42, "rocks": 0.55, "oaks": 1.5, "roadWorks": 0.13, "hillSteep": 0.42, "hillWide": 0.018, "hillRock": 0.65 },
     { "tile": "E4", "theme": "valley",   "houses": 0.48, "landmarks": 0.55, "trees": 0.95, "grass": 1.15, "flowers": 0.68, "understory": 1.05, "palms": 0.78, "rocks": 0.40, "oaks": 1.3, "roadWorks": 0.17, "hillSteep": 0.40, "hillWide": 0.016, "hillRock": 0.60 },
 
     { "tile": "F1", "theme": "highland", "houses": 0.16, "landmarks": 0.28, "trees": 1.05, "grass": 0.65, "flowers": 0.28, "understory": 0.78, "palms": 0.12, "rocks": 0.95, "oaks": 0.35, "roadWorks": 0.08, "hillSteep": 0.46, "hillWide": 0.022, "hillRock": 0.85 },
     { "tile": "F2", "theme": "ridge",    "houses": 0.18, "landmarks": 0.28, "trees": 1.02, "grass": 0.68, "flowers": 0.28, "understory": 0.80, "palms": 0.15, "rocks": 0.90, "oaks": 0.4, "roadWorks": 0.09, "hillSteep": 0.46, "hillWide": 0.022, "hillRock": 0.80 },
-    { "tile": "F3", "theme": "forest",   "houses": 0.28, "landmarks": 0.38, "trees": 1.20, "grass": 0.88, "flowers": 0.45, "understory": 1.05, "palms": 0.35, "rocks": 0.60, "oaks": 1.3, "roadWorks": 0.10, "hillSteep": 0.44, "hillWide": 0.020, "hillRock": 0.80 },
+    { "tile": "F3", "theme": "forest",   "houses": 0.28, "landmarks": 0.38, "trees": 1.20, "grass": 0.88, "flowers": 0.45, "understory": 1.05, "palms": 0.35, "rocks": 0.60, "oaks": 1.5, "roadWorks": 0.10, "hillSteep": 0.44, "hillWide": 0.020, "hillRock": 0.80 },
     { "tile": "F4", "theme": "valley",   "houses": 0.45, "landmarks": 0.52, "trees": 0.95, "grass": 1.10, "flowers": 0.65, "understory": 1.00, "palms": 0.72, "rocks": 0.42, "oaks": 1.25, "roadWorks": 0.16, "hillSteep": 0.42, "hillWide": 0.018, "hillRock": 0.75, "hillSteep": 0.42, "hillWide": 0.018, "hillRock": 0.75 }
   ]
 }
