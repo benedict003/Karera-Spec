@@ -125,11 +125,16 @@ Unity batchmode (Windows):
   `Resources/Data/fullmap_forests.json` (875 polygons, 56.8 km²), and
   `FullMapForests` masks cells (base target x1.9 + 4, max 26 trees/cell,
   acceptance `0.55 + 0.45*weight` inside polygons, light scatter outside)
-  so forests fill where Google Maps shows forest. Leaf textures use
+  so forests fill where Google Maps shows forest. Tree count is x10
+  (`OakDensityScale`): full-detail oaks stay capped by the per-cell
+  triangle budget and the overflow (plus far LOD1) emits a 10-tri
+  crossed-quad canopy card (`OakFactory.Far`), so **TILEAUDIT OAKS
+  trees=164,241** costs little. Trees only exist in streamed LOD0
+  (< 400 m) / LOD1 (< 900 m) cells around the camera. Leaf textures use
   preserve-coverage mips; `FmTexFinish` calls `UploadMeshData(true)`.
   Audit: `TILEAUDIT <tile> OAK ...`, `TILEAUDIT OAKS ...` (all 24
   quadrants), `node Tools/verify_fullmap_oaks.js`, table
-  `Docs/FullMapOaksPerTile.md`. In-game on Intel UHD: ~57 FPS average.
+  `Docs/FullMapOaksPerTile.md`. In-game on Intel UHD: ~55 FPS average.
 - Hills per tile (real-DEM anchored): `fullmap_tiles.json` `hillSteep` /
   `hillWide` / `hillRock` feed `ShapeFullMapTerrain` (monotone DEM contrast,
   8% relief cap, 120-360 m road-distance mask); terrain LOD grids are

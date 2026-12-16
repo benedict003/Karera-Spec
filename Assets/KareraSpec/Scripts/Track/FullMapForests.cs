@@ -53,7 +53,9 @@ namespace KareraSpec
         }
 
         static bool _loaded;
-        static readonly Dictionary<string, List<Poly>> _byTile = new Dictionary<string, List<Poly>>();
+        // Keyed by packed tile index (row * 4 + col) to keep the per-tree hot
+        // path allocation-free (no string tile names).
+        static readonly Dictionary<int, List<Poly>> _byTile = new Dictionary<int, List<Poly>>();
         static string[] _kinds = Array.Empty<string>();
         static int _polyCount;
         static float _areaM2;
@@ -76,6 +78,8 @@ namespace KareraSpec
             foreach (var t in file.tiles)
             {
                 if (t == null || t.polys == null || string.IsNullOrEmpty(t.tile)) continue;
+                int tileKey = TileKey(t.tile);
+                if (tileKey < 0) continue;
                 var list = new List<Poly>(t.polys.Length);
                 foreach (var p in t.polys)
                 {
@@ -110,7 +114,7 @@ namespace KareraSpec
                     _areaM2 += Math.Abs(RingArea(rings, 0, nverts));
                     for (int i = 1; i < ringCount; i++) _areaM2 -= Math.Abs(RingArea(rings, starts[i], lens[i]));
                 }
-                _byTile[t.tile] = list;
+                _byTile[tileKey] = list;
             }
             _areaM2 = Mathf.Max(0f, _areaM2);
             Debug.Log($"FullMapForests: {_polyCount} polygons, {AreaKm2:F1} km2 across {_byTile.Count} tiles ({string.Join(",", _kinds)})");
@@ -129,28 +133,43 @@ namespace KareraSpec
             return a * 0.5f;
         }
 
-        /// <summary>Tile id ("A1".."F4") containing a world position.</summary>
-        public static string TileAt(float x, float z)
+        /// <summary>Packed tile index (row*4+col) containing a world position.</summary>
+        public static int TileIndexAt(float x, float z)
         {
             int col = Mathf.Clamp((int)Mathf.Floor((x - WorldX0) / TileW), 0, 3);
             float dNorth = WorldZ1 - z;
             int row;
             if (dNorth < TileH * 5f) row = Mathf.Clamp((int)Mathf.Floor(Mathf.Max(0f, dNorth) / TileH), 0, 4);
             else row = 5;
-            char letter = (char)('A' + row);
-            return letter + (col + 1).ToString();
+            return row * 4 + col;
+        }
+
+        /// <summary>Tile id ("A1".."F4") containing a world position (debug/UI).</summary>
+        public static string TileAt(float x, float z)
+        {
+            int k = TileIndexAt(x, z);
+            return (char)('A' + k / 4) + ((k % 4) + 1).ToString();
+        }
+
+        static int TileKey(string tile)
+        {
+            if (string.IsNullOrEmpty(tile) || tile.Length < 2) return -1;
+            int row = tile[0] - 'A';
+            int col = tile[1] - '1';
+            if (row < 0 || row > 5 || col < 0 || col > 3) return -1;
+            return row * 4 + col;
         }
 
         /// <summary>
         /// Forest weight at a world position: 0 = no forest polygon,
         /// otherwise the polygon weight (0.35 protected area .. 1.0 wood).
+        /// Allocation-free (packed tile index lookup).
         /// </summary>
         public static float WeightAt(float x, float z)
         {
             EnsureLoaded();
             if (_byTile.Count == 0) return 0f;
-            string tile = TileAt(x, z);
-            if (!_byTile.TryGetValue(tile, out var list)) return 0f;
+            if (!_byTile.TryGetValue(TileIndexAt(x, z), out var list)) return 0f;
             float best = 0f;
             for (int i = 0; i < list.Count; i++)
             {
@@ -181,8 +200,7 @@ namespace KareraSpec
                 for (int j = 0; j <= 1; j++)
                 {
                     float x = i == 0 ? x0 : x1, z = j == 0 ? z0 : z1;
-                    string tile = TileAt(x, z);
-                    if (!_byTile.TryGetValue(tile, out var list)) continue;
+                    if (!_byTile.TryGetValue(TileIndexAt(x, z), out var list)) continue;
                     for (int p = 0; p < list.Count; p++)
                     {
                         var q = list[p];

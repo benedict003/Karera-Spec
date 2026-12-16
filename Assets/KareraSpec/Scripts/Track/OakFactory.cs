@@ -168,12 +168,69 @@ namespace KareraSpec
             }
             _bush = Load("oak_bush", true);
             if (_bush != null) _bushTris = Tris(_bush);
-            Debug.Log($"OakFactory: loaded trees={_trees.Count} bush={(_bush != null ? 1 : 0)}");
+            BuildFar();
+            Debug.Log($"OakFactory: loaded trees={_trees.Count} bush={(_bush != null ? 1 : 0)} farCardTris={_farTris}");
         }
 
         public static PineVariant[] Trees() { EnsureLoaded(); return _trees.ToArray(); }
         public static int[] TreeTris() { EnsureLoaded(); return _treeTris.ToArray(); }
         public static PineVariant Bush() { EnsureLoaded(); return _bush; }
         public static int BushTris() { EnsureLoaded(); return _bushTris; }
+
+        // ---- cheap far-detail oak card (10x tree-count pass) ----
+        // 8 tris: 3 crossed alpha-cutout canopy quads + 2 trunk quads sharing
+        // the same oak materials as the full trees. Used for the overflow
+        // beyond a cell's full-mesh triangle budget and for distant LOD1
+        // cells, so tree counts can scale without scaling vertex cost.
+        static PineVariant _far;
+        static int _farTris;
+
+        public static PineVariant Far() { EnsureLoaded(); return _far; }
+        public static int FarTris() { EnsureLoaded(); return _farTris; }
+
+        static void AddQuad(List<Vector3> v, List<Vector2> uv, List<Vector3> n, List<int> t,
+            float y0, float y1, float w, Quaternion rot)
+        {
+            int b = v.Count;
+            Vector3 nrm = rot * Vector3.forward;
+            v.Add(rot * new Vector3(-w * 0.5f, y0, 0f));
+            v.Add(rot * new Vector3(w * 0.5f, y0, 0f));
+            v.Add(rot * new Vector3(w * 0.5f, y1, 0f));
+            v.Add(rot * new Vector3(-w * 0.5f, y1, 0f));
+            uv.Add(new Vector2(0f, 0f)); uv.Add(new Vector2(1f, 0f));
+            uv.Add(new Vector2(1f, 1f)); uv.Add(new Vector2(0f, 1f));
+            for (int i = 0; i < 4; i++) n.Add(nrm);
+            t.Add(b); t.Add(b + 1); t.Add(b + 2);
+            t.Add(b); t.Add(b + 2); t.Add(b + 3);
+        }
+
+        static void BuildFar()
+        {
+            var lv = new List<Vector3>(); var luv = new List<Vector2>(); var ln = new List<Vector3>(); var lt = new List<int>();
+            var bv = new List<Vector3>(); var buv = new List<Vector2>(); var bn = new List<Vector3>(); var bt = new List<int>();
+            // Trunk: two crossed narrow quads, lower half of the 1 m card.
+            AddQuad(bv, buv, bn, bt, 0f, 0.55f, 0.05f, Quaternion.identity);
+            AddQuad(bv, buv, bn, bt, 0f, 0.55f, 0.05f, Quaternion.Euler(0f, 90f, 0f));
+            // Canopy: three crossed leaf quads covering the crown.
+            for (int i = 0; i < 3; i++)
+                AddQuad(lv, luv, ln, lt, 0.20f, 1f, 0.95f, Quaternion.Euler(0f, i * 60f, 0f));
+            var leafMesh = new Mesh { name = "OakFarLeaves" };
+            leafMesh.SetVertices(lv); leafMesh.SetUVs(0, luv); leafMesh.SetNormals(ln); leafMesh.SetTriangles(lt, 0);
+            leafMesh.RecalculateBounds(); leafMesh.UploadMeshData(true);
+            var barkMesh = new Mesh { name = "OakFarBark" };
+            barkMesh.SetVertices(bv); barkMesh.SetUVs(0, buv); barkMesh.SetNormals(bn); barkMesh.SetTriangles(bt, 0);
+            barkMesh.RecalculateBounds(); barkMesh.UploadMeshData(true);
+            _far = new PineVariant
+            {
+                Parts = new[]
+                {
+                    new PinePart { Mesh = leafMesh, Materials = new[] { LeavesMat() } },
+                    new PinePart { Mesh = barkMesh, Materials = new[] { BarkMat() } },
+                },
+                Height = 1f,
+                Size = Vector3.one,
+            };
+            _farTris = lt.Count / 3 + bt.Count / 3;
+        }
     }
 }

@@ -1780,19 +1780,34 @@ namespace KareraSpec
                 // LOD0 full stream; LOD1 emits a strict prefix (first 40%, max
                 // 8) of the same accepted RNG stream so trees never pop/move.
                 float oakKnob = Mathf.Clamp(th.oaks, 0f, 1.5f);
-                int fullTarget = oakKnob <= 0.001f ? 0 : Mathf.Clamp(Mathf.RoundToInt(8f * oakKnob), 1, 12);
+                // 10x tree-count pass (cookbook): the target is scaled x10 but
+                // full-detail oaks stay capped by the per-cell triangle budget;
+                // the overflow (and far LOD1) become 8-tri canopy cards, so the
+                // extra trees cost almost nothing. Cells only exist near the
+                // camera (LOD0 < 400 m, LOD1 < 900 m), so only camera-near
+                // trees are ever loaded.
+                const int OakDensityScale = 10;
+                int baseTarget = oakKnob <= 0.001f ? 0 : Mathf.Clamp(Mathf.RoundToInt(8f * oakKnob), 1, 12);
                 // Real OSM forest cover (FullMapForests, from the same open
                 // land-cover data Google Maps draws): cells overlapping actual
-                // forest get a denser fill target; elsewhere stays a light
+                // forest get a denser fill target; elsewhere stays a lighter
                 // scatter so real forests read as forest and open land stays open.
                 bool cellForest = FullMapForests.OverlapsRect(x0, z0, x0 + spanX, z0 + spanZ);
-                if (cellForest) fullTarget = Mathf.Clamp(Mathf.RoundToInt(fullTarget * 1.9f) + 4, 10, 26);
-                int target = lod0 ? fullTarget : Mathf.Min(cellForest ? 8 : 6, Mathf.CeilToInt(fullTarget * 0.40f));
+                if (cellForest) baseTarget = Mathf.Clamp(Mathf.RoundToInt(baseTarget * 1.9f) + 4, 10, 26);
+                int fullTarget = baseTarget * OakDensityScale;
+                int target = lod0 ? fullTarget : Mathf.Min(cellForest ? 120 : 80, Mathf.CeilToInt(fullTarget * 0.40f));
                 int bcount = d.buildings != null ? d.buildings.Count : 0;
                 float oakTriBudget = lod0
                     ? (bcount >= 80 ? 26000f : bcount >= 40 ? 32000f : 38000f) + (cellForest ? 8000f : 0f)
                     : (cellForest ? 20000f : 16000f);
                 float usedOakTris = 0f;
+                // Card budget is never a limiter in practice (target * 8 tris);
+                // keeping it separate means the acceptance stream stays identical
+                // between LOD0 and LOD1 (strict-prefix LOD, trees never move).
+                float cardBudget = lod0 ? 8000f : 5000f;
+                float usedCardTris = 0f;
+                var farPick = OakFactory.Far();
+                int farTris = OakFactory.FarTris();
                 // GLSL-style smoothstep thresholds (Unity Mathf.SmoothStep is
                 // an interpolation from..to, not an edge0/edge1 threshold).
                 float SStep(float e0, float e1, float x)
@@ -1802,7 +1817,7 @@ namespace KareraSpec
                 }
                 var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x4f1bbcdcu)));
                 int placedTrees = 0, placedBushes = 0;
-                int attemptsMax = fullTarget * 10;
+                int attemptsMax = fullTarget * 6;
                 for (int att = 0; att < attemptsMax && placedTrees < target; att++)
                 {
                     // Fixed random draw order keeps the accepted stream
@@ -1841,7 +1856,16 @@ namespace KareraSpec
                     var pick = _fmmOaks[vi];
                     if (pick == null || pick.Size.y < 0.05f) continue;
                     int tri = _fmmOakTris != null && vi < _fmmOakTris.Length ? _fmmOakTris[vi] : 0;
-                    if (tri > 0 && usedOakTris + tri > oakTriBudget) break;
+                    if (tri <= 0 || usedOakTris + tri > oakTriBudget)
+                    {
+                        // Full-mesh budget spent: emit the cheap 8-tri canopy
+                        // card at the same spot instead of stopping the loop.
+                        if (farPick == null || farTris <= 0) break;
+                        pick = farPick; tri = farTris;
+                        if (usedCardTris + tri > cardBudget) break;
+                        usedCardTris += tri;
+                    }
+                    else usedOakTris += tri;
                     float targetH = Mathf.Lerp(5.0f, 10.0f, Mathf.Pow(rH, 1.1f));
                     float sc = targetH / pick.Size.y;
                     float sx = sc * (0.88f + 0.26f * rW);
@@ -1849,7 +1873,6 @@ namespace KareraSpec
                     Color32 tint = new Color32((byte)Mathf.Min(255, br + 8), (byte)Mathf.Min(255, br + 4), (byte)Mathf.Max(0, br - 10), 255);
                     FmTexAddOak(batch, pick, new Vector3(x, CellY(x, z) - 0.18f, z),
                         rYaw * 360f, new Vector3(sx, sc, sx), tint);
-                    usedOakTris += tri;
                     placedTrees++;
                 }
                 if (lod0 && _fmmOakBush != null && _fmmOakBush.Size.y > 0.05f)

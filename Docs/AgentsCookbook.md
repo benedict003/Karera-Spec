@@ -315,10 +315,16 @@ placement philosophy, then anchor every object to its real-world location:
   highland/ridge, 1.5 forest, 0.95–1.3 valley/farmland, 0.45–0.65 town;
   forest-bearing tiles are bumped to match their OSM forest area). Per cell:
   base `target = clamp(round(8*oaks), 1, 12)` trees; cells overlapping a
-  real forest polygon use `clamp(round(target*1.9)+4, 10, 26)`. LOD1 emits a
-  strict prefix `min(6/8, ceil(0.4*target))` using the same fixed random draw
-  order, no bushes. Bushes LOD0 only, target `clamp(round(2.5*oaks), 0, 3)`
-  (min 3 in forest cells), 6k tri cap.
+  real forest polygon use `clamp(round(target*1.9)+4, 10, 26)`; the whole
+  target is then scaled x10 (`OakDensityScale`, the 10x tree-count pass).
+  LOD1 emits a strict prefix `min(80/120, ceil(0.4*target))` using the same
+  fixed random draw order, no bushes. Bushes LOD0 only, target
+  `clamp(round(2.5*oaks), 0, 3)` (min 3 in forest cells), 6k tri cap.
+  **Performance rule for high tree counts: only camera-near objects load.**
+  Trees exist only in streamed LOD0 (< 400 m) / LOD1 (< 900 m) cells, and
+  the count above the full-mesh triangle budget becomes a 10-tri
+  crossed-quad canopy card (`OakFactory.Far`: 3 leaf quads + 2 trunk quads,
+  shared oak materials), so 164k oaks cost about the same as 17k.
 - Placement (`AddFmDressing` oak block): deterministic xorshift per cell;
   inside an OSM forest polygon acceptance is `(0.55 + 0.45*forestW) *
   (1 - 0.35*SStep(400,620,h))` (fill real forests, montane forests included),
@@ -331,7 +337,10 @@ placement philosophy, then anchor every object to its real-world location:
   rejection with road 7.5 m / water 3.0 m / trail 2.5 m / buildings
   4.5–5.5 m clearance and slope ny ≥ 0.866 (~30°), urban skip
   `clamp01((hulls-5)/135)*0.55`. Per-cell triangle budgets 38k rural / 32k
-  mid / 26k dense at LOD0 (+8k in forest cells), 16k at LOD1 (20k forest).
+  mid / 26k dense at LOD0 (+8k in forest cells), 16k at LOD1 (20k forest)
+  plus an 8k LOD0 / 5k LOD1 card budget that is never a limiter. The
+  full-vs-card choice never affects acceptance, so LOD1 stays a strict
+  prefix of LOD0 positions (detail upgrades, trees never move).
   Flat compact per-submesh oak caches in FmTexAddOak avoid per-tree mesh
   allocations; `FmTexFinish` calls `UploadMeshData(true)` to drop the CPU
   copy. Scale target height 5–10 m (`targetH / variant.Size.y`), width
