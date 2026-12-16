@@ -5,15 +5,14 @@ using UnityEngine;
 namespace KareraSpec
 {
     /// <summary>
-    /// Urban building sets from the user-supplied attachments:
+    /// Real urban building model sets from the user-supplied zip/rar packs
+    /// (every FullMap urban hull is filled with one of these models):
     ///  - CityBuildings: 15 multi-storey city buildings exported from
-    ///    Buildings.obj + buildings_texture.rar (albedo textures in
-    ///    Resources/Textures/CityBuildings, metadata city_buildings.json).
-    ///  - CityLowRise: a small low-rise neighbourhood kit extracted from
-    ///    city buildings 2.rar (metadata city_lowrise.json, optional).
-    /// Also owns the tileable facade/roof textures used when every urban
-    /// OSM hull is rendered as a textured city building instead of a flat
-    /// vertex-coloured prism.
+    ///    Buildings.obj + buildings_texture.rar, sharing one 2048² atlas
+    ///    (Resources/Textures/CityBuildings, metadata city_buildings.json).
+    ///  - CityLowRise: ~30 low/mid-rise buildings extracted from
+    ///    city buildings 2.rar (ciudadortogonal.26.blend), sharing one 2048²
+    ///    atlas (Resources/Textures/CityLowRise, metadata city_lowrise.json).
     /// </summary>
     public static class CityBuildingFactory
     {
@@ -40,36 +39,7 @@ namespace KareraSpec
         static readonly List<Entry> _lowMeta = new List<Entry>();
         static readonly List<int> _lowTris = new List<int>();
         static readonly Dictionary<string, Material> _mats = new Dictionary<string, Material>();
-        static Material _facadeMat, _roofMat;
         static bool _loaded;
-
-        public static Material FacadeMat()
-        {
-            if (_facadeMat != null) return _facadeMat;
-            var tex = Resources.Load<Texture2D>("Textures/CityBuildings/city_facade");
-            // Karera/Lite multiplies the tileable facade texture by per-building
-            // vertex-colour tints (one material slot for every urban hull).
-            _facadeMat = MatUtil.CreateLite(Color.white);
-            _facadeMat.name = "CityFacadeTile";
-            if (tex != null) MatUtil.SetMainTex(_facadeMat, tex);
-            if (_facadeMat.HasProperty("_Cull")) _facadeMat.SetFloat("_Cull", 0f);
-            if (_facadeMat.HasProperty("_FillLight")) _facadeMat.SetFloat("_FillLight", 0.14f);
-            _facadeMat.enableInstancing = false;
-            return _facadeMat;
-        }
-
-        public static Material RoofMat()
-        {
-            if (_roofMat != null) return _roofMat;
-            var tex = Resources.Load<Texture2D>("Textures/CityBuildings/city_roof");
-            _roofMat = MatUtil.CreateLite(Color.white);
-            _roofMat.name = "CityRoofTile";
-            if (tex != null) MatUtil.SetMainTex(_roofMat, tex);
-            if (_roofMat.HasProperty("_Cull")) _roofMat.SetFloat("_Cull", 0f);
-            if (_roofMat.HasProperty("_FillLight")) _roofMat.SetFloat("_FillLight", 0.14f);
-            _roofMat.enableInstancing = false;
-            return _roofMat;
-        }
 
         static Material MatFor(string folder, string texName)
         {
@@ -84,6 +54,55 @@ namespace KareraSpec
             m.enableInstancing = true;
             _mats[key] = m;
             return m;
+        }
+
+        // Blender city exports keep Z-up mesh data in FBX (X=width, Y=depth,
+        // Z=height with base at Z=0). PackVariantUtil assumes Y-up already, so
+        // build the variant directly from the prefab's mesh in Unity axes:
+        // (x, y, z) -> (x, z, -y) (proper rotation, winding preserved), giving
+        // base-centred Y-up meshes with Size = (width, height, depth). The
+        // cloned meshes stay readable for runtime FmTexAddMesh.
+        static PineVariant FromCityPrefab(GameObject prefab, Material[] mats)
+        {
+            if (prefab == null) return null;
+            var mfs = prefab.GetComponentsInChildren<MeshFilter>(true);
+            var parts = new List<PinePart>();
+            var union = new Bounds();
+            bool first = true;
+            foreach (var mf in mfs)
+            {
+                var src = mf.sharedMesh;
+                if (src == null || src.vertexCount == 0) continue;
+                var mesh = UnityEngine.Object.Instantiate(src);
+                mesh.name = src.name;
+                var vs = src.vertices;
+                for (int i = 0; i < vs.Length; i++)
+                {
+                    Vector3 q = vs[i];
+                    vs[i] = new Vector3(q.x, q.z, -q.y);
+                }
+                mesh.vertices = vs;
+                var ns = src.normals;
+                if (ns != null && ns.Length == vs.Length)
+                {
+                    for (int i = 0; i < ns.Length; i++)
+                    {
+                        Vector3 n = ns[i];
+                        ns[i] = new Vector3(n.x, n.z, -n.y);
+                    }
+                    mesh.normals = ns;
+                }
+                mesh.RecalculateBounds();
+                parts.Add(new PinePart { Mesh = mesh, Materials = mats });
+                if (first) { union = mesh.bounds; first = false; } else union.Encapsulate(mesh.bounds);
+            }
+            if (parts.Count == 0) return null;
+            return new PineVariant
+            {
+                Parts = parts.ToArray(),
+                Height = Mathf.Max(union.size.y, 0.01f),
+                Size = union.size,
+            };
         }
 
         static void LoadSet(string metaPath, string modelFolder, string texFolder,
@@ -101,7 +120,7 @@ namespace KareraSpec
                 var prefab = Resources.Load<GameObject>($"Models/{modelFolder}/{e.file}");
                 if (prefab == null) { Debug.LogWarning($"CityBuildingFactory: {modelFolder}/{e.file} missing"); continue; }
                 var mat = MatFor(texFolder, string.IsNullOrEmpty(e.texture) ? "city_basecolor" : e.texture);
-                var v = PackVariantUtil.FromPrefab(prefab, new[] { mat });
+                var v = FromCityPrefab(prefab, new[] { mat });
                 if (v == null) { Debug.LogWarning($"CityBuildingFactory: {e.file} has no mesh"); continue; }
                 variants.Add(v);
                 metaOut.Add(e);
@@ -115,7 +134,7 @@ namespace KareraSpec
             _loaded = true;
             LoadSet("Data/city_buildings", "CityBuildings", "CityBuildings", _city, _cityMeta, _cityTris);
             LoadSet("Data/city_lowrise", "CityLowRise", "CityLowRise", _low, _lowMeta, _lowTris);
-            Debug.Log($"CityBuildingFactory: city={_city.Count} lowrise={_low.Count}");
+            Debug.Log($"CityBuildingFactory: city={_city.Count} cityLowRise={_low.Count} (all urban models, shared atlases)");
         }
 
         public static PineVariant[] CityVariants()

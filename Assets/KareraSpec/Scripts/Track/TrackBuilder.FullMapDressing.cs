@@ -708,36 +708,45 @@ namespace KareraSpec
             lx /= ll; lz /= ll;
         }
 
+        static float FmPrefabScale(PineVariant v, float rws, bool useLow, float area, float realH)
+        {
+            float areaFac = useLow ? 1.08f : 1.05f;
+            float hCap = Mathf.Min(realH * 1.08f, 16.5f);
+            float nw = Mathf.Max(v.Size.x * rws, 0.1f);
+            float nd = Mathf.Max(v.Size.z * rws, 0.1f);
+            float fit = Mathf.Sqrt(Mathf.Max(area, 12f) * areaFac) / Mathf.Max(Mathf.Sqrt(nw * nd), 0.1f);
+            float sc = useLow ? rws * Mathf.Clamp(fit, 0.16f, 1.02f)
+                              : Mathf.Clamp(fit, 0.10f, 0.72f);
+            float h = v.Size.y * sc;
+            if (h > hCap) sc *= hCap / Mathf.Max(h, 0.01f);
+            return Mathf.Max(sc, 0.06f);
+        }
+
         // Picks the urban building variant whose real-metre proportions best
         // fit this hull's footprint and real target height (uniform scale,
         // footprint <= ~1.08x hull area, height capped at the real target).
+        // Only variants that fit the remaining per-cell triangle budget are
+        // considered; returns -1 when none fit.
         static int FmPickFittingPrefab(PineVariant[] arr, int[] tris, CityBuildingFactory.Entry[] meta,
-            bool useLow, float area, float realH, uint hash, float budgetLeft, bool allowAny, out float outSc)
+            bool useLow, float area, float realH, uint hash, float budgetLeft, out float outSc, out float outScore)
         {
-            outSc = 1f;
+            outSc = 1f; outScore = float.MaxValue;
             if (arr == null || arr.Length == 0) return -1;
             int best = -1;
             float bestScore = float.MaxValue, bestSc = 1f;
-            float areaFac = useLow ? 1.08f : 1.05f;
             float hCap = Mathf.Min(realH * 1.08f, 16.5f);
             for (int i = 0; i < arr.Length; i++)
             {
                 var v = arr[i];
                 if (v == null) continue;
                 int vt = tris != null && i < tris.Length ? tris[i] : 0;
-                if (vt <= 0) continue;
-                if (!allowAny && vt > budgetLeft) continue;
+                if (vt <= 0 || vt > budgetLeft) continue;
                 float rws = 1f;
                 if (useLow && meta != null && i < meta.Length && meta[i] != null)
-                    rws = Mathf.Clamp(meta[i].realWorldScale, 1f, 8f);
-                float nw = Mathf.Max(v.Size.x * rws, 0.1f);
-                float nd = Mathf.Max(v.Size.z * rws, 0.1f);
-                float fit = Mathf.Sqrt(Mathf.Max(area, 12f) * areaFac) / Mathf.Max(Mathf.Sqrt(nw * nd), 0.1f);
-                float sc = useLow ? rws * Mathf.Clamp(fit, 0.16f, 1.02f)
-                                  : Mathf.Clamp(fit, 0.10f, 0.72f);
+                    rws = Mathf.Clamp(meta[i].realWorldScale, 0.8f, 10f);
+                float sc = FmPrefabScale(v, rws, useLow, area, realH);
                 float h = v.Size.y * sc;
-                if (h > hCap) { float k = hCap / Mathf.Max(h, 0.01f); sc *= k; h = hCap; }
-                if (sc < 0.06f) continue;
+                if (h > hCap) h = hCap;
                 float fp = Mathf.Max(v.Size.x * sc * v.Size.z * sc, 1f);
                 float score = Mathf.Abs(Mathf.Log(fp / Mathf.Max(area, 4f))) * 1.6f
                             + Mathf.Abs(h - realH) / Mathf.Max(realH, 1f) * 1.1f
@@ -746,7 +755,29 @@ namespace KareraSpec
                 score += (j & 0xff) / 255f * 0.32f;
                 if (score < bestScore) { bestScore = score; best = i; bestSc = sc; }
             }
-            outSc = bestSc;
+            outSc = bestSc; outScore = bestScore;
+            return best;
+        }
+
+        // Cheapest-triangle variant (used when a dense cell exhausts its model
+        // triangle budget) so EVERY urban hull still gets a real zip model.
+        static int FmPickCheapestPrefab(PineVariant[] arr, int[] tris, CityBuildingFactory.Entry[] meta,
+            bool useLow, float area, float realH, out float outSc)
+        {
+            outSc = 1f;
+            if (arr == null || arr.Length == 0) return -1;
+            int best = -1, bestTris = int.MaxValue;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                var v = arr[i];
+                if (v == null) continue;
+                int vt = tris != null && i < tris.Length ? tris[i] : 0;
+                if (vt <= 0 || vt >= bestTris) continue;
+                float rws = 1f;
+                if (useLow && meta != null && i < meta.Length && meta[i] != null)
+                    rws = Mathf.Clamp(meta[i].realWorldScale, 0.8f, 10f);
+                best = i; bestTris = vt; outSc = FmPrefabScale(v, rws, useLow, area, realH);
+            }
             return best;
         }
 
@@ -775,54 +806,72 @@ namespace KareraSpec
             // when matched, otherwise the Quirino low-rise footprint model).
             float realH = FullMapBuildingRules.HeightFor(area, h, b.levels, b.heightM);
 
-            // Urban city buildings from the attached building sets: every
-            // urban cell (>=5 OSM hulls) gets at least one new city/lowrise
-            // prefab (anchor = largest footprint hull), with further towers
-            // budgeted by settlement density; non-selected urban hulls are
-            // rendered as textured facade prisms below.
+            // Complete urban model fill: every urban cell (>=5 OSM hulls)
+            // building hull gets a REAL model from the attached zip kits -
+            // the expanded city2 kit (CityLowRise, ~30 low/mid-rise models on
+            // one shared atlas) and the 15 Buildings.obj tower models
+            // (CityBuildings) - instead of generated facade boxes. Per-cell
+            // triangle budgets keep the Intel UHD frame cost bounded; once a
+            // cell exhausts its budget the cheapest zip model is used so no
+            // urban hull falls back to a flat prism.
             int bcount = d.buildings != null ? d.buildings.Count : 0;
             bool urban = bcount >= FmUrbanMinHulls;
-            if (urban && _fmmCityBld != null && _fmmCityBld.Length > 0
-                && area >= 18f && hn >= 3 && hn <= 16)
+            bool haveLow = _fmmCityLow != null && _fmmCityLow.Length > 0;
+            bool haveBld = _fmmCityBld != null && _fmmCityBld.Length > 0;
+            if (urban && hn >= 3 && area >= 1f && (haveLow || haveBld))
             {
-                int maxCity = bcount >= 80 ? 4 : bcount >= 40 ? 3 : bcount >= 20 ? 2 : 1;
-                if (lod == 1) maxCity = Mathf.Min(maxCity, 2);
                 float cap = lod == 0
-                    ? (bcount >= 80 ? 22000f : bcount >= 40 ? 14000f : 9000f)
-                    : 9000f;
-                if (bud.anchorBi == -2) bud.anchorBi = FmUrbanAnchorHull(d);
-                bool anchor = bi == bud.anchorBi;
-                if (anchor || (bud.city < maxCity && r2 < 0.90f))
+                    ? (bcount >= 80 ? 52000f : bcount >= 40 ? 36000f : bcount >= 20 ? 24000f : 16000f)
+                    : (bcount >= 80 ? 18000f : bcount >= 40 ? 12000f : bcount >= 20 ? 8000f : 5000f);
+                float rem = Mathf.Max(cap - bud.cityTris, 0f);
+                int viLow = -1, viBld = -1;
+                float scLow = 1f, scBld = 1f, scoreLow = float.MaxValue, scoreBld = float.MaxValue;
+                if (haveLow)
+                    viLow = FmPickFittingPrefab(_fmmCityLow, _fmmCityLowTris, _fmmCityLowMeta, true,
+                        area, realH, h, rem, out scLow, out scoreLow);
+                if (haveBld)
+                    viBld = FmPickFittingPrefab(_fmmCityBld, _fmmCityBldTris, _fmmCityBldMeta, false,
+                        area, realH, h, rem, out scBld, out scoreBld);
+                bool useLow; int vi; float sc = 1f;
+                if (viLow >= 0 || viBld >= 0)
                 {
-                    // Prefer the true-scale low-rise kit (city2) for realistic
-                    // 1-5 storey Quirino town buildings; the high-rise
-                    // Buildings.obj set only appears on large footprints.
-                    bool useLow = _fmmCityLow != null && _fmmCityLow.Length > 0
-                                  && (area < 140f || r1 < 0.78f);
-                    var arr = useLow ? _fmmCityLow : _fmmCityBld;
-                    var tris = useLow ? _fmmCityLowTris : _fmmCityBldTris;
-                    var meta = useLow ? _fmmCityLowMeta : _fmmCityBldMeta;
-                    if (arr.Length > 0)
+                    bool pickBld = viBld >= 0 && (viLow < 0
+                        || scoreBld < scoreLow - 0.08f
+                        || (area >= 180f && realH >= 10f && (h & 7u) == 0u && scoreBld < scoreLow + 0.7f));
+                    if (pickBld) { useLow = false; vi = viBld; sc = scBld; }
+                    else { useLow = true; vi = viLow; sc = scLow; }
+                }
+                else
+                {
+                    // Triangle budget exhausted: still replace the hull with
+                    // the cheapest real zip model (no facade/prism fallback).
+                    vi = haveLow ? FmPickCheapestPrefab(_fmmCityLow, _fmmCityLowTris, _fmmCityLowMeta,
+                        true, area, realH, out sc) : -1;
+                    if (vi >= 0) useLow = true;
+                    else
                     {
-                        int vi = FmPickFittingPrefab(arr, tris, meta, useLow, area, realH, h,
-                            cap - bud.cityTris, bud.city == 0, out float sc);
-                        if (vi >= 0)
-                        {
-                            var v = arr[vi];
-                            int vt = tris[vi];
-                            plan.kind = FmBldKind.City;
-                            plan.variant = vi;
-                            plan.lowRise = useLow;
-                            plan.pos = new Vector3(cx, minH - 0.35f, cz);
-                            plan.yawDeg = yaw;
-                            plan.scale = sc;
-                            plan.baseY = minH - 0.35f;
-                            plan.w = v.Size.x * sc; plan.d = v.Size.z * sc; plan.h = v.Size.y * sc;
-                            plan.footprint = area;
-                            bud.city++; bud.cityTris += vt;
-                            return plan;
-                        }
+                        vi = FmPickCheapestPrefab(_fmmCityBld, _fmmCityBldTris, _fmmCityBldMeta,
+                            false, area, realH, out sc);
+                        useLow = false;
                     }
+                }
+                var arr = useLow ? _fmmCityLow : _fmmCityBld;
+                var tris = useLow ? _fmmCityLowTris : _fmmCityBldTris;
+                if (vi >= 0 && arr != null && arr[vi] != null)
+                {
+                    var v = arr[vi];
+                    int vt = tris[vi];
+                    plan.kind = FmBldKind.City;
+                    plan.variant = vi;
+                    plan.lowRise = useLow;
+                    plan.pos = new Vector3(cx, minH - 0.35f, cz);
+                    plan.yawDeg = yaw;
+                    plan.scale = sc;
+                    plan.baseY = minH - 0.35f;
+                    plan.w = v.Size.x * sc; plan.d = v.Size.z * sc; plan.h = v.Size.y * sc;
+                    plan.footprint = area;
+                    bud.city++; bud.cityTris += vt;
+                    return plan;
                 }
             }
 
@@ -899,102 +948,6 @@ namespace KareraSpec
                 }
             }
             return plan;
-        }
-
-        // ---------------- textured urban hull prisms (all urban areas) ----------------
-
-        // Renders one OSM building hull as a textured city facade + tiled roof
-        // in the FmTex cell batch (LOD0/LOD1). Same footprint/height/flip rules
-        // as AddFmBuildings so collision and LOD2 prisms match exactly.
-        void FmEmitUrbanHull(List<FmTexSlot> batch, FmCellData d, FmBuilding b, int bi,
-            float[] gh, int n, float x0, float z0, float invX, float invZ, Color32 tint)
-        {
-            int hn = b.hull.Length / 2;
-            if (hn < 3) return;
-            float cx = 0f, cz = 0f, minH = float.MaxValue;
-            for (int k = 0; k < hn; k++)
-            {
-                float hx = b.hull[k * 2], hz = b.hull[k * 2 + 1];
-                cx += hx; cz += hz;
-                float th = FmGridHeight(gh, n, (hx - x0) * invX, (hz - z0) * invZ);
-                if (th < minH) minH = th;
-            }
-            cx /= hn; cz /= hn;
-            if (minH > 1e8f) minH = b.baseY;
-            float area2 = 0f;
-            for (int k = 0; k < hn; k++)
-            {
-                int k2 = (k + 1) % hn;
-                area2 += b.hull[k * 2] * b.hull[k2 * 2 + 1] - b.hull[k2 * 2] * b.hull[k * 2 + 1];
-            }
-            bool flip = area2 < 0f;
-            uint hsh = FmHash((uint)(d.id * 73856093 ^ bi * 19349663 ^ (int)(cx * 13f) ^ (int)(cz * 17f)));
-            float footprint = Mathf.Max(Mathf.Abs(area2) * 0.5f, 15f);
-            float realH = FullMapBuildingRules.HeightFor(footprint, hsh, b.levels, b.heightM);
-            float baseY = minH - 1.0f;
-            float topY = minH + realH;
-            var wallSlot = FmTexSlotFor(batch, CityBuildingFactory.FacadeMat());
-            var roofSlot = FmTexSlotFor(batch, CityBuildingFactory.RoofMat());
-            // Per-building facade/roof tints (linear bytes) so urban blocks vary.
-            int wc = (int)(hsh % 5u);
-            Color32 wallTint = wc == 0 ? new Color32(255, 246, 228, 255)
-                             : wc == 1 ? new Color32(235, 240, 250, 255)
-                             : wc == 2 ? new Color32(255, 228, 208, 255)
-                             : wc == 3 ? new Color32(226, 226, 216, 255)
-                             : new Color32(246, 235, 202, 255);
-            int rcT = (int)((hsh >> 9) % 4u);
-            Color32 roofTint = rcT == 0 ? new Color32(210, 198, 184, 255)
-                            : rcT == 1 ? new Color32(178, 188, 198, 255)
-                            : rcT == 2 ? new Color32(198, 164, 142, 255)
-                            : new Color32(200, 200, 190, 255);
-            const float tileU = 6.4f, tileV = 5.6f, roofTile = 4.0f;
-            float uAcc = ((hsh & 7)) * 0.37f;
-            float v0 = 0f; // (baseY - baseY) / tileV
-            float v1 = (topY - baseY) / tileV;
-            // Walls (one textured quad per hull edge, outward-facing).
-            for (int k = 0; k < hn; k++)
-            {
-                int i0 = k, i1 = (k + 1) % hn;
-                if (flip) { int tmp = i0; i0 = i1; i1 = tmp; }
-                float ax = b.hull[i0 * 2], az = b.hull[i0 * 2 + 1];
-                float bx = b.hull[i1 * 2], bz = b.hull[i1 * 2 + 1];
-                float dx = bx - ax, dz = bz - az;
-                float len = Mathf.Sqrt(dx * dx + dz * dz);
-                if (len < 0.05f) continue;
-                Vector3 wn = new Vector3(dz / len, 0f, -dx / len);
-                float u0 = uAcc / tileU, u1 = (uAcc + len) / tileU;
-                uAcc += len + 0.05f; // small break so windows do not smear around corners
-                int wb = wallSlot.V.Count;
-                wallSlot.V.Add(new Vector3(ax, baseY, az));
-                wallSlot.V.Add(new Vector3(bx, baseY, bz));
-                wallSlot.V.Add(new Vector3(bx, topY, bz));
-                wallSlot.V.Add(new Vector3(ax, topY, az));
-                wallSlot.N.Add(wn); wallSlot.N.Add(wn); wallSlot.N.Add(wn); wallSlot.N.Add(wn);
-                wallSlot.Uv.Add(new Vector2(u0, v0)); wallSlot.Uv.Add(new Vector2(u1, v0));
-                wallSlot.Uv.Add(new Vector2(u1, v1)); wallSlot.Uv.Add(new Vector2(u0, v1));
-                wallSlot.C.Add(wallTint); wallSlot.C.Add(wallTint); wallSlot.C.Add(wallTint); wallSlot.C.Add(wallTint);
-                wallSlot.T.Add(wb); wallSlot.T.Add(wb + 2); wallSlot.T.Add(wb + 1);
-                wallSlot.T.Add(wb); wallSlot.T.Add(wb + 3); wallSlot.T.Add(wb + 2);
-            }
-            // Roof (textured tar/gravel fan around the centroid).
-            int rc = roofSlot.V.Count;
-            Vector3 roofC = new Vector3(cx, topY, cz);
-            roofSlot.V.Add(roofC); roofSlot.N.Add(Vector3.up);
-            roofSlot.Uv.Add(new Vector2(cx / roofTile, cz / roofTile)); roofSlot.C.Add(roofTint);
-            int rv = rc + 1;
-            for (int k = 0; k < hn; k++)
-            {
-                int i0 = k, i1 = (k + 1) % hn;
-                if (flip) { int tmp = i0; i0 = i1; i1 = tmp; }
-                Vector3 p0 = new Vector3(b.hull[i0 * 2], topY, b.hull[i0 * 2 + 1]);
-                Vector3 p1 = new Vector3(b.hull[i1 * 2], topY, b.hull[i1 * 2 + 1]);
-                roofSlot.V.Add(p0); roofSlot.N.Add(Vector3.up);
-                roofSlot.Uv.Add(new Vector2(p0.x / roofTile, p0.z / roofTile)); roofSlot.C.Add(roofTint);
-                roofSlot.V.Add(p1); roofSlot.N.Add(Vector3.up);
-                roofSlot.Uv.Add(new Vector2(p1.x / roofTile, p1.z / roofTile)); roofSlot.C.Add(roofTint);
-                roofSlot.T.Add(rc); roofSlot.T.Add(rv + 1); roofSlot.T.Add(rv);
-                rv += 2;
-            }
         }
 
         // ---------------- brand signage (shared atlas, one submesh) ----------------
@@ -1340,7 +1293,6 @@ namespace KareraSpec
             float splitLen = Mathf.Max(spanX / Mathf.Max(n, 1), spanZ / Mathf.Max(n, 1)) * 1.5f;
             var bufA = new float[16 * 5];
             var bufB = new float[16 * 5];
-            var bufC = new float[16 * 5];
             int emitted = 0;
 
             FmRoadSkinVert Mid(FmRoadSkinVert a, FmRoadSkinVert b)
@@ -1358,74 +1310,44 @@ namespace KareraSpec
             void EmitLeaf(FmRoadSkinVert v0, FmRoadSkinVert v1, FmRoadSkinVert v2,
                 int tile, float tileLen, float lift, bool plainFallback)
             {
-                if (plainFallback)
+                if (tile < 0 || tile > 3) tile = CityKitFactory.RoadTilePlain;
+                // lf already spans the FULL carriageway 0..1 (computed on the
+                // source ribbon before subdivision), so the kit panel maps
+                // once across the road width; only repeat along the road in
+                // seamless tileLen panels (no inset gap at panel seams).
+                float lonMin = Mathf.Min(v0.lon, Mathf.Min(v1.lon, v2.lon));
+                float lonMax = Mathf.Max(v0.lon, Mathf.Max(v1.lon, v2.lon));
+                int k0 = Mathf.FloorToInt(lonMin / tileLen);
+                int k1 = Mathf.FloorToInt(lonMax / tileLen);
+                if (k1 - k0 > 24) k1 = k0 + 24;
+                for (int k = k0; k <= k1; k++)
                 {
-                    // Odd junction fan / sliver where the shortest edge is not a
-                    // clean cross-section: fill with plain kit asphalt.
-                    int fb = slot.V.Count;
-                    slot.V.Add(new Vector3(v0.x, v0.y + lift, v0.z)); slot.N.Add(Vector3.up);
-                    slot.Uv.Add(CityKitFactory.RoadUv(CityKitFactory.RoadTilePlain, 0.09f, 0.09f)); slot.C.Add(tint);
-                    slot.V.Add(new Vector3(v1.x, v1.y + lift, v1.z)); slot.N.Add(Vector3.up);
-                    slot.Uv.Add(CityKitFactory.RoadUv(CityKitFactory.RoadTilePlain, 0.09f, 0.91f)); slot.C.Add(tint);
-                    slot.V.Add(new Vector3(v2.x, v2.y + lift, v2.z)); slot.N.Add(Vector3.up);
-                    slot.Uv.Add(CityKitFactory.RoadUv(CityKitFactory.RoadTilePlain, 0.91f, 0.5f)); slot.C.Add(tint);
-                    slot.T.Add(fb); slot.T.Add(fb + 2); slot.T.Add(fb + 1);
-                    emitted++;
-                    return;
-                }
-                // Runtime triangles span about half a carriageway (Loop 1->4).
-                // Clip into unit lateral slabs too, so lf excursions slightly
-                // outside 0..1 are covered (repeating the panel) instead of
-                // leaving dark slivers where overlapping road ribbons poke.
-                float lfMin = Mathf.Min(v0.lf, Mathf.Min(v1.lf, v2.lf));
-                float lfMax = Mathf.Max(v0.lf, Mathf.Max(v1.lf, v2.lf));
-                int latK0 = Mathf.FloorToInt(lfMin);
-                int latK1 = Mathf.FloorToInt(lfMax);
-                if (latK1 - latK0 > 3) latK1 = latK0 + 3;
-                for (int latK = latK0; latK <= latK1; latK++)
-                {
-                    float latLo = latK, latHi = latK + 1;
+                    float lonLo = k * tileLen, lonHi = (k + 1) * tileLen;
                     bufA[0] = v0.lf; bufA[1] = v0.lon; bufA[2] = v0.x; bufA[3] = v0.y; bufA[4] = v0.z;
                     bufA[5] = v1.lf; bufA[6] = v1.lon; bufA[7] = v1.x; bufA[8] = v1.y; bufA[9] = v1.z;
                     bufA[10] = v2.lf; bufA[11] = v2.lon; bufA[12] = v2.x; bufA[13] = v2.y; bufA[14] = v2.z;
                     int pn = 3;
-                    pn = FmClipRoadPoly(bufA, pn, bufB, 0, latLo, true); if (pn < 3) continue;
-                    pn = FmClipRoadPoly(bufB, pn, bufA, 0, latHi, false); if (pn < 3) continue;
-                    float lonMin = bufA[1], lonMax = bufA[1];
-                    for (int q = 1; q < pn; q++)
+                    pn = FmClipRoadPoly(bufA, pn, bufB, 1, lonLo, true); if (pn < 3) continue;
+                    pn = FmClipRoadPoly(bufB, pn, bufA, 1, lonHi, false); if (pn < 3) continue;
+                    int baseIdx = slot.V.Count;
+                    for (int q = 0; q < pn; q++)
                     {
-                        float v = bufA[q * 5 + 1];
-                        if (v < lonMin) lonMin = v;
-                        if (v > lonMax) lonMax = v;
+                        int bq = q * 5;
+                        float lfLocal = Mathf.Clamp01(bufA[bq]);
+                        float lonFrac = (bufA[bq + 1] - lonLo) / tileLen;
+                        slot.V.Add(new Vector3(bufA[bq + 2], bufA[bq + 3] + lift, bufA[bq + 4]));
+                        slot.N.Add(Vector3.up);
+                        slot.Uv.Add(CityKitFactory.RoadUv(tile, lfLocal, lonFrac));
+                        slot.C.Add(tint);
                     }
-                    int k0 = Mathf.FloorToInt(lonMin / tileLen);
-                    int k1 = Mathf.FloorToInt(lonMax / tileLen);
-                    if (k1 - k0 > 24) k1 = k0 + 24;
-                    for (int k = k0; k <= k1; k++)
+                    for (int q = 1; q + 1 < pn; q++)
                     {
-                        float lonLo = k * tileLen, lonHi = (k + 1) * tileLen;
-                        int qn = FmClipRoadPoly(bufA, pn, bufC, 1, lonLo, true); if (qn < 3) continue;
-                        qn = FmClipRoadPoly(bufC, qn, bufB, 1, lonHi, false); if (qn < 3) continue;
-                        int baseIdx = slot.V.Count;
-                        for (int q = 0; q < qn; q++)
-                        {
-                            int bq = q * 5;
-                            float lfLocal = bufB[bq] - latLo;
-                            float lonFrac = (bufB[bq + 1] - lonLo) / tileLen;
-                            slot.V.Add(new Vector3(bufB[bq + 2], bufB[bq + 3] + lift, bufB[bq + 4]));
-                            slot.N.Add(Vector3.up);
-                            slot.Uv.Add(CityKitFactory.RoadUv(tile, lfLocal, lonFrac));
-                            slot.C.Add(tint);
-                        }
-                        for (int q = 1; q + 1 < qn; q++)
-                        {
-                            // front-face winding matches AddFmOverlay (0, i+1, i)
-                            slot.T.Add(baseIdx);
-                            slot.T.Add(baseIdx + q + 1);
-                            slot.T.Add(baseIdx + q);
-                        }
-                        emitted++;
+                        // front-face winding matches AddFmOverlay (0, i+1, i)
+                        slot.T.Add(baseIdx);
+                        slot.T.Add(baseIdx + q + 1);
+                        slot.T.Add(baseIdx + q);
                     }
+                    emitted++;
                 }
             }
 
@@ -1463,51 +1385,37 @@ namespace KareraSpec
                 EmitLeaf(v0, v1, v2, tile, tileLen, lift, plainFallback);
             }
 
-            for (int i = 0; i + 8 < src.Count; i += 9)
+            int triCount = src.Count / 9;
+            bool haveSkin = d.roadSkinTile != null && d.roadSkinTile.Count >= triCount
+                            && d.roadSkinLf != null && d.roadSkinLf.Count >= triCount * 3
+                            && d.roadSkinLon != null && d.roadSkinLon.Count >= triCount * 3;
+            for (int i = 0, tri = 0; i + 8 < src.Count; i += 9, tri++)
             {
                 float ax = src[i], ay = src[i + 1], az = src[i + 2];
                 float bx = src[i + 3], by = src[i + 4], bz = src[i + 5];
                 float cx = src[i + 6], cy = src[i + 7], cz = src[i + 8];
-                float e01x = bx - ax, e01z = bz - az; float l01 = Mathf.Sqrt(e01x * e01x + e01z * e01z);
-                float e12x = cx - bx, e12z = cz - bz; float l12 = Mathf.Sqrt(e12x * e12x + e12z * e12z);
-                float e20x = ax - cx, e20z = az - cz; float l20 = Mathf.Sqrt(e20x * e20x + e20z * e20z);
-                float px0, py0, pz0, px1, py1, pz1, px2, py2, pz2, shortLen;
-                if (l01 <= l12 && l01 <= l20)
-                { px0 = ax; py0 = ay; pz0 = az; px1 = bx; py1 = by; pz1 = bz; px2 = cx; py2 = cy; pz2 = cz; shortLen = l01; }
-                else if (l12 <= l01 && l12 <= l20)
-                { px0 = bx; py0 = by; pz0 = bz; px1 = cx; py1 = cy; pz1 = cz; px2 = ax; py2 = ay; pz2 = az; shortLen = l12; }
-                else
-                { px0 = cx; py0 = cy; pz0 = cz; px1 = ax; py1 = ay; pz1 = az; px2 = bx; py2 = by; pz2 = bz; shortLen = l20; }
-                if (shortLen < 0.10f) continue;
-                float width = 2f * shortLen; // runtime triangle = half the source cross-section
-                if (width > 60f) continue;
-                float nlx = (px1 - px0) / shortLen, nlz = (pz1 - pz0) / shortLen;
-                float lf2 = ((px2 - px0) * nlx + (pz2 - pz0) * nlz) / shortLen;
-                bool plainFallback = lf2 < -0.45f || lf2 > 1.45f;
-                int tile;
-                if (plainFallback) tile = CityKitFactory.RoadTilePlain;
+                int tile = CityKitFactory.RoadTilePlain;
+                float l0, l1, l2, o0, o1, o2;
+                if (haveSkin)
+                {
+                    tile = d.roadSkinTile[tri];
+                    l0 = d.roadSkinLf[tri * 3]; l1 = d.roadSkinLf[tri * 3 + 1]; l2 = d.roadSkinLf[tri * 3 + 2];
+                    o0 = d.roadSkinLon[tri * 3]; o1 = d.roadSkinLon[tri * 3 + 1]; o2 = d.roadSkinLon[tri * 3 + 2];
+                }
                 else
                 {
-                    var kind = FullMapMapStyle.KindOfWidth(width);
-                    switch (kind)
-                    {
-                        case FullMapRoadKind.Lane1: tile = CityKitFactory.RoadTilePlain; break;
-                        case FullMapRoadKind.TwoLane: tile = CityKitFactory.RoadTileTwoLane; break;
-                        case FullMapRoadKind.TwoLaneBike: tile = CityKitFactory.RoadTileTwoLaneBike; break;
-                        default: tile = CityKitFactory.RoadTileFourLane; break;
-                    }
+                    l0 = 0f; l1 = 1f; l2 = 0f;
+                    o0 = ax + az; o1 = bx + bz; o2 = cx + cz;
                 }
                 float tileLen = CityKitFactory.RoadTileLengthM(tile);
-                float tx = -nlz, tz = nlx;
-                if (tx < -1e-5f || (Mathf.Abs(tx) <= 1e-5f && tz < 0f)) { tx = -tx; tz = -tz; }
-                var r0 = new FmRoadSkinVert { lf = 0f, lon = px0 * tx + pz0 * tz, x = px0, y = py0, z = pz0 };
-                var r1 = new FmRoadSkinVert { lf = 1f, lon = px1 * tx + pz1 * tz, x = px1, y = py1, z = pz1 };
-                var r2 = new FmRoadSkinVert { lf = lf2, lon = px2 * tx + pz2 * tz, x = px2, y = py2, z = pz2 };
+                var r0 = new FmRoadSkinVert { lf = l0, lon = o0, x = ax, y = ay, z = az };
+                var r1 = new FmRoadSkinVert { lf = l1, lon = o1, x = bx, y = by, z = bz };
+                var r2 = new FmRoadSkinVert { lf = l2, lon = o2, x = cx, y = cy, z = cz };
                 r0.y = FmRoadLiftY(new Vector3(r0.x, r0.y, r0.z), gh, n, invX, invZ, x0, z0, spanX, spanZ);
                 r1.y = FmRoadLiftY(new Vector3(r1.x, r1.y, r1.z), gh, n, invX, invZ, x0, z0, spanX, spanZ);
                 r2.y = FmRoadLiftY(new Vector3(r2.x, r2.y, r2.z), gh, n, invX, invZ, x0, z0, spanX, spanZ);
                 float lift = 0.045f + (((uint)i * 2654435761u) & 7u) * 0.0015f;
-                SplitEmit(r0, r1, r2, 0, tile, tileLen, lift, plainFallback);
+                SplitEmit(r0, r1, r2, 0, tile, tileLen, lift, false);
             }
             if (emitted > 0)
             {
@@ -1552,8 +1460,8 @@ namespace KareraSpec
             }
             bool InCell(float x, float z) => x >= x0 + 1f && x <= x0 + spanX - 1f && z >= z0 + 1f && z <= z0 + spanZ - 1f;
 
-            // ---- 1. buildings: city buildings, textured urban hulls, houses ----
-            int cityHullsEmitted = 0, cityPrefabsEmitted = 0;
+            // ---- 1. buildings: real zip models (city2 kit + Buildings.obj) + rural houses ----
+            int cityModelsEmitted = 0, cityBldEmitted = 0;
             if (d.buildings != null && d.buildings.Count > 0)
             {
                 var bud = new FmBldBudget();
@@ -1575,11 +1483,9 @@ namespace KareraSpec
                     var rot = Quaternion.Euler(0f, plan.yawDeg, 0f);
                     if (plan.kind == FmBldKind.Prism)
                     {
-                        if (FmUrbanCell(d))
-                        {
-                            FmEmitUrbanHull(batch, d, b, bi, gh, n, x0, z0, invX, invZ, texTint);
-                            cityHullsEmitted++;
-                        }
+                        // Degenerate/tiny hulls stay vertex-colour prisms in the
+                        // cell mesh (emitted by AddFmBuildings); no generated
+                        // facade boxes anywhere.
                     }
                     else if (plan.kind == FmBldKind.House)
                     {
@@ -1597,7 +1503,8 @@ namespace KareraSpec
                         {
                             FmTexAddVariant(batch, cv, plan.pos, plan.yawDeg,
                                 new Vector3(plan.scale, plan.scale, plan.scale), texTint);
-                            cityPrefabsEmitted++;
+                            cityModelsEmitted++;
+                            if (!plan.lowRise) cityBldEmitted++;
                             if (lod0 && colV != null)
                                 FmAddBoxCollider(colV, colT, plan.pos + Vector3.up * (plan.h * 0.5f - 0.12f),
                                     new Vector3(plan.w * 0.84f, plan.h + 0.3f, plan.d * 0.84f), rot);
@@ -1697,18 +1604,18 @@ namespace KareraSpec
                     }
                 }
                 _fmSignsByCell[d.id] = signsInCell;
-                _fmPrefabsByCell[d.id] = cityPrefabsEmitted;
+                _fmPrefabsByCell[d.id] = cityModelsEmitted;
             }
-            if (cityHullsEmitted > 0)
+            if (cityModelsEmitted > 0)
             {
-                if (_fmCityHullCells.Add(d.id)) _fmCityHullCount += cityHullsEmitted;
+                if (_fmCityHullCells.Add(d.id)) _fmCityHullCount += cityModelsEmitted;
                 if (!_fmCityBldLogged)
                 {
                     _fmCityBldLogged = true;
-                    UnityEngine.Debug.Log($"TrackBuilder: city buildings placed in cell {d.ci},{d.cz} (hulls={cityHullsEmitted} prefabs={cityPrefabsEmitted})");
+                    UnityEngine.Debug.Log($"TrackBuilder: urban models placed in cell {d.ci},{d.cz} (models={cityModelsEmitted} buildingsObj={cityBldEmitted})");
                 }
             }
-            if (cityPrefabsEmitted > 0 && _fmCityPrefabCells.Add(d.id)) _fmCityPrefabCount += cityPrefabsEmitted;
+            if (cityBldEmitted > 0 && _fmCityPrefabCells.Add(d.id)) _fmCityPrefabCount += cityBldEmitted;
 
             // ---- 2. set dressers: gradient trees, flowers, grass (LOD0+1) ----
             string theme = th.theme ?? "valley";

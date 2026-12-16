@@ -55,6 +55,16 @@ namespace KareraSpec
         {
             public float[] verts;
             public int[] tris;
+            // Road lane-skin attributes, aligned per triangle corner with
+            // `tris` after smoothing: lateral coordinate across the FULL road
+            // width (0..1), longitudinal world coordinate (metres) and kit
+            // panel type (CityKitFactory.RoadTile*). Computed on the source
+            // ribbon triangles BEFORE Loop subdivision so the kit pattern is
+            // mapped once across the full carriageway instead of repeating on
+            // every subdivided half-width triangle.
+            public float[] skinLf;
+            public float[] skinLon;
+            public byte[] skinTile;
         }
         class FmBuilding
         {
@@ -75,6 +85,11 @@ namespace KareraSpec
             public int ci, cz, id;
             public float x0, z0, x1, z1;
             public readonly List<float> roadTop = new List<float>();
+            // Lane-skin attributes parallel to roadTop (3 lf + 3 lon floats
+            // and 1 tile byte per triangle).
+            public readonly List<float> roadSkinLf = new List<float>();
+            public readonly List<float> roadSkinLon = new List<float>();
+            public readonly List<byte> roadSkinTile = new List<byte>();
             public readonly List<float> roadSkirt = new List<float>();
             // Flat road-edge shoulder apron quads (same level as the road
             // edge, extending outward before the embankment skirt).
@@ -813,9 +828,72 @@ namespace KareraSpec
         // station corner into a snake-like curve while staying within a
         // clamped 1.0 m of the 3D tile model. Tile-border vertices are
         // frozen so per-tile smoothing can never crack a seam.
+        // Source-level road skin attributes: the pre-subdivision triangles are
+        // half-quads of the road ribbon whose shortest edge spans the FULL
+        // carriageway width, so lf 0..1 maps the kit panel once across the
+        // road (no duplicated lane lines). Longitudinal coordinate is a world
+        // projection along a canonical tangent; kit road panels tile
+        // seamlessly along it.
+        static void BuildFmRoadSkinSource(FmMesh m)
+        {
+            int tc = m.tris.Length / 3;
+            var lf = new float[tc * 3];
+            var lon = new float[tc * 3];
+            var tile = new byte[tc];
+            for (int t = 0; t < tc; t++)
+            {
+                int ia = m.tris[t * 3], ib = m.tris[t * 3 + 1], ic = m.tris[t * 3 + 2];
+                float ax = m.verts[ia * 3], az = m.verts[ia * 3 + 2];
+                float bx = m.verts[ib * 3], bz = m.verts[ib * 3 + 2];
+                float cx = m.verts[ic * 3], cz = m.verts[ic * 3 + 2];
+                float l01 = Mathf.Sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+                float l12 = Mathf.Sqrt((cx - bx) * (cx - bx) + (cz - bz) * (cz - bz));
+                float l20 = Mathf.Sqrt((ax - cx) * (ax - cx) + (az - cz) * (az - cz));
+                int e0, e1, e2; float shortLen;
+                if (l01 <= l12 && l01 <= l20) { e0 = 0; e1 = 1; e2 = 2; shortLen = l01; }
+                else if (l12 <= l01 && l12 <= l20) { e0 = 1; e1 = 2; e2 = 0; shortLen = l12; }
+                else { e0 = 2; e1 = 0; e2 = 1; shortLen = l20; }
+                float[] px = { ax, bx, cx }, pz = { az, bz, cz };
+                if (shortLen < 0.6f)
+                {
+                    // Tiny junction sliver: plain asphalt across the whole triangle.
+                    tile[t] = (byte)CityKitFactory.RoadTilePlain;
+                    lf[t * 3] = 0f; lf[t * 3 + 1] = 1f; lf[t * 3 + 2] = 0f;
+                    lon[t * 3] = ax + az; lon[t * 3 + 1] = bx + bz; lon[t * 3 + 2] = cx + cz;
+                    continue;
+                }
+                float p0x = px[e0], p0z = pz[e0], p1x = px[e1], p1z = pz[e1], p2x = px[e2], p2z = pz[e2];
+                float nlx = (p1x - p0x) / shortLen, nlz = (p1z - p0z) / shortLen;
+                float lf2 = ((p2x - p0x) * nlx + (p2z - p0z) * nlz) / shortLen;
+                float width = shortLen; // pre-subdivision shortest edge = full carriageway width
+                bool fallback = width > 60f || lf2 < -0.5f || lf2 > 1.5f;
+                if (fallback) tile[t] = (byte)CityKitFactory.RoadTilePlain;
+                else
+                {
+                    switch (FullMapMapStyle.KindOfWidth(width))
+                    {
+                        case FullMapRoadKind.Lane1: tile[t] = (byte)CityKitFactory.RoadTilePlain; break;
+                        case FullMapRoadKind.TwoLane: tile[t] = (byte)CityKitFactory.RoadTileTwoLane; break;
+                        case FullMapRoadKind.TwoLaneBike: tile[t] = (byte)CityKitFactory.RoadTileTwoLaneBike; break;
+                        default: tile[t] = (byte)CityKitFactory.RoadTileFourLane; break;
+                    }
+                }
+                float tx = -nlz, tz = nlx;
+                if (tx < -1e-5f || (Mathf.Abs(tx) <= 1e-5f && tz < 0f)) { tx = -tx; tz = -tz; }
+                float[] clf = new float[3]; clf[e0] = 0f; clf[e1] = 1f; clf[e2] = lf2;
+                for (int k = 0; k < 3; k++)
+                {
+                    lf[t * 3 + k] = clf[k];
+                    lon[t * 3 + k] = px[k] * tx + pz[k] * tz;
+                }
+            }
+            m.skinLf = lf; m.skinLon = lon; m.skinTile = tile;
+        }
+
         void SmoothFmRoadMesh(FmMesh m, FmTile tile)
         {
             int vc = m.verts.Length / 3, tc = m.tris.Length / 3;
+            BuildFmRoadSkinSource(m);
             if (vc < 10 || tc < 10) return;
             float xMin = tile.x0, xMax = tile.x0 + tile.dx * (tile.nx - 1);
             float zMin = tile.z0, zMax = tile.z0 + tile.dz * (tile.ny - 1);
@@ -865,14 +943,31 @@ namespace KareraSpec
                 return id;
             }
             var ntris = new List<int>(tc * 12);
+            var srcLf = m.skinLf; var srcLon = m.skinLon; var srcTile = m.skinTile;
+            var nLf = new List<float>(tc * 12);
+            var nLon = new List<float>(tc * 12);
+            var nTile = new List<byte>(tc * 4);
+            void AddSub(int i0, int i1, int i2,
+                float l0, float l1, float l2, float o0, float o1, float o2, byte tl)
+            {
+                ntris.Add(i0); ntris.Add(i1); ntris.Add(i2);
+                nLf.Add(l0); nLf.Add(l1); nLf.Add(l2);
+                nLon.Add(o0); nLon.Add(o1); nLon.Add(o2);
+                nTile.Add(tl);
+            }
             for (int t = 0; t < tc; t++)
             {
                 int a = m.tris[t * 3], b = m.tris[t * 3 + 1], c = m.tris[t * 3 + 2];
                 int mab = Mid(a, b), mbc = Mid(b, c), mca = Mid(c, a);
-                ntris.Add(a); ntris.Add(mab); ntris.Add(mca);
-                ntris.Add(mab); ntris.Add(b); ntris.Add(mbc);
-                ntris.Add(mca); ntris.Add(mbc); ntris.Add(c);
-                ntris.Add(mab); ntris.Add(mbc); ntris.Add(mca);
+                float la = srcLf[t * 3], lb = srcLf[t * 3 + 1], lc = srcLf[t * 3 + 2];
+                float oa = srcLon[t * 3], ob = srcLon[t * 3 + 1], oc = srcLon[t * 3 + 2];
+                float lab = (la + lb) * 0.5f, lbc = (lb + lc) * 0.5f, lca = (lc + la) * 0.5f;
+                float oab = (oa + ob) * 0.5f, obc = (ob + oc) * 0.5f, oca = (oc + oa) * 0.5f;
+                byte tl = srcTile[t];
+                AddSub(a, mab, mca, la, lab, lca, oa, oab, oca, tl);
+                AddSub(mab, b, mbc, lab, lb, lbc, oab, ob, obc, tl);
+                AddSub(mca, mbc, c, lca, lbc, lc, oca, obc, oc, tl);
+                AddSub(mab, mbc, mca, lab, lbc, lca, oab, obc, oca, tl);
             }
             void ClampDisp(int id, float ox, float oy, float oz)
             {
@@ -917,6 +1012,9 @@ namespace KareraSpec
             }
             m.verts = nv.ToArray();
             m.tris = ntris.ToArray();
+            m.skinLf = nLf.ToArray();
+            m.skinLon = nLon.ToArray();
+            m.skinTile = nTile.ToArray();
         }
 
         // Junction height unification: crossing ribbons in the source mesh
@@ -1185,6 +1283,28 @@ namespace KareraSpec
                 dst.Add(ax); dst.Add(ay); dst.Add(az);
                 dst.Add(bx); dst.Add(by); dst.Add(bz);
                 dst.Add(cx); dst.Add(cy); dst.Add(cz);
+                if (layer == 0)
+                {
+                    int tri = i / 3;
+                    var cd = _fmCellData[id];
+                    if (m.skinTile != null && tri < m.skinTile.Length
+                        && m.skinLf != null && m.skinLf.Length >= tri * 3 + 3
+                        && m.skinLon != null && m.skinLon.Length >= tri * 3 + 3)
+                    {
+                        cd.roadSkinTile.Add(m.skinTile[tri]);
+                        for (int k = 0; k < 3; k++)
+                        {
+                            cd.roadSkinLf.Add(m.skinLf[tri * 3 + k]);
+                            cd.roadSkinLon.Add(m.skinLon[tri * 3 + k]);
+                        }
+                    }
+                    else
+                    {
+                        cd.roadSkinTile.Add((byte)CityKitFactory.RoadTilePlain);
+                        cd.roadSkinLf.Add(0f); cd.roadSkinLf.Add(1f); cd.roadSkinLf.Add(0f);
+                        cd.roadSkinLon.Add(ax + az); cd.roadSkinLon.Add(bx + bz); cd.roadSkinLon.Add(cx + cz);
+                    }
+                }
             }
         }
 
@@ -2855,10 +2975,6 @@ namespace KareraSpec
                     var bplan = FmPlanBuilding(d, thB, budB, bi, b, gh, n, x0, z0, invX, invZ, lod);
                     if (bplan.kind != FmBldKind.Prism) continue;
                 }
-                // Urban cells (>=5 OSM hulls) render every remaining hull as a
-                // textured city facade/roof prism in AddFmDressing; skip the
-                // vertex-coloured visual here but still emit the LOD0 collider.
-                bool texUrban = _fmDressReady && allowUpgrade && lod <= 1 && FmUrbanCell(d);
                 float cx = 0f, cz = 0f;
                 float minH = float.MaxValue;
                 for (int k = 0; k < hn; k++)
@@ -2909,16 +3025,13 @@ namespace KareraSpec
                     float len = Mathf.Sqrt(dx * dx + dz * dz);
                     if (len < 0.05f) continue;
                     Vector3 wn = new Vector3(dz / len, 0f, -dx / len);
-                    if (!texUrban)
-                    {
-                        int wb = v.Count;
-                        v.Add(new Vector3(ax, baseY, az)); v.Add(new Vector3(bx, baseY, bz));
-                        v.Add(new Vector3(bx, topY, bz)); v.Add(new Vector3(ax, topY, az));
-                        nrm.Add(wn); nrm.Add(wn); nrm.Add(wn); nrm.Add(wn);
-                        col.Add(wallDark); col.Add(wallDark); col.Add(wall); col.Add(wall);
-                        tris.Add(wb); tris.Add(wb + 2); tris.Add(wb + 1);
-                        tris.Add(wb); tris.Add(wb + 3); tris.Add(wb + 2);
-                    }
+                    int wb = v.Count;
+                    v.Add(new Vector3(ax, baseY, az)); v.Add(new Vector3(bx, baseY, bz));
+                    v.Add(new Vector3(bx, topY, bz)); v.Add(new Vector3(ax, topY, az));
+                    nrm.Add(wn); nrm.Add(wn); nrm.Add(wn); nrm.Add(wn);
+                    col.Add(wallDark); col.Add(wallDark); col.Add(wall); col.Add(wall);
+                    tris.Add(wb); tris.Add(wb + 2); tris.Add(wb + 1);
+                    tris.Add(wb); tris.Add(wb + 3); tris.Add(wb + 2);
                     if (collectCollider && colV != null)
                     {
                         int cb = colV.Count;
@@ -2931,22 +3044,16 @@ namespace KareraSpec
                 // Flat roof (fan around centroid).
                 int rc = v.Count;
                 Vector3 roofC = new Vector3(cx, topY, cz);
-                if (!texUrban)
-                {
-                    v.Add(roofC); nrm.Add(Vector3.up); col.Add(roof);
-                }
+                v.Add(roofC); nrm.Add(Vector3.up); col.Add(roof);
                 for (int k = 0; k < hn; k++)
                 {
                     int i0 = k, i1 = (k + 1) % hn;
                     if (flip) { int tmp = i0; i0 = i1; i1 = tmp; }
-                    if (!texUrban)
-                    {
-                        v.Add(new Vector3(b.hull[i0 * 2], topY, b.hull[i0 * 2 + 1]));
-                        v.Add(new Vector3(b.hull[i1 * 2], topY, b.hull[i1 * 2 + 1]));
-                        nrm.Add(Vector3.up); nrm.Add(Vector3.up);
-                        col.Add(roof); col.Add(roof);
-                        tris.Add(rc); tris.Add(rc + 2 + k * 2); tris.Add(rc + 1 + k * 2);
-                    }
+                    v.Add(new Vector3(b.hull[i0 * 2], topY, b.hull[i0 * 2 + 1]));
+                    v.Add(new Vector3(b.hull[i1 * 2], topY, b.hull[i1 * 2 + 1]));
+                    nrm.Add(Vector3.up); nrm.Add(Vector3.up);
+                    col.Add(roof); col.Add(roof);
+                    tris.Add(rc); tris.Add(rc + 2 + k * 2); tris.Add(rc + 1 + k * 2);
                     if (collectCollider && colV != null)
                     {
                         int cb = colV.Count;

@@ -180,15 +180,12 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   railPost` grounding gates pass), with **TILEAUDIT CITYKIT cells=386
   quadrants=24/24 | roadCells=1132 roadQuadrants=24/24
   roadOverlayTris=2,558,292** confirming the modular pavement plazas and
-  kit road skin reach every tile, and **TILEAUDIT CITYBLD hullCells=853
-  hullQuadrants=24/24 hulls=47,930 | prefabCells=853 prefabQuadrants=24/24
-  prefabs=2,222** confirming the urban building fill reaches every quadrant.
+  kit road skin reach every tile, and **TILEAUDIT CITYBLD modelCells=853 modelQuadrants=24/24 models=51,624 (urban buildings replaced with real city2/Buildings.obj zip models) | bldCells=766 bldQuadrants=24/24 bldModels=2,675 (Buildings.obj high-detail)** confirming every urban hull is a real zip model (no generated facade boxes) across all 24 quadrants. The complete-replacement kit is 33 CityLowRise models from city buildings 2.rar on one shared 2048² atlas + 15 Buildings.obj models; per-cell triangle budgets 16-52k LOD0 / 5-18k LOD1 with cheapest 22-tri fallback; FBX meta isReadable=1 + Z-up→Y-up mesh conversion fixed player visibility.
   **Real building sizes** (OSM levels/height + footprint low-rise model,
   prefab uniform-scale fit, 18 m cap): every tile logs `TILEAUDIT <tile> BLD`
   with `over18=0`; per-tile height medians are 3.41–6.20 m and the max is
   15.8 m (5-storey Capitol Plaza Hotel in D3; Santiago City A3 3–5F tagged
-  buildings). **Brand signage**: **TILEAUDIT BRAND signCells=681
-  signQuadrants=24/24 signs=2,510 osmNamedHulls=196** using one shared 2048²
+  buildings). **Brand signage**: **TILEAUDIT BRAND signCells=683 signQuadrants=24/24 signs=2,449 osmNamedHulls=196** using one shared 2048²
   atlas (`brand_signs.jpg`, 64 cells: 36 real PH brands + storefront/civic
   signs); `node Tools/verify_fullmap_buildings.js` is **24/24 PASS** and
   `Docs/FullMapBuildingsPerTile.md` lists per-quadrant hull/footprint/tag/brand
@@ -197,11 +194,7 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   `node Tools/verify_fullmap_hills.js` is **24/24 PASS** (world elevation
   66.5-822.0 m unchanged; mean slope +6.5%); `verify_fullmap_road_classes.js`
   PASS.
-- Player build succeeds with 0 compile errors (**182.1 MB**). Live 24-quadrant
-  tour via the tile teleport grid: 57–60 FPS, no exceptions, textured city
-  buildings at realistic 1–5 storey heights and crisp brand/place fascia signs
-  (e.g. Mang Inasal storefront sign visible in C3; OSM-tagged brands mapped
-  where OSM building ways exist).
+- Player build succeeds with 0 compile errors (**191.1 MB**). Live 24-quadrant tour via the tile teleport grid: 56-60 FPS, no exceptions, real zip-model buildings at realistic 1-5 storey heights (varied houses, shops, apartments and mid-rise towers instead of uniform facade boxes) and crisp brand/place fascia signs (e.g. Mang Inasal sign on a C3 OSM storefront; OSM-tagged brands mapped where OSM building ways exist). Road lane lines are continuous after the source-frame full-width kit mapping fix (no duplicated half-width lines or panel-seam gaps).
 - Live player checks on Intel UHD: **60 FPS** once the spawn stream settles
   (28 FPS briefly during the initial 23-cell preload), with the 4.2 km
   sightline ring (LOD0–LOD3), local road-network minimap, merged vegetation and

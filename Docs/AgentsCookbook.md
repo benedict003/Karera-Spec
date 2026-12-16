@@ -171,12 +171,21 @@ placement philosophy, then anchor every object to its real-world location:
   - `TwoLane` (4.5–6.0 m): kit04 solid white edge lines
   - `TwoLaneBike` (6.0–9.0 m): kit05 yellow centre + white edge lines
   - `FourLane` (≥ 9.0 m): kit03 white dashed centre + white edge lines
-- Every runtime triangle is first lifted/subdivided with the same rules as
-  `AddFmOverlay`/`EmitRoad`, then projected into lateral/longitudinal road
-  space and clipped into 5.7 m kit panels (repeating laterally on excursions),
-  offset +4.5–15 mm above the drawn road. Collision, `roadTop`, route spine
-  dashes and the checkered start strips are untouched; all 24 quadrants get
-  the skin.
+- **Continuous lane lines (source-frame lf/lon)**: `SmoothFmRoadMesh` calls
+  `BuildFmRoadSkinSource` on the raw ribbon triangles BEFORE Loop 1→4
+  subdivision. The pre-subdivision shortest edge spans the FULL carriageway,
+  so each source triangle stores lateral `lf` 0..1 across the whole width,
+  a canonical-tangent longitudinal `lon`, and its kit panel type
+  (`FmMesh.skinLf/skinLon/skinTile`). Subdivision interpolates these per
+  corner, `BucketLayerTriangles` copies them into `FmCellData.roadSkin*`
+  parallel to `roadTop`, and `FmEmitCityKitRoads` maps the kit panel ONCE
+  across the full road width (no per-half-width repetition) and once per
+  seamless 5.7 m/7.96 m longitudinal panel. `CityKitFactory.RoadUv` uses
+  longitudinal 0..1 with no 2% inset (the inset was cutting dashes/lines every
+  panel seam); lateral keeps a 3% inset away from atlas neighbours. Skin
+  vertices still ride on `FmRoadLiftY` +4.5–15 mm above the drawn road.
+  Collision, `roadTop`, route spine dashes and the checkered start strips are
+  untouched; all 24 quadrants get the skin.
 - **Plazas**: a deterministic 2×2 cluster of kit slabs is placed in LOD0 cells
   across all quadrants, weighted by `houses` + town/farmland themes, terrain-
   conformed and rejected unless clear of roads/water/trails/buildings.
@@ -189,21 +198,39 @@ placement philosophy, then anchor every object to its real-world location:
 - Urban classification is data-driven from OSM hull count per cell (>=
   5 hulls = 853 cells / 47,991 hulls), not theme/houses knobs: the densest
   tiles are forest/valley/ridge themes (C2 6,658 hulls, B2 4,915).
-- **Tier 1 textured hulls**: for every urban hull not upgraded to a prefab,
-  `FmEmitUrbanHull` emits walls with `city_facade.jpg` tiled UVs (6.4 m x 5.6 m
-  = 2x2 window bays) and a `city_roof.jpg` fan into the `FmTex_*` batch at
-  LOD0/1; Karera/Lite with per-building wall/roof vertex tints. `AddFmBuildings`
-  skips the duplicate vertex prism at LOD0/1 but keeps the LOD0 hull collider;
-  LOD2 still draws the cheap vertex prisms.
-- **Tier 2 prefabs**: `CityBuildingFactory` (Resources/Data/city_buildings.json
-  + city_lowrise.json) loads 15 `CityBuildings/city_*.fbx` sharing the
-  2048² `city_buildings_atlas.jpg` (single material; UVs pre-wrapped into the
-  atlas, clamp-safe) and 6 `CityLowRise/lowrise_*.fbx` (from city2.26.blend;
-  scaled by metadata `realWorldScale` to true metres). `FmPlanBuilding` places
-  at least the largest-footprint anchor hull per urban cell plus up to
-  4/3/2/1 prefabs by hull density (>=80/40/20/5), footprint-fit to the hull,
-  height caps 44/34/26/20 m, LOD0 budget 9-22k tris per cell, LOD1 cap 9k.
-  Result: 2,157 prefabs across 853 cells (all 24 quadrants), box colliders.
+- **Complete zip-model replacement**: every urban hull is a real model from
+  the attached zip/rar kits - generated facade boxes are gone (`FmEmitUrbanHull`
+  and the old city_facade/city_roof textures were removed). `CityBuildingFactory`
+  loads:
+  - `CityBuildings` (15 `Buildings.obj` models, one shared 2048²
+    `city_buildings_atlas.jpg`, 1k–5.5k tris) used mainly for larger/taller
+    urban hulls;
+  - `CityLowRise` (33 complete buildings extracted from `city buildings 2.rar`
+    -> ciudadortogonal.26.blend: 1-storey houses/shops/OXXO stores,
+    shophouses, 2–5-storey apartments, white/blue tech towers, red-roof
+    blocks; **22–303 tris each, total 6,922 tris**, all sharing one 2048²
+    `city_lowrise_atlas.jpg`, metadata fields `category`, `realWorldScale`,
+    `realWorldHeight`, `storeysEstimate`). Old per-model lowrise JPGs removed.
+  - Both FBX exports store Blender Z-up local mesh coordinates (metadata
+    width=X, depth=Y, height=Z); `FromCityPrefab` clones each mesh rotated
+    `(x,y,z) -> (x,z,-y)` into a base-centred Y-up mesh (`Size = width, height,
+    depth`). All `Resources/Models/**/*.fbx.meta` files were updated to
+    `isReadable: 1` (131 metas) because runtime `FmTexAddMesh` reads vertex
+    arrays; without this the merged models silently emitted nothing in the
+    player build.
+  - `FmPlanBuilding` selects a model for every urban hull (>=5 hulls, area>=1):
+    `FmPickFittingPrefab`/`FmPrefabScale` score all variants by uniform-scale
+    footprint fit (<=1.08× hull area) + real target height (clamped <=16.5 m)
+    within per-cell triangle budgets (LOD0 16/24/36/52k and LOD1 5/8/12/18k for
+    <20/<40/<80/+80-hull cells); once budget is exhausted `FmPickCheapestPrefab`
+    emits the cheapest 22-tri zip model so NO urban hull falls back to a flat
+    prism. Result: 51,624 urban models (2,675 high-detail Buildings.obj models)
+    in 853 cells, all 24 quadrants, box colliders. LOD2 keeps cheap vertex
+    prisms far away.
+  - Perf: all 33 CityLowRise models share ONE material slot and CityBuildings
+    share one, so each FmTex cell adds only up to 2 building submeshes; the
+    per-cell triangle budgets plus the 22-tri fallback keep dense 824-hull
+    cells bounded. Live 24-quadrant tour stays 56–60 FPS on Intel UHD.
 - **Road-edge shoulders**: `AddSkirtEdge` writes a flat 2.6 m apron
   (`d.roadShoulder`) per boundary edge; `AddFmShoulders` emits subdivided flat
   quads at `FmRoadLiftY` road-edge grade plus an outer vertical earth drop to
@@ -212,8 +239,9 @@ placement philosophy, then anchor every object to its real-world location:
   edge sits >1.8 m above terrain are skipped so cliff edges keep the green
   earth skirt. Shoulder colours are deliberately distinct from exact skirt
   colours (10,18,7)/(12,23,9), so ROADGAP/SKIRT/SEAM audits are unchanged.
-- Audit log: `TILEAUDIT CITYBLD hullCells=... hullQuadrants=.../24 hulls=...
-  prefabCells=... prefabQuadrants=.../24 prefabs=...`.
+- Audit log: `TILEAUDIT CITYBLD modelCells=... modelQuadrants=.../24
+  models=... | bldCells=... bldQuadrants=.../24 bldModels=...` and per tile
+  `TILEAUDIT <tile> BLD ... models=...`.
 - **Real-life building sizes**: `Assets/KareraSpec/Scripts/Track/FullMapBuildingRules.cs`
   (`HeightFor`) gives true-metre roof heights: OSM `building:levels` →
   `levels*3.05 + 0.55 m` clamped 2.8–18 m (e.g. Capitol Plaza Hotel 5F =
@@ -253,10 +281,6 @@ placement philosophy, then anchor every object to its real-world location:
 - Arch-bridge landmark: kit181/183/185–187 (≈5.9 m high bridge/truss spans) as
   a rural landmark set-piece on a flat highland/valley tile, off the OSM road
   network and clear of audit foci.
-- True full-width lane mapping: recover source-triangle lateral frames before
-  the Loop 1→4 subdivision so each kit panel spans the full carriageway instead
-  of repeating per half-width runtime triangle (would reduce the dense lane
-  line count on wide roads).
 - Optional LOD1 skin for 400–900 m road continuity (watch the Intel UHD draw
   call budget; keep it in `FmTex_*` not new GameObjects).
 - Kit street furniture (benches/lights) around town plazas, cleared with

@@ -85,7 +85,10 @@ namespace KareraSpec
         public static Vector2 RoadUv(int tile, float lf, float lfrac)
         {
             lf = 0.03f + Mathf.Clamp01(lf) * 0.94f;
-            lfrac = 0.02f + Mathf.Clamp01(lfrac) * 0.96f;
+            // Longitudinal 0..1 (no inset): the kit lane/dash patterns are
+            // seamless across panel seams; an inset left 2% gaps that broke
+            // the painted lines every 5.7 m.
+            lfrac = Mathf.Clamp01(lfrac);
             switch (tile)
             {
                 case RoadTilePlain: // kit67: atlas u = length (7.96 m), v = width (1.43 m)

@@ -19,7 +19,9 @@ quirino/malico tracks are retired; `tracks.json` contains only `fullmap`.
   `grey.png` + `Barrier_Yellow_Left/Right.png` for the railing barriers,
   `citykit_pavement.jpg` for the modular city-kit plazas, and
   `CityBuildings/city_buildings_atlas.jpg` (shared 2048² atlas for the 15
-  `CityBuildings/city_*.fbx`), `city_facade.jpg` / `city_roof.jpg`.
+  `CityBuildings/city_*.fbx`) and
+  `CityLowRise/city_lowrise_atlas.jpg` (shared 2048² atlas for the 33
+  `CityLowRise/lowrise_*.fbx` zip building kit).
 - `Docs/` — audit and design records.
 - `AGENTS.md` (this file) and `Docs/AgentsCookbook.md` (workflow).
 
@@ -56,28 +58,33 @@ Unity batchmode (Windows):
 - Minimap road classes (`FullMapMapStyle`): 4-lane main (amber), 2-lane + bike
   (teal), 2-lane (sky blue), 1-lane (sand); shared by HUD minimap, overview
   and legend. Audit: `node Tools/verify_fullmap_road_classes.js`.
-- Urban fill (all 24 quadrants): OSM building hull count per cell classifies
-  urban cells (≥5 hulls; 853 cells, 47,991 hulls). Every non-prefab urban hull
-  renders as a textured facade/roof prism in `FmTex_*` (`city_facade.jpg` /
-  `city_roof.jpg`, Karera/Lite, per-building vertex tint) at LOD0/1; LOD2 keeps
-  cheap vertex prisms. `CityBuildingFactory` loads `CityBuildings` (15 buildings
-  from Buildings.obj, single 2048² atlas, decimated >6k tris) and `CityLowRise`
-  (6 city2 buildings, metadata `realWorldScale`). **Real size:** heights use
-  `FullMapBuildingRules.HeightFor` — real OSM `building:levels`/`height` when
-  matched (1,293 OSM tag entries, 196 named/branded hulls matched via
-  `fullmap_building_tags.json`, 25 m centroid radius), otherwise a real
-  Philippine low-rise footprint model (houses 1–2 storeys 3–6 m, shophouses 2–3,
-  institutions 3–5; clamp 2.8–18 m). Prefabs (`FmPlanBuilding` +
-  `FmPickFittingPrefab`) pick the variant whose uniform real-metre scale best
-  matches hull footprint (≤~1.08× area) AND target real height (no 40–54 m
-  towers) — 2,222 prefabs, box colliders. **Brands:** `BrandSignAtlas` +
-  `brand_signs.json` (one 2048² 64-cell atlas, 36 real PH brands + local
-  storefronts/civic signs) emits fascia quads in `FmTex_*` on OSM named/branded
-  buildings and density-scaled curated streetfronts (min 1–3 signs per urban
-  cell); 2,510 signs in 681 cells, 24/24 quadrants. Audit logs:
-  `TILEAUDIT CITYBLD`, `TILEAUDIT <tile> BLD ...` (per quadrant, fails if
+- Urban fill (all 24 quadrants, complete zip-model replacement): OSM building
+  hull count per cell classifies urban cells (>=5 hulls; 853 cells). Every
+  urban hull is emitted as a REAL model from the attached zip kits —
+  `CityLowRise` (33 complete buildings from `city buildings 2.rar` /
+  ciudadortogonal.26.blend, 22–303 tris each, one shared 2048² atlas
+  `city_lowrise_atlas.jpg`) and `CityBuildings` (15 Buildings.obj models,
+  shared `city_buildings_atlas.jpg`) — instead of generated facade boxes (no
+  `FmEmitUrbanHull`/facade texture; old city_facade/city_roof removed). FBX
+  city meshes keep Blender Z-up data, so `CityBuildingFactory.FromCityPrefab`
+  converts `(x,y,z)→(x,z,-y)` to base-centred Y-up clones; all Models FBX
+  metas now have `isReadable: 1` so runtime `FmTexAddMesh` can read vertices.
+  `FmPlanBuilding` picks the best footprint+real-height fit within per-cell
+  triangle budgets (LOD0 16–52k, LOD1 5–18k by hull density) and falls back to
+  the cheapest 22-tri zip model after budget, so no urban hull reverts to a
+  prism: **51,624 urban models** (2,675 Buildings.obj high-detail) in 853
+  cells, all 24 quadrants, box colliders. **Real size:** `FullMapBuildingRules`
+  heights use OSM `building:levels`/`height` when matched (1,293 tag entries,
+  196 named/branded hulls) or the footprint low-rise model (clamp 2.8–18 m);
+  per-tile medians 3.4–6.2 m, max 15.8 m, over18=0. **Brands:** `BrandSignAtlas`
+  + `brand_signs.json` (64-cell atlas, 36 real PH brands + storefront/civic
+  signs) emits fascia quads in `FmTex_*` on OSM named/branded models and
+  density-scaled curated streetfronts: 2,449 signs in 683 cells, 24/24
+  quadrants. Audit logs: `TILEAUDIT CITYBLD modelCells/.../models | bldCells/
+  .../bldModels`, `TILEAUDIT <tile> BLD ... models=...` (per quadrant, fails if
   buildings==0 / signs==0 / height>18 m), `TILEAUDIT BRAND`; per-tile table
-  `Docs/FullMapBuildingsPerTile.md`, data audit `node Tools/verify_fullmap_buildings.js`.
+  `Docs/FullMapBuildingsPerTile.md`, data audit
+  `node Tools/verify_fullmap_buildings.js`.
 - Road-edge shoulders: `AddSkirtEdge` stores a flat 2.6 m apron per road
   boundary edge; `AddFmShoulders` emits it at road-edge grade with an outer drop
   to terrain into the cell mesh (LOD0/1, visual-only, no collider), urban
@@ -91,7 +98,12 @@ Unity batchmode (Windows):
 - City-kit road skin (all roads, all 24 quadrants, LOD0): `FmEmitCityKitRoads`
   paints kit asphalt/lane tiles (1-lane plain, 2-lane white edges, 2+bike yellow
   centre, 4-lane dashed centre) over the runtime road mesh in `FmTex_*` (+4.5
-  to 15 mm); collision/OSM road geometry untouched. Cookbook notes + brainstorm:
+  to 15 mm); collision/OSM road geometry untouched. Lane lines are continuous:
+  `BuildFmRoadSkinSource` computes lateral `lf` 0..1 across the FULL
+  carriageway + longitudinal `lon` on the pre-subdivision source ribbon
+  triangles (`FmMesh.skinLf/skinLon/skinTile`), smoothed/bucketed parallel to
+  `roadTop`; kit panels map once across the width with seamless longitudinal
+  0..1 UV (no panel-seam inset). Cookbook notes + brainstorm:
   `Docs/AgentsCookbook.md`.
 - Hills per tile (real-DEM anchored): `fullmap_tiles.json` `hillSteep` /
   `hillWide` / `hillRock` feed `ShapeFullMapTerrain` (monotone DEM contrast,
