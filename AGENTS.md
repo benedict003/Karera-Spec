@@ -1,9 +1,10 @@
 # Karera Spec - Repository Agent Notes
 
 ## Purpose
-Unity 6.7 URP project that builds the Quirino (Malico) and FullMap TerraPrinter
-worlds, converts 24 source tiles to runtime bytes, and verifies road/terrain
-grounding with editor-side audit suites.
+Unity 6.7 URP project that ships the FullMap TerraPrinter world (Quirino, PH,
+24 source tiles), converts those tiles to runtime bytes, and verifies
+road/terrain grounding with editor-side audit suites. The older point-to-point
+quirino/malico tracks are retired; `tracks.json` contains only `fullmap`.
 
 ## Layout
 - `Assets/KareraSpec/Scripts/Track/` — track/FullMap builders and factories.
@@ -20,7 +21,8 @@ grounding with editor-side audit suites.
 Unity batchmode (Windows):
 - Smoke: `KareraSpec.Editor.RoadGroundAudit.RunTilesSmoke`
 - Full tile sweep: `KareraSpec.Editor.RoadGroundAudit.RunTiles`
-- Verify suite: `KareraSpec.Editor.VerifyAll.RunRelevant`
+- Verify suite: `KareraSpec.Editor.VerifyAll.RunRelevant` (FullMap-only;
+  MapCheckVerify and classic RoadGround tests log SKIP as retired)
 - Player build: `KareraSpec.Editor.KareraSceneSetup.BuildWindowsPlayer`
 
 ## FullMap architecture (quick map)
@@ -37,6 +39,11 @@ Unity batchmode (Windows):
   cones/barriers) merge into the cell mesh with procedural recolouring.
 - Per-tile theme config: `Assets/KareraSpec/Resources/Data/fullmap_tiles.json`
   (see `Docs/AgentsCookbook.md`).
+- Horizon: one always-on `FullMapFarTerrain` collar (138x169 verts, 46,032
+  tris, 6 km outside the bounds, sunk 120 m) shares the cell terrain palette;
+  fog ends at 4,200 m and the camera far clip is 6,200 m.
+- Whole-map overlay: `M` paints a cached 1,536² overview (north-up) with
+  player/bot markers; `N` toggles mute.
 
 ## Audit gates (RoadGroundAudit.RunTiles)
 - ROADGAP: min >= -0.20, buried <= 0.1%; target p50 in [0, 0.8], p95 <= 2,

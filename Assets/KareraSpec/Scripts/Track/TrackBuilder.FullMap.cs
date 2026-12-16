@@ -153,6 +153,8 @@ namespace KareraSpec
         Material _fmWorldMat;
         Mesh _fmMarkerMesh;
         Mesh _fmRoadLinesMesh;
+        Mesh _fmFarTerrainMesh;   // always-on distant collar (fills the streamed-ring horizon)
+        GameObject _fmFarTerrainGo;
         bool _fmReady;
         bool _fmNatureReady;
         NatureSpecies _fmPine, _fmCypress, _fmColumnar, _fmBroadleaf;
@@ -225,6 +227,7 @@ namespace KareraSpec
             FullMapSnap(spawn);
             BuildFullMapStartFinish();
             BuildFullMapRoadLines();
+            BuildFullMapFarTerrain();
             BuildLightingProbes();
             int roadTris = 0, blds = 0, load = 0;
             for (int i = 0; i < _fmCellData.Length; i++)
@@ -250,6 +253,8 @@ namespace KareraSpec
             _fmDataLoaded = false;
             if (_fmMarkerMesh != null) { DestroyFmObj(_fmMarkerMesh, false); _fmMarkerMesh = null; }
             if (_fmRoadLinesMesh != null) { DestroyFmObj(_fmRoadLinesMesh, false); _fmRoadLinesMesh = null; }
+            if (_fmFarTerrainGo != null) { DestroyFmObj(_fmFarTerrainGo, false); _fmFarTerrainGo = null; }
+            if (_fmFarTerrainMesh != null) { DestroyFmObj(_fmFarTerrainMesh, false); _fmFarTerrainMesh = null; }
             _fmWorldMat = null;
             _fmBuildQueue.Clear();
             _fmBuildQueueDist.Clear();
@@ -1373,6 +1378,25 @@ namespace KareraSpec
             return Mathf.Lerp(Mathf.Lerp(a, b, tx), Mathf.Lerp(c, d, tx), tz);
         }
 
+        // Shared terrain tint (cell terrain and the distant collar use this so
+        // the low-LOD horizon reads as the same landscape, not a colour seam).
+        static Color32 FmTerrainColor(float x, float z, float h, Vector3 nrm)
+        {
+            float lowN = FmNoise(x * 0.004f, z * 0.004f);
+            float midN = FmNoise(x * 0.021f + 13f, z * 0.021f + 7f);
+            float elevT = Mathf.InverseLerp(120f, 760f, h);
+            // Values are linear (Karera/Lite outputs linear->tonemap->sRGB).
+            Color low = Color.Lerp(new Color(0.055f, 0.155f, 0.035f), new Color(0.095f, 0.245f, 0.060f), lowN);
+            Color high = Color.Lerp(new Color(0.035f, 0.110f, 0.028f), new Color(0.060f, 0.160f, 0.045f), midN);
+            Color col = Color.Lerp(low, high, Mathf.Clamp01(elevT * 1.15f));
+            float steep = Mathf.SmoothStep(0.82f, 0.58f, nrm.y);
+            Color rock = Color.Lerp(new Color(0.175f, 0.160f, 0.135f), new Color(0.290f, 0.265f, 0.220f), midN);
+            float rk = Mathf.Clamp01(steep * 0.9f + Mathf.Max(0f, elevT - 0.62f) * 0.55f);
+            col = Color.Lerp(col, rock, rk);
+            float shade = 0.88f + 0.18f * midN;
+            return FmCol(col.r * shade, col.g * shade, col.b * shade);
+        }
+
         // Mesh colours are consumed as linear values by Karera/Lite (no sRGB
         // conversion), so these bytes are the linear forms of warm cream/tan/
         // grey/teal walls and terracotta/slate/brown roofs.
@@ -1442,19 +1466,7 @@ namespace KareraSpec
                     gv.Add(new Vector3(x, h, z));
                     gn.Add(nrm);
                     // colour by elevation/slope + low-frequency variation
-                    float lowN = FmNoise(x * 0.004f, z * 0.004f);
-                    float midN = FmNoise(x * 0.021f + 13f, z * 0.021f + 7f);
-                    float elevT = Mathf.InverseLerp(120f, 760f, h);
-                    // Values are linear (Karera/Lite outputs linear->tonemap->sRGB).
-                    Color low = Color.Lerp(new Color(0.055f, 0.155f, 0.035f), new Color(0.095f, 0.245f, 0.060f), lowN);
-                    Color high = Color.Lerp(new Color(0.035f, 0.110f, 0.028f), new Color(0.060f, 0.160f, 0.045f), midN);
-                    Color col = Color.Lerp(low, high, Mathf.Clamp01(elevT * 1.15f));
-                    float steep = Mathf.SmoothStep(0.82f, 0.58f, nrm.y);
-                    Color rock = Color.Lerp(new Color(0.175f, 0.160f, 0.135f), new Color(0.290f, 0.265f, 0.220f), midN);
-                    float rk = Mathf.Clamp01(steep * 0.9f + Mathf.Max(0f, elevT - 0.62f) * 0.55f);
-                    col = Color.Lerp(col, rock, rk);
-                    float shade = 0.88f + 0.18f * midN;
-                    gc.Add(FmCol(col.r * shade, col.g * shade, col.b * shade));
+                    gc.Add(FmTerrainColor(x, z, h, nrm));
                 }
             }
             for (int iz = 0; iz < n; iz++)
@@ -2328,6 +2340,114 @@ namespace KareraSpec
         }
 
         // ------------------------------------------------------------------
+        // Distant terrain collar (fixes the visible "world cut")
+        // ------------------------------------------------------------------
+        // The streamed ring stops at FM_LOAD_RADIUS (4.55 km) and the camera
+        // far plane used to clip at 4 km, so the ground ended against the sky
+        // before the 4.2 km fog finished. This single low-poly mesh (one draw
+        // call, ~46k tris) samples the same tile DEM out to the world bounds
+        // plus a 6 km collar, closing the horizon so the view below eye level
+        // is always fog-coloured instead of empty sky.
+        //
+        // It is deliberately sunk 120 m: beyond the streamed ring everything
+        // is past the 4.2 km fog end, so height is invisible, while inside
+        // the ring the streamed LOD0-3 terrain always wins the depth test and
+        // the collar can never poke through a ridge. (A 240 m grid chord can
+        // deviate tens of metres from the fine DEM on sharp crests.)
+        void BuildFullMapFarTerrain()
+        {
+            if (Root == null || _fmWorldMat == null || _fmTiles == null) return;
+            const float EXT = 6000f;  // collar beyond the world bounds
+            const float STEP = 240f;  // ~46k tris total, one draw call
+            const float SINK = 120f;
+            float gx0 = FM_MIN_X - EXT, gx1 = FM_MAX_X + EXT;
+            float gz0 = FM_MIN_Z - EXT, gz1 = FM_MAX_Z + EXT;
+            int nx = Mathf.CeilToInt((gx1 - gx0) / STEP);
+            int nz = Mathf.CeilToInt((gz1 - gz0) / STEP);
+            float sx = (gx1 - gx0) / nx, sz = (gz1 - gz0) / nz;
+            int side = nx + 1, rows = nz + 1;
+            var hs = new float[side * rows];
+
+            // Inside the tile grid: the exact DEM. Outside: clamp to the
+            // nearest world edge and blend down to the floor over 3 km, so
+            // the collar leaves the map smoothly instead of as a cliff.
+            float Sample(float x, float z)
+            {
+                if (x >= FM_MIN_X && x <= FM_MAX_X && z >= FM_MIN_Z && z <= FM_MAX_Z)
+                    return FmHeightAt(x, z);
+                float cx = Mathf.Clamp(x, FM_MIN_X, FM_MAX_X);
+                float cz = Mathf.Clamp(z, FM_MIN_Z, FM_MAX_Z);
+                float ox = Mathf.Max(0f, Mathf.Max(FM_MIN_X - x, x - FM_MAX_X));
+                float oz = Mathf.Max(0f, Mathf.Max(FM_MIN_Z - z, z - FM_MAX_Z));
+                float d = Mathf.Sqrt(ox * ox + oz * oz);
+                float t = Mathf.Clamp01((d - 400f) / 2600f);
+                t = t * t * (3f - 2f * t);
+                return Mathf.Lerp(FmHeightAt(cx, cz), _fmFloorY + 40f, t);
+            }
+
+            for (int iz = 0; iz < rows; iz++)
+            {
+                float z = gz0 + sz * iz;
+                for (int ix = 0; ix < side; ix++) hs[iz * side + ix] = Sample(gx0 + sx * ix, z);
+            }
+
+            var verts = new List<Vector3>(side * rows);
+            var norms = new List<Vector3>(side * rows);
+            var cols = new List<Color32>(side * rows);
+            var tris = new List<int>(nx * nz * 6);
+            for (int iz = 0; iz < rows; iz++)
+            {
+                float z = gz0 + sz * iz;
+                for (int ix = 0; ix < side; ix++)
+                {
+                    float x = gx0 + sx * ix;
+                    float h = hs[iz * side + ix];
+                    float hl = hs[iz * side + Mathf.Max(0, ix - 1)];
+                    float hr = hs[iz * side + Mathf.Min(nx, ix + 1)];
+                    float hd = hs[Mathf.Max(0, iz - 1) * side + ix];
+                    float hu = hs[Mathf.Min(nz, iz + 1) * side + ix];
+                    float ddx = (ix > 0 && ix < nx) ? 2f * sx : sx;
+                    float ddz = (iz > 0 && iz < nz) ? 2f * sz : sz;
+                    var nrm = new Vector3((hl - hr) / ddx, 1f, (hd - hu) / ddz).normalized;
+                    verts.Add(new Vector3(x, h - SINK, z));
+                    norms.Add(nrm);
+                    cols.Add(FmTerrainColor(x, z, h, nrm));
+                }
+            }
+            for (int iz = 0; iz < nz; iz++)
+            {
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    int i00 = iz * side + ix, i10 = i00 + 1, i01 = i00 + side, i11 = i01 + 1;
+                    tris.Add(i00); tris.Add(i11); tris.Add(i10);
+                    tris.Add(i00); tris.Add(i01); tris.Add(i11);
+                }
+            }
+
+            if (_fmFarTerrainGo != null) { DestroyFmObj(_fmFarTerrainGo, false); _fmFarTerrainGo = null; }
+            if (_fmFarTerrainMesh != null) { DestroyFmObj(_fmFarTerrainMesh, false); _fmFarTerrainMesh = null; }
+            var mesh = new Mesh { name = "FullMapFarTerrain" };
+            mesh.indexFormat = IndexFormat.UInt16;
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            _fmFarTerrainMesh = mesh;
+            var go = new GameObject("FullMapFarTerrain");
+            go.transform.SetParent(Root.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = _fmWorldMat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            mr.lightProbeUsage = LightProbeUsage.Off;
+            mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            _fmFarTerrainGo = go;
+            UnityEngine.Debug.Log($"TrackBuilder: fullmap far terrain {side}x{rows} verts, {tris.Count / 3} tris, collar {EXT:0} m");
+        }
+
+        // ------------------------------------------------------------------
         // Full-map local minimap (real road network around the player)
         // ------------------------------------------------------------------
         public void PaintFullMapMinimap(Color32[] px, int size, float centerX, float centerZ, float spanM)
@@ -2377,6 +2497,131 @@ namespace KareraSpec
                 int sx = Mathf.RoundToInt((pts[0].x - x0) * scale), sy = Mathf.RoundToInt((pts[0].z - z0) * scale);
                 FmPaintDisc(px, size, sx, sy, 5f, new Color32(255, 255, 255, 255));
                 FmPaintDisc(px, size, sx, sy, 3.2f, accent);
+            }
+        }
+
+        // Whole-world overview for the M overlay. Roads at this scale are
+        // sub-texel (~0.3 px wide), so the painter rasterises the road
+        // triangle edges into a mask and dilates it twice; the 24-tile
+        // network stays connected without a second giant mesh. One-time
+        // cost on first open (logged by KareraUI).
+        public bool PaintFullMapOverview(Color32[] px, int size, out float minX, out float minZ, out float spanM)
+        {
+            float worldW = FM_MAX_X - FM_MIN_X, worldH = FM_MAX_Z - FM_MIN_Z;
+            // 3.5% padding so markers at the world boundary (the route starts
+            // on the southern edge) are not clipped by the frame.
+            spanM = Mathf.Max(worldW, worldH) * 1.035f;
+            minX = (FM_MIN_X + FM_MAX_X) * 0.5f - spanM * 0.5f;
+            minZ = (FM_MIN_Z + FM_MAX_Z) * 0.5f - spanM * 0.5f;
+            if (px == null || size < 64 || px.Length < size * size) return false;
+            int n2 = size * size;
+            var bg = new Color32(14, 19, 17, 255);
+            for (int i = 0; i < n2; i++) px[i] = bg;
+            if (!_fmDataLoaded || _fmCellData == null || _fmTiles == null) return false;
+            float scale = (size - 1) / spanM;
+
+            // Broad land cover first; parks/water polygons stay readable at
+            // the full-map texel size (~18 m).
+            var park = new Color32(27, 43, 30, 255);
+            var water = new Color32(26, 52, 70, 255);
+            for (int ci = 0; ci < _fmCellData.Length; ci++)
+            {
+                var d = _fmCellData[ci];
+                if (d == null) continue;
+                if (d.parks.Count > 0) FmPaintTris(d.parks, park, px, size, minX, minZ, scale);
+                if (d.water.Count > 0) FmPaintTris(d.water, water, px, size, minX, minZ, scale);
+            }
+
+            // Roads: triangle edges -> mask -> 2 px dilation (36 m). This
+            // keeps every OSM road continuous at world scale, including the
+            // one-lane barangay roads, instead of painting a dot soup.
+            var roadMask = new bool[n2];
+            for (int ci = 0; ci < _fmCellData.Length; ci++)
+            {
+                var d = _fmCellData[ci];
+                if (d == null || d.roadTop.Count == 0) continue;
+                var src = d.roadTop;
+                for (int i = 0; i + 8 < src.Count; i += 9)
+                {
+                    float ax = (src[i] - minX) * scale, ay = (src[i + 2] - minZ) * scale;
+                    float bx = (src[i + 3] - minX) * scale, by = (src[i + 5] - minZ) * scale;
+                    float cx = (src[i + 6] - minX) * scale, cy = (src[i + 8] - minZ) * scale;
+                    FmMaskLine(roadMask, size, ax, ay, bx, by);
+                    FmMaskLine(roadMask, size, bx, by, cx, cy);
+                    FmMaskLine(roadMask, size, cx, cy, ax, ay);
+                }
+            }
+            var tmp = new bool[n2];
+            FmDilateMask(roadMask, tmp, size, 1, true);
+            FmDilateMask(tmp, roadMask, size, 1, false);
+            var road = new Color32(203, 208, 206, 255);
+            for (int i = 0; i < n2; i++) if (roadMask[i]) px[i] = road;
+
+            // Route spine accent and start disc on top.
+            if (Profile != null && Profile.Points != null && Profile.Points.Length > 1)
+            {
+                var pts = Profile.Points;
+                var accent = new Color32(255, 104, 46, 255);
+                for (int i = 0; i < pts.Length; i += 2)
+                {
+                    int ix = Mathf.RoundToInt((pts[i].x - minX) * scale);
+                    int iy = Mathf.RoundToInt((pts[i].z - minZ) * scale);
+                    if (ix < 0 || iy < 0 || ix >= size || iy >= size) continue;
+                    FmPaintDisc(px, size, ix, iy, 1.6f, accent);
+                }
+                int sxp = Mathf.RoundToInt((pts[0].x - minX) * scale);
+                int syp = Mathf.RoundToInt((pts[0].z - minZ) * scale);
+                FmPaintDisc(px, size, sxp, syp, 5f, new Color32(255, 255, 255, 255));
+                FmPaintDisc(px, size, sxp, syp, 3f, accent);
+            }
+            return true;
+        }
+
+        static void FmMaskLine(bool[] mask, int size, float x0, float y0, float x1, float y1)
+        {
+            float dx = x1 - x0, dy = y1 - y0;
+            int steps = Mathf.CeilToInt(Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)));
+            int px = Mathf.RoundToInt(x0), py = Mathf.RoundToInt(y0);
+            if (steps <= 0)
+            {
+                if ((uint)px < (uint)size && (uint)py < (uint)size) mask[py * size + px] = true;
+                return;
+            }
+            if (steps > size * 2) steps = size * 2; // clamp runaway/NaN safety
+            float sx = dx / steps, sy = dy / steps, x = x0, y = y0;
+            for (int i = 0; i <= steps; i++, x += sx, y += sy)
+            {
+                px = Mathf.RoundToInt(x); py = Mathf.RoundToInt(y);
+                if ((uint)px < (uint)size && (uint)py < (uint)size) mask[py * size + px] = true;
+            }
+        }
+
+        static void FmDilateMask(bool[] src, bool[] dst, int size, int radius, bool horizontal)
+        {
+            System.Array.Clear(dst, 0, dst.Length);
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                if (horizontal)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        int lo = Mathf.Max(0, x - radius), hi = Mathf.Min(size - 1, x + radius);
+                        bool on = false;
+                        for (int k = lo; k <= hi; k++) { if (src[row + k]) { on = true; break; } }
+                        dst[row + x] = on;
+                    }
+                }
+                else
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        int lo = Mathf.Max(0, y - radius), hi = Mathf.Min(size - 1, y + radius);
+                        bool on = false;
+                        for (int k = lo; k <= hi; k++) { if (src[k * size + x]) { on = true; break; } }
+                        dst[row + x] = on;
+                    }
+                }
             }
         }
 

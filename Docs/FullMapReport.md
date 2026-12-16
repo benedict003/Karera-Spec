@@ -128,7 +128,14 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   - LOD2 < 2,800 m: terrain 5×5, road tops, water, buildings, 12 proxy trees
     (roads/towns stay visible well into the haze).
   - LOD3 > 2,800 m: terrain 4×4 horizon silhouette only.
-  Fog ends at **4,200 m** for the full map, matching the streamed ring.
+  Fog ends at **4,200 m** for the full map. A one-draw-call distant collar
+  (138×169 verts, **46,032 tris**, 6 km beyond the world bounds, 120 m below
+  the streamed LODs) keeps the ground closing the horizon past the streamed
+  ring; the camera far plane is **6,200 m** so that collar is never clipped.
+- **Full-map overlay (`M`)**: a 1,536² whole-world overview (all 24 tiles,
+  parks/water, 2 px-dilated road mask, orange route spine, player arrow with
+  dark outline). It is painted once on first open (**208 ms** measured) and
+  cached; only the player/bot markers update. `N` toggles mute.
 - **One merged mesh per cell** with vertex colours + one shared `Karera/Lite`
   material (1 draw call per cell, no per-building/per-tree GameObjects).
   Buildings are extruded hull prisms with per-building deterministic wall/roof
@@ -146,27 +153,46 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   arrays; tiles are bucketed into cell triangle lists once. Mesh objects are
   released when cells unload.
 - **Road-trip presentation**: dashed centre line along the 47 km route, checkered
-  start/finish strips at both ends, live local road-network minimap (512²,
+  start/finish strips at both ends, live local road-network minimap (1,024²,
   repainted every 0.8 s / 45 m showing roads, water, parks, trails, buildings,
   route accent and player arrow), and a HUD road-trip readout
   (`Road trip 12.4 / 47.2 km` in Race, route length/time in Free Drive).
-- **Gameplay**: new third track **Full Map – Quirino (OSM)** supports both Race
-  (47.2 km real-road road trip sprint with bots/HUD/finish) and Free Drive
-  (open world, no lateral net; `R`/`F` returns to the nearest real road).
+- **Gameplay**: **Full Map – Quirino (OSM)** is the shipping track and supports
+  both Race (47.2 km real-road road trip sprint with bots/HUD/finish) and Free
+  Drive (open world, no lateral net; `R`/`F` returns to the nearest real road).
   `TrackProfile` has a raw-polyline mode for real roads (no corner
   rounding/Catmull smoothing). Menu labels show `47.2 km`; sprint tracks show
   `RACE (SPRINT)`.
 
 ## Verification
 
-- `VerifyAll.RunRelevant`: **44/44 pass** (MapCheck 14, Horizon 4, Lighting 6,
-  Minimap 11 incl. new fullmap track, Grass 2, CarTuning 3, Camera 4).
-- Player build succeeds with 0 compile errors (≈165.8 MB).
-- Live player checks on Intel UHD: **60 FPS** at spawn and while driving with
-  the 4.2 km sightline ring (LOD0–LOD3), local road-network minimap, merged
-  vegetation and buildings; streaming builds/updates cells without exceptions;
-  free-drive respawn lands upright on real roads; race mode launches with
-  6 racers and sprint HUD.
+- `VerifyAll.RunRelevant` (2026-12-16, FullMap-only): **30/30 pass**
+  (RoadGroundAudit fullmap 2, Horizon 4 incl. the far-collar mesh/material,
+  Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
+  the classic quirino/malico RoadGround tests are retired with those tracks and
+  log `SKIP`; the shipping tile sweep remains `RoadGroundAudit.RunTiles`
+  (**24/24 PASS**, 1,408 cells, 95.2 s final run), and `RunTilesSmoke`
+  (A3/C1/F4, 195 cells) passes 3/3 in **29.7 s**.
+- Player build succeeds with 0 compile errors (**158.5 MB**).
+- Live player checks on Intel UHD: **60 FPS** once the spawn stream settles
+  (28 FPS briefly during the initial 23-cell preload), with the 4.2 km
+  sightline ring (LOD0–LOD3), local road-network minimap, merged vegetation and
+  buildings; streaming builds/updates cells without exceptions; free-drive
+  respawn lands upright on real roads; race mode launches with 6 racers and
+  sprint HUD.
+- **World edge / horizon**: the always-on far-terrain collar is 138×169 verts,
+  **46,032 tris in one draw call**, covers 6 km beyond the world bounds and is
+  sunk 120 m below the streamed LODs. With fog ending at 4,200 m it reads as a
+  fog-coloured horizon rather than a cut against the sky; `farClipPlane` was
+  raised from 4,000 m to **6,200 m**, so the clip plane now sits well past the
+  fog end (the old plane cut the ground before the 4.2 km fog finished). The
+  collar shares `Karera/Lite` and the cell terrain tint (`FmTerrainColor`) to
+  avoid a colour seam.
+- **Framing / scale**: chase rig `(0, 1.95, -4.1)` m, look height 0.95 m,
+  horizontal FOV 100°, car visual scale **0.64**. At the 2.68 m camera-to-rear-
+  bumper distance the 1.15 m body spans ~18% of the screen width (was ~38% at
+  the old 2.8 m / 0.7× rig), so the road and landscape dominate. `CameraVerify`
+  gates the offsets against code and all three scenes.
 ## FullMap dressing + recovery (2026-12-15)
 
 - FullMap now consumes the downloaded object packs via the per-tile theme

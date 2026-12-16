@@ -74,6 +74,20 @@ namespace KareraSpec
         public float MinimapSlantSquash = 0.82f;
         static Sprite _mapMaskSprite, _mapBorderSprite, _mapArrowSprite;
         readonly List<RectTransform> _mapDots = new List<RectTransform>();
+        // Full-map overlay (M): the whole 20.8 x 28.2 km road network,
+        // north-up. Painted once on first open and cached; only the player /
+        // bot markers update per frame.
+        GameObject _fullMapOverlay;
+        Transform _canvasRoot;
+        RectTransform _fullMapMapRect, _fullMapDots;
+        RawImage _fullMapRaw;
+        Texture2D _fullMapTex;
+        Color32[] _fullMapPx;
+        readonly List<RectTransform> _fullMapDotList = new List<RectTransform>();
+        float _fullMapMinX, _fullMapMinZ, _fullMapSpanM;
+        bool _fullMapOpen;
+        const int FullMapOverlayTexSize = 1536; // whole map: roads ~0.3 px, dilated to 2 px
+        const float FullMapOverlayPx = 940f;
         float _notifyUntil;
         float _resetConfirmUntil;
         float _mapMinX, _mapMaxX, _mapMinZ, _mapMaxZ;
@@ -111,6 +125,7 @@ namespace KareraSpec
             EnsureEventSystem();
             var canvasGo = new GameObject("KareraCanvas");
             canvasGo.transform.SetParent(transform, false);
+            _canvasRoot = canvasGo.transform;
             var canvas = canvasGo.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 10;
@@ -153,6 +168,7 @@ namespace KareraSpec
         static readonly Vector2 TR = new Vector2(1f, 1f);
         static readonly Vector2 BL = new Vector2(0f, 0f);
         static readonly Vector2 BR = new Vector2(1f, 0f);
+        static readonly Vector2 BC = new Vector2(0.5f, 0f);
         static readonly Vector2 C = new Vector2(0.5f, 0.5f);
 
         static RectTransform At(Transform parent, string name, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size, Color? color = null)
@@ -259,11 +275,11 @@ namespace KareraSpec
             _resetButton = BtnAt(side, "RESET SAVE", ResetSaveClicked, TL, new Vector2(306, -764), new Vector2(256, 48), PanelMid, 19);
             _resetButtonLabel = _resetButton.GetComponentInChildren<Text>();
             BtnAt(side, "DEV: +500,000 cr & ALL CARS", () => Manager?.DebugGrant(), TL, new Vector2(38, -828), new Vector2(524, 38), PanelMid, 16);
-            TxtAt(side, "W/Space/A/D drive · Esc pause · M mute", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -878), new Vector2(524, 28));
+            TxtAt(side, "W/Space/A/D drive · Esc pause · M full map · N mute", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -878), new Vector2(524, 28));
 
             _helpPanel = At(root.transform, "HelpPanel", C, C, Vector2.zero, new Vector2(700, 470), PanelDark).gameObject;
             TxtAt(_helpPanel.transform,
-                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — handbrake (rear tyres slide)\nA / D — steer\nShift — nitro\nH — handbrake (also)\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — mute\n\nRace: 3 laps, 5 rivals.\nGarage: buy cars and upgrades with race credits.",
+                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — handbrake (rear tyres slide)\nA / D — steer\nShift — nitro\nH — handbrake (also)\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — full map    N — mute\n\nRace: 3 laps, 5 rivals.\nGarage: buy cars and upgrades with race credits.",
                 19, TextAnchor.UpperLeft, Txt, TL, new Vector2(28, -18), new Vector2(644, 350));
             BtnAt(_helpPanel.transform, "CLOSE", ToggleHelp, BL, new Vector2(230, 18), new Vector2(240, 44), Accent, 20);
             _helpPanel.SetActive(false);
@@ -528,6 +544,7 @@ namespace KareraSpec
                 _resetButtonLabel.text = "RESET SAVE";
             }
             if (_hudPanel != null && _hudPanel.activeSelf && Manager != null) RefreshHud(Manager);
+            if (_fullMapOpen) UpdateFullMapDots();
         }
 
         public void Notify(string msg)
@@ -548,6 +565,7 @@ namespace KareraSpec
         public void ShowMenu(GameManager m)
         {
             EnsureBuilt();
+            SetFullMapOpen(false);
             _menuPanel.SetActive(true);
             _garagePanel.SetActive(false);
             _hudPanel.SetActive(false);
@@ -559,6 +577,7 @@ namespace KareraSpec
         public void ShowGarage(GameManager m)
         {
             EnsureBuilt();
+            SetFullMapOpen(false);
             _menuPanel.SetActive(false);
             _garagePanel.SetActive(true);
             _hudPanel.SetActive(false);
@@ -580,12 +599,14 @@ namespace KareraSpec
         public void ShowPause(bool show)
         {
             EnsureBuilt();
+            if (show) SetFullMapOpen(false);
             _pausePanel.SetActive(show);
         }
 
         public void ShowResultsPanel(string text)
         {
             EnsureBuilt();
+            SetFullMapOpen(false);
             if (_resultsText != null) _resultsText.text = text;
             _resultsPanel.SetActive(true);
         }
@@ -1064,6 +1085,159 @@ namespace KareraSpec
                 if (dimg != null) dimg.raycastTarget = false;
                 _mapDots.Add(dot);
             }
+        }
+
+        // ---------- full-map overlay (M) ----------
+
+        public bool FullMapOpen => _fullMapOpen;
+
+        public void ToggleFullMap() => SetFullMapOpen(!_fullMapOpen);
+
+        public void SetFullMapOpen(bool open)
+        {
+            EnsureBuilt();
+            if (open == _fullMapOpen) return;
+            if (open)
+            {
+                if (Manager == null || Manager.PlayerRoot == null) return;
+                BuildFullMapOverlay();
+                if (_fullMapTex == null)
+                {
+                    int s = FullMapOverlayTexSize;
+                    _fullMapPx = new Color32[s * s];
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    bool ok = Manager.PaintFullMapOverview(_fullMapPx, s,
+                        out _fullMapMinX, out _fullMapMinZ, out _fullMapSpanM);
+                    if (!ok || _fullMapSpanM <= 1f)
+                    {
+                        _fullMapPx = null;
+                        return;
+                    }
+                    _fullMapTex = new Texture2D(s, s, TextureFormat.RGBA32, false)
+                    {
+                        name = "FullMapOverview",
+                        filterMode = FilterMode.Bilinear,
+                        wrapMode = TextureWrapMode.Clamp,
+                    };
+                    _fullMapTex.SetPixels32(_fullMapPx);
+                    _fullMapTex.Apply(false);
+                    _fullMapPx = null; // texture owns the pixels now
+                    Debug.Log($"KareraUI: full map overview built in {sw.ElapsedMilliseconds} ms size={s} span={_fullMapSpanM:0} m");
+                }
+                if (_fullMapRaw != null) _fullMapRaw.texture = _fullMapTex;
+                if (_fullMapOverlay == null)
+                {
+                    Debug.LogWarning($"KareraUI: full map overlay missing (canvas={_canvasRoot != null}, menu={_menuPanel != null})");
+                    return;
+                }
+                _fullMapOverlay.SetActive(true);
+                UpdateFullMapDots();
+            }
+            else if (_fullMapOverlay != null) _fullMapOverlay.SetActive(false);
+            _fullMapOpen = open;
+        }
+
+        void BuildFullMapOverlay()
+        {
+            Transform parent = _canvasRoot != null ? _canvasRoot : (_menuPanel != null ? _menuPanel.transform.parent : null);
+            if (_fullMapOverlay != null || parent == null)
+            {
+                Debug.LogWarning($"KareraUI: full map overlay build skipped overlay={_fullMapOverlay != null} parent={parent != null} canvas={_canvasRoot != null} menu={_menuPanel != null} built={_built}");
+                return;
+            }
+            var root = Fill(parent, "FullMapOverlay", Vector2.zero, Vector2.zero,
+                new Color(0.012f, 0.016f, 0.022f, 0.88f)).gameObject;
+            _fullMapOverlay = root;
+            var bgi = root.GetComponent<Image>();
+            if (bgi != null) bgi.raycastTarget = false;
+
+            float panelW = FullMapOverlayPx + 48f;
+            float panelH = FullMapOverlayPx + 120f;
+            var panel = At(root.transform, "FullMapPanel", C, C, Vector2.zero, new Vector2(panelW, panelH),
+                new Color(0.055f, 0.038f, 0.022f, 0.98f));
+            var pimg = panel.GetComponent<Image>();
+            if (pimg != null) pimg.raycastTarget = false;
+
+            TxtAt(panel, "QUIRINO · FULL MAP", 30, TextAnchor.MiddleLeft, Accent, TL,
+                new Vector2(22, -16), new Vector2(660, 40), true);
+            float km = Manager != null ? Manager.RouteLengthM / 1000f : 0f;
+            TxtAt(panel, km > 0.1f ? $"{km:0.0} km OSM route · 24 tiles · north up" : "24 tiles · north up",
+                17, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(24, -54), new Vector2(660, 26));
+            TxtAt(panel, "M · CLOSE MAP", 17, TextAnchor.MiddleRight, TxtDim, TR,
+                new Vector2(-22, -30), new Vector2(300, 26), true);
+
+            // Thin accent frame behind the map.
+            var frame = At(panel, "MapFrame", BC, BC, new Vector2(0f, 16f),
+                new Vector2(FullMapOverlayPx + 6f, FullMapOverlayPx + 6f),
+                new Color(1f, 0.55f, 0.12f, 0.35f));
+            var fimg = frame.GetComponent<Image>();
+            if (fimg != null) fimg.raycastTarget = false;
+
+            _fullMapMapRect = At(panel, "Map", BC, BC, new Vector2(0f, 19f),
+                new Vector2(FullMapOverlayPx, FullMapOverlayPx));
+            _fullMapRaw = _fullMapMapRect.gameObject.AddComponent<RawImage>();
+            _fullMapRaw.raycastTarget = false;
+            _fullMapRaw.color = Color.white;
+
+            _fullMapDots = At(_fullMapMapRect, "Dots", C, C, Vector2.zero,
+                new Vector2(FullMapOverlayPx, FullMapOverlayPx));
+            // Dark under-arrow so the white marker stays readable on the
+            // dense white street grids in town.
+            var you = At(_fullMapDots, "You", C, C, Vector2.zero, new Vector2(22f, 22f));
+            var shadow = At(you, "Shadow", C, C, Vector2.zero, new Vector2(22f, 22f),
+                new Color(0.02f, 0.025f, 0.03f, 0.92f));
+            var simg = shadow.gameObject.GetComponent<Image>();
+            if (simg != null) { simg.sprite = MinimapArrowSprite(); simg.raycastTarget = false; }
+            var arrow = At(you, "Arrow", C, C, Vector2.zero, new Vector2(15f, 15f));
+            var aimg = arrow.gameObject.AddComponent<Image>();
+            aimg.sprite = MinimapArrowSprite();
+            aimg.color = Color.white;
+            aimg.raycastTarget = false;
+            _fullMapDotList.Add(you);
+            for (int i = 1; i < 6; i++)
+            {
+                var dot = At(_fullMapDots, $"Dot{i}", C, C, Vector2.zero, new Vector2(8f, 8f),
+                    new Color(0.80f, 0.84f, 0.88f, 0.95f));
+                var dimg = dot.gameObject.GetComponent<Image>();
+                if (dimg != null) dimg.raycastTarget = false;
+                _fullMapDotList.Add(dot);
+            }
+            _fullMapOverlay.SetActive(false);
+        }
+
+        void UpdateFullMapDots()
+        {
+            if (!_fullMapOpen || Manager == null || _fullMapDotList.Count == 0 || _fullMapSpanM <= 1f) return;
+            var player = Manager.PlayerRoot;
+            if (player == null) return;
+            float size = FullMapOverlayPx;
+            Vector2 MapPos(float wx, float wz) => new Vector2(
+                (wx - _fullMapMinX) / _fullMapSpanM * size - size * 0.5f,
+                (wz - _fullMapMinZ) / _fullMapSpanM * size - size * 0.5f);
+
+            Vector3 fwd = player.forward;
+            float yawDeg = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg;
+            var pdot = _fullMapDotList[0];
+            pdot.anchoredPosition = MapPos(player.position.x, player.position.z);
+            pdot.localRotation = Quaternion.Euler(0f, 0f, -yawDeg);
+            pdot.gameObject.SetActive(true);
+
+            int di = 1;
+            for (int i = 0; i < Manager.Bots.Count && di < _fullMapDotList.Count; i++)
+            {
+                var b = Manager.Bots[i];
+                var dot = _fullMapDotList[di];
+                if (b != null && b.Built != null && b.Built.Root != null)
+                {
+                    Vector3 bp = b.Built.Root.transform.position;
+                    dot.anchoredPosition = MapPos(bp.x, bp.z);
+                    dot.localRotation = Quaternion.identity;
+                    dot.gameObject.SetActive(true);
+                }
+                else dot.gameObject.SetActive(false);
+                di++;
+            }
+            for (; di < _fullMapDotList.Count; di++) _fullMapDotList[di].gameObject.SetActive(false);
         }
 
         void PlaceDot(int i, Vector2 worldXZ, Vector2 playerXZ, float headingRad, float pxPerMetre)

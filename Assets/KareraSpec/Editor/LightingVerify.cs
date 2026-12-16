@@ -136,12 +136,20 @@ namespace KareraSpec.Editor
                     if (rp.mode != ReflectionProbeMode.Realtime) rpOk = false;
                 }
 
+                // FullMap has no single "Terrain" mesh; each preloaded cell is
+                // one merged FmCell_{ci}_{cz}_L{lod} mesh whose vertex colours
+                // carry the terrain/road/building palette and baked shade. The
+                // range check proves the colour stream is present and varied
+                // (dark shadow/vegetation -> bright asphalt/lines).
                 float mn = float.MaxValue, mx = float.MinValue;
+                int cellMeshes = 0, cellVerts = 0;
                 foreach (var mf in tb.Root.GetComponentsInChildren<MeshFilter>(true))
                 {
-                    if (mf.sharedMesh == null || mf.sharedMesh.name != "Terrain") continue;
+                    if (mf.sharedMesh == null || !mf.sharedMesh.name.StartsWith("FmCell_")) continue;
                     var cols = mf.sharedMesh.colors;
-                    if (cols == null) continue;
+                    if (cols == null || cols.Length == 0) continue;
+                    cellMeshes++;
+                    cellVerts += cols.Length;
                     foreach (var c in cols)
                     {
                         mn = Mathf.Min(mn, Mathf.Min(c.r, Mathf.Min(c.g, c.b)));
@@ -151,8 +159,8 @@ namespace KareraSpec.Editor
                 bool probesOk = lpg != null && probeCount >= 100 && rpOk;
                 Check("E1.probes", probesOk,
                     $"lightProbes={probeCount} reflection={rps.Length} rpSettingsOk={rpOk}");
-                Check("E2.baked_ao", mn < 0.62f && mx > 0.9f,
-                    $"terrain vertex colour min={N(mn)} max={N(mx)} (expect contact AO <0.62, seam convergence >0.9)");
+                Check("E2.cell_vertex_colours", cellMeshes > 0 && mn < 0.4f && mx > 0.6f,
+                    $"cellMeshes={cellMeshes} verts={cellVerts} colour min={N(mn)} max={N(mx)} (expect dark shade <0.4, bright road/building >0.6)");
             }
             finally { Object.DestroyImmediate(go); }
         }

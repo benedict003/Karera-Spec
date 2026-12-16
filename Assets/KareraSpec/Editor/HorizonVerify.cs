@@ -6,9 +6,10 @@ using Object = UnityEngine.Object;
 namespace KareraSpec.Editor
 {
     /// <summary>
-    /// Verification harness for Phase 4 horizon & atmosphere: far-ground
-    /// horizon hills, ridge ring mesh/normals, sky haze + Lite cull props.
-    /// Output lines: HORIZONVERIFY PASS/FAIL.
+    /// Verification harness for horizon & atmosphere: sky haze + Lite cull
+    /// props, ground seam safety, and the always-on FullMap far-terrain collar
+    /// that closes the horizon beyond the streamed ring (replaces the old
+    /// point-track HorizonRidge). Output lines: HORIZONVERIFY PASS/FAIL.
     /// </summary>
     public static class HorizonVerify
     {
@@ -20,7 +21,7 @@ namespace KareraSpec.Editor
             _pass = 0; _fail = 0;
             Debug.Log("HORIZONVERIFY START phase-4 verification");
             RunGuarded("A.shader_props", TestShaderProps);
-            RunGuarded("B,C,D.track", TestTrack);
+            RunGuarded("B,C,D.fullmap", TestTrack);
             Debug.Log($"HORIZONVERIFY SUMMARY pass={_pass} fail={_fail}");
         }
 
@@ -55,7 +56,7 @@ namespace KareraSpec.Editor
         static void TestTrack()
         {
             GameData.Load();
-            var def = GameData.TrackById("quirino");
+            var def = GameData.TrackById("fullmap");
             var go = new GameObject("TB_horizonverify");
             try
             {
@@ -86,49 +87,41 @@ namespace KareraSpec.Editor
                 Check("B.horizon_hills", hillsOk && seamOk,
                     $"cornerMax={N(cornerMax)} baseY={N(baseY)} centreGround={N(centreGround)} roadY={N(f0.Position.y)}");
 
-                // C/D: ridge mesh exists, rises well above base, normals point
-                // inward (visible side), material cull off.
-                Mesh ridgeMesh = null;
-                MeshRenderer ridgeRend = null;
+                // C/D: the FullMap closes the horizon with one always-on
+                // far-terrain collar (6 km beyond the world bounds) instead of
+                // the retired point-track HorizonRidge. It must cover the whole
+                // map with enough geometry to read as terrain, carry vertex
+                // colours for the Lite fog blend, and share the world material.
+                Mesh collarMesh = null;
+                MeshRenderer collarRend = null;
                 foreach (var mf in tb.Root.GetComponentsInChildren<MeshFilter>(true))
                 {
-                    if (mf.sharedMesh != null && mf.sharedMesh.name == "HorizonRidge")
+                    if (mf.sharedMesh != null && mf.sharedMesh.name == "FullMapFarTerrain")
                     {
-                        ridgeMesh = mf.sharedMesh;
-                        ridgeRend = mf.GetComponent<MeshRenderer>();
+                        collarMesh = mf.sharedMesh;
+                        collarRend = mf.GetComponent<MeshRenderer>();
                         break;
                     }
                 }
-                bool ridgeOk = false, cullOk = false;
-                string detail = "ridge missing";
-                if (ridgeMesh != null)
+                bool collarOk = false, setupOk = false;
+                string detail = "far terrain missing";
+                if (collarMesh != null)
                 {
-                    var verts = ridgeMesh.vertices;
-                    var normals = ridgeMesh.normals;
-                    float cx = (profile.MinX + profile.MaxX) * 0.5f;
-                    float cz = (profile.MinZ + profile.MaxZ) * 0.5f;
-                    float maxY = float.MinValue, dotSum = 0f;
-                    int dotCount = 0;
-                    for (int i = 0; i < verts.Length; i++)
-                    {
-                        maxY = Mathf.Max(maxY, verts[i].y);
-                        var inward = new Vector2(cx - verts[i].x, cz - verts[i].z);
-                        if (inward.sqrMagnitude > 1f && normals != null && i < normals.Length)
-                        {
-                            inward.Normalize();
-                            var n2 = new Vector2(normals[i].x, normals[i].z);
-                            if (n2.sqrMagnitude > 0.01f) { dotSum += Vector2.Dot(n2.normalized, inward); dotCount++; }
-                        }
-                    }
-                    float avgDot = dotCount > 0 ? dotSum / dotCount : 0f;
-                    ridgeOk = verts.Length > 300 && maxY > baseY + 40f && avgDot > 0.3f;
-                    cullOk = ridgeRend != null && ridgeRend.sharedMaterial != null
-                        && ridgeRend.sharedMaterial.HasProperty("_Cull")
-                        && Mathf.Abs(ridgeRend.sharedMaterial.GetFloat("_Cull")) < 0.01f;
-                    detail = $"verts={verts.Length} maxY={N(maxY)} baseY={N(baseY)} inwardDot={N(avgDot)} cullOk={cullOk}";
+                    var cb = collarMesh.bounds;
+                    int verts = collarMesh.vertexCount;
+                    int tris = collarMesh.triangles.Length / 3;
+                    var cols = collarMesh.colors;
+                    // World is 20.8 km x 28.2 km; the collar adds 6 km each side.
+                    collarOk = verts >= 20000 && tris >= 40000
+                        && cb.size.x >= 32000f && cb.size.z >= 40000f;
+                    setupOk = collarRend != null && collarRend.sharedMaterial != null
+                        && collarRend.sharedMaterial.HasProperty("_Cull")
+                        && cols != null && cols.Length == verts;
+                    detail = $"verts={verts} tris={tris} size=({N(cb.size.x)},{N(cb.size.z)}) " +
+                             $"colours={(cols != null ? cols.Length : 0)} mat={(collarRend != null && collarRend.sharedMaterial != null)}";
                 }
-                Check("C.ridge_mesh", ridgeOk, detail);
-                Check("D.ridge_cull", cullOk, detail);
+                Check("C.far_collar_mesh", collarOk, detail);
+                Check("D.far_collar_setup", setupOk, detail);
             }
             finally { Object.DestroyImmediate(go); }
         }

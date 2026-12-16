@@ -21,7 +21,7 @@ browse/buy/upgrade/paint cars on the podium.
 `W` throttle · `S` front brake (hold at standstill = reverse) · `Space`/`H` handbrake (rear tyres lock & slide) ·
 `A/D` steer · `Shift` nitro · `H` handbrake · `E/Q` manual gear shifts ·
 `T` auto/manual gears · `B` ABS · `C` TCS · `V` stability ·
-`R` restart race · `F` reset to track centre · `Esc`/`P` pause · `M` mute
+`R` restart race · `F` reset to track centre · `Esc`/`P` pause · `M` full map · `N` mute
 
 ## Folder map
 
@@ -58,8 +58,8 @@ Assets/KareraSpec/
                       FpsCounter, WindowIcon (runtime taskbar icon)
   Editor/             KareraSceneSetup (Build Game Scene / Test Scene /
                       Build Windows Player), VerifyAll + verification suites
-                      (MapCheck, RoadGroundAudit, Horizon, Lighting, Minimap,
-                      Grass, Camera, CarTuning, Topology, ...)
+                      (RoadGroundAudit, Horizon, Lighting, Minimap, Grass,
+                      Camera, CarTuning, Topology, ...)
 Models/               Source GLBs (trueno/civic) + Trueno studio sheet
 Tools/                export-fbx.py (Blender: Models/*.glb -> Resources FBX),
                       convert_fullmap.js (24 3MF tiles -> fullmap.bytes)

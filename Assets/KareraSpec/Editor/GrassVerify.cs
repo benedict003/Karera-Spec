@@ -54,27 +54,31 @@ namespace KareraSpec.Editor
             {
                 var tb = go.AddComponent<TrackBuilder>();
                 tb.BuildTrack(def);
-                Mesh chunk = null;
+                // FullMap has no GrassChunk objects: GrassPack tufts are merged
+                // into each cell's textured FmTex_* mesh, with vertex alpha
+                // carrying wind height (0 at the root, 1 at the tip). Scan the
+                // preloaded dressing batches instead.
+                int texMeshes = 0, texVerts = 0;
+                float aMin = float.MaxValue, aMax = float.MinValue, lumMin = float.MaxValue, lumMax = float.MinValue;
                 foreach (var mf in tb.Root.GetComponentsInChildren<MeshFilter>(true))
                 {
-                    if (mf.sharedMesh != null && mf.sharedMesh.name.StartsWith("GrassChunk")) { chunk = mf.sharedMesh; break; }
-                }
-                bool ok = false;
-                string detail = "no grass chunk found";
-                if (chunk != null && chunk.colors != null)
-                {
-                    var cols = chunk.colors;
-                    float aMin = float.MaxValue, aMax = float.MinValue, lumMin = float.MaxValue, lumMax = float.MinValue;
+                    if (mf.sharedMesh == null || !mf.sharedMesh.name.StartsWith("FmTex_")) continue;
+                    var cols = mf.sharedMesh.colors;
+                    if (cols == null || cols.Length == 0) continue;
+                    texMeshes++;
+                    texVerts += cols.Length;
                     foreach (var c in cols)
                     {
                         aMin = Mathf.Min(aMin, c.a); aMax = Mathf.Max(aMax, c.a);
                         float lum = (c.r + c.g + c.b) / 3f;
                         lumMin = Mathf.Min(lumMin, lum); lumMax = Mathf.Max(lumMax, lum);
                     }
-                    ok = cols.Length == chunk.vertexCount && aMax > 0.7f && aMin < 0.25f && (lumMax - lumMin) > 0.12f;
-                    detail = $"chunk={chunk.name} verts={chunk.vertexCount} alpha[{N(aMin)}..{N(aMax)}] lumRange={N(lumMax - lumMin)}";
                 }
-                Check("B.grass_tint_weights", ok, detail);
+                bool ok = texMeshes > 0 && aMax > 0.7f && aMin < 0.25f && (lumMax - lumMin) > 0.12f;
+                string detail = texMeshes == 0
+                    ? "no FmTex dressing mesh found"
+                    : $"meshes={texMeshes} verts={texVerts} alpha[{N(aMin)}..{N(aMax)}] lumRange={N(lumMax - lumMin)}";
+                Check("B.grass_wind_alpha", ok, detail);
             }
             finally { Object.DestroyImmediate(go); }
         }

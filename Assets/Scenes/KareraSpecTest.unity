@@ -265,12 +265,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::KareraSpec.ChaseCamera
   target: {fileID: 449056595}
-  offset: {x: 0, y: 1.575, z: -2.8}
+  offset: {x: 0, y: 1.95, z: -4.1}
   positionDamp: 6
   lookDamp: 10
   mode: 0
-  orbitRadius: 5.25
-  orbitHeight: 1.68
+  orbitRadius: 8
+  orbitHeight: 1.7
   orbitSpeedDeg: 10
 --- !u!81 &117886224
 AudioListener:

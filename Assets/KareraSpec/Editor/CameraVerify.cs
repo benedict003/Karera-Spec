@@ -153,11 +153,13 @@ namespace KareraSpec.Editor
         {
             var o = cam.offset;
             float horizontal = Mathf.Sqrt(o.x * o.x + o.z * o.z);
-            // Bounds track the 0.7x car scale: the chase rig sits ~2.8 m back
-            // and ~1.6 m up, scaled with the smaller car (was 4.0 / 2.25).
+            // Bounds track the 2026-12-16 framing refinement: the chase rig
+            // sits ~4.1 m back and ~1.95 m up (was 2.8 / 1.575). At hFOV 100
+            // the car's rear plane reads ~17% of the screen width instead of
+            // ~38%, so the road and world stay dominant.
             bool ok = o.z < 0f
-                      && horizontal >= 2.2f && horizontal <= 3.4f
-                      && o.y >= 1.1f && o.y <= 1.9f
+                      && horizontal >= 3.5f && horizontal <= 4.9f
+                      && o.y >= 1.5f && o.y <= 2.4f
                       && cam.fovHorizontalDeg >= 90f && cam.fovHorizontalDeg <= 110f;
             Check(name, ok,
                 $"{source} offset=({N(o.x)},{N(o.y)},{N(o.z)}) horiz={N(horizontal)} fovH={N(cam.fovHorizontalDeg)}");

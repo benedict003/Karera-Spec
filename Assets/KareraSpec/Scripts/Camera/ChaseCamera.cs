@@ -15,17 +15,19 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing: close behind the car, 1.575 m up and 2.8 m back
-        // (0.7 × the former 2.25 m / 4.0 m to match the now-30%-smaller cars)
-        // - clearly above the hatchback's roofline (~0.95 m at 0.7 scale) so
-        // the road ahead stays visible over the car. The scene asset stores
+        // Chase framing: 1.95 m up and 4.1 m back. The rig deliberately does
+        // NOT scale with the car: at 2.8 m / 0.7x the hatchback's rear plane
+        // covered ~38% of the screen width at hFOV 100, which read as
+        // "everything is too big". At 4.1 m / 0.64x it covers ~17% (rear
+        // bumper 2.8 m away, 1.15 m body width, ~6.7 m visible width), so
+        // the road ahead and the landscape dominate. The scene assets store
         // this same offset - keep the two in sync (see CameraVerify).
-        public Vector3 offset = new Vector3(0f, 1.575f, -2.8f);
+        public Vector3 offset = new Vector3(0f, 1.95f, -4.1f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
-        public float orbitRadius = 5.25f; // 0.7 × former 7.5 m podium radius
-        public float orbitHeight = 1.68f; // 0.7 × former 2.4 m podium height
+        public float orbitRadius = 8f;    // menu showcase pull-back (was 5.25)
+        public float orbitHeight = 1.7f;  // menu showcase height (was 1.68)
         public float orbitSpeedDeg = 10f; // legacy field: menu view no longer orbits
         // Wide Forza-style chase FOV. Quoted horizontally (the way players ask
         // for it) and converted to Unity's vertical field of view for the
@@ -34,7 +36,7 @@ namespace KareraSpec
         // Look target sits at the car's roofline; from the higher camera this
         // pitches the view down gently so the car occupies the lower part of
         // the frame and the road ahead stays clear.
-        const float LookHeight = 0.84f;      // 0.7 × former 1.20 m roofline
+        const float LookHeight = 0.95f;      // hatchback roof at the 0.64 scale
         const float MenuLookHeight = 0.56f;  // 0.7 × former 0.8 m podium look height
         const float MenuFovDeg = 50f; // static menu showcase keeps its tighter look
         // Follow delay: exponential rate (1/s) of the camera's orbit yaw around

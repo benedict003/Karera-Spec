@@ -97,7 +97,10 @@ namespace KareraSpec
             // 0.85x shrink made every car 15% too small against real-size
             // roads, houses and parked traffic). CarScale is kept as the
             // single alignment hook for visual rig / wheel rig / collider.
-            const float CarScale = 0.7f;
+            // 0.64 (was 0.7): another visible size cut after the chase-camera
+            // pull-back; the body is ~2.85 m long, still wider than one lane
+            // line and clearly readable next to the real-size parked cars.
+            const float CarScale = 0.64f;
             visualRoot.transform.localScale *= CarScale;
             if (built.WheelPositions != null)
                 for (int i = 0; i < built.WheelPositions.Length; i++) built.WheelPositions[i] *= CarScale;

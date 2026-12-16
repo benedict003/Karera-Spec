@@ -7,10 +7,11 @@ using Object = UnityEngine.Object;
 namespace KareraSpec.Editor
 {
     /// <summary>
-    /// Final map verification for both shipped tracks (quirino, malico):
-    /// terrain-mesh seam vs the shared ground grid, kerb step, ground never
-    /// poking through asphalt, POI distances to the centreline, vegetation
-    /// grounding. Builds each track in edit mode. Output: MAPVERIFY lines.
+    /// RETIRED 2026-12-16: this suite targets the point-to-point quirino and
+    /// malico tracks, which no longer ship (the game is FullMap-only and
+    /// tracks.json contains just "fullmap"). VerifyAll skips it; FullMap
+    /// grounding is covered by RoadGroundAudit.RunTiles instead. Kept only as
+    /// a historical reference for the analytic seam/kerb assertions.
     /// </summary>
     public static class MapCheckVerify
     {

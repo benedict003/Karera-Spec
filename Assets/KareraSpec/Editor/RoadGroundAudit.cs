@@ -8,9 +8,10 @@ namespace KareraSpec.Editor
 {
     /// <summary>
     /// Mesh-exact road/ground audit (added 2026-12-15 for the road-refinement
-    /// pass). MapCheckVerify checks the ANALYTIC fields (TerrainHeightAt /
-    /// BaseGroundY) against each other; this harness instead samples the
-    /// ACTUAL built meshes (Road, Terrain ribbon, Ground grid, SceneryRoad,
+    /// pass). RunAll now audits the shipping FullMap only; the former
+    /// point-to-point quirino/malico checks are retired with those tracks
+    /// (TestClassic is kept for historical reference). The harness samples
+    /// the ACTUAL built meshes (Road, Terrain ribbon, Ground grid, SceneryRoad,
     /// and the FullMap LOD0 road/terrain collider meshes) barycentrically,
     /// and measures:
     ///   - kerb seam: terrain mesh vs road mesh at +/-1.18*HalfWidth
@@ -36,8 +37,10 @@ namespace KareraSpec.Editor
         {
             _pass = 0; _fail = 0;
             Debug.Log("ROADGROUND START mesh-exact road/ground audit");
-            RunGuarded("quirino", () => TestClassic("quirino"));
-            RunGuarded("malico", () => TestClassic("malico"));
+            // Classic point-to-point tracks were retired 2026-12-16; they are
+            // not in tracks.json, so TrackById fell back to fullmap and the
+            // classic assertions measured nothing (0 mesh verts).
+            Debug.Log("ROADGROUND SKIP classic quirino/malico retired; fullmap below");
             RunGuarded("fullmap", TestFullMap);
             Debug.Log($"ROADGROUND SUMMARY pass={_pass} fail={_fail}");
         }
@@ -176,6 +179,8 @@ namespace KareraSpec.Editor
 
         // ---------- classic tracks ----------
 
+        // RETIRED: quirino/malico no longer ship. Kept for historical
+        // reference only; RunAll does not call this.
         static void TestClassic(string id)
         {
             GameData.Load();

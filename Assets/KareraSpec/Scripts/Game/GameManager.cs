@@ -32,6 +32,13 @@ namespace KareraSpec
         {
             if (_trackBuilder != null) _trackBuilder.PaintFullMapMinimap(px, size, cx, cz, spanM);
         }
+        public bool PaintFullMapOverview(Color32[] px, int size, out float minX, out float minZ, out float spanM)
+        {
+            if (_trackBuilder != null)
+                return _trackBuilder.PaintFullMapOverview(px, size, out minX, out minZ, out spanM);
+            minX = -14000f; minZ = -14000f; spanM = 28000f;
+            return false;
+        }
         public readonly List<BotDriver> Bots = new List<BotDriver>();
         public TrackProfile CurrentProfile { get; private set; }
 
@@ -124,7 +131,7 @@ namespace KareraSpec
             _cam = Camera.main;
             if (_cam != null)
             {
-                _cam.farClipPlane = 4000f; // Phase 4 ridge ring sits beyond the scene's 1000m far plane
+                _cam.farClipPlane = 6200f; // far terrain collar + fully fogged horizon (see BuildFullMapFarTerrain)
                 _chaseCam = _cam.GetComponent<ChaseCamera>() ?? _cam.gameObject.AddComponent<ChaseCamera>();
                 SetupPostFx();
             }
@@ -1014,8 +1021,16 @@ namespace KareraSpec
 
             if (Input.GetKeyDown(KeyCode.M))
             {
+                if (_state == State.Racing || _state == State.Countdown || _state == State.Finished)
+                {
+                    _ui.ToggleFullMap();
+                    if (_ui.FullMapOpen) _ui.Notify("Full map — M to close");
+                }
+            }
+            if (Input.GetKeyDown(KeyCode.N))
+            {
                 AudioListener.pause = !AudioListener.pause;
-                _ui.Notify(AudioListener.pause ? "Muted (M)" : "Sound on (M)");
+                _ui.Notify(AudioListener.pause ? "Muted (N)" : "Sound on (N)");
             }
 
             if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P))

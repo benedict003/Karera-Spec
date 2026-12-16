@@ -14,7 +14,11 @@ namespace KareraSpec.Editor
         public static void RunRelevant()
         {
             Debug.Log("VERIFYALL START map/scene suite");
-            MapCheckVerify.RunAll();
+            // MapCheckVerify targeted the retired point-to-point quirino /
+            // malico tracks (hard-coded ids, POIs and terrain-grid assertions).
+            // Those tracks no longer ship; the FullMap is covered by the
+            // RoadGroundAudit 24-tile sweep below.
+            Debug.Log("MAPVERIFY SKIP legacy point-to-point tracks retired; fullmap covered by RoadGroundAudit");
             RoadGroundAudit.RunAll();
             HorizonVerify.RunAll();
             LightingVerify.RunAll();
