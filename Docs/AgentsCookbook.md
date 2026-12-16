@@ -119,6 +119,54 @@ placement philosophy, then anchor every object to its real-world location:
   streaming, single shared `Karera/Lite` vertex-colour material; avoid
   per-object GameObjects on FullMap.
 
+## City-builder kit (modular road tiles + pavement plazas)
+- Source: attached `modular-kit-city-builder-starter-kit.zip` (Blender FBX with
+  321 meshes / ~198k tris; road/pavement/arch-bridge showcase; atlas
+  `modularkit.png` 4096² downscaled to 1024² `Textures/citykit_pavement.jpg`).
+- Extracted pieces in `Resources/Models/CityKit/`: `citykit_plaza_0/1` (5.7 m
+  square paving slabs) and `citykit_plaza_2` (8 × 17 m plaza patch), loaded by
+  `CityKitFactory`.
+- **Road skin on all roads (all 24 quadrants, LOD0)**: `FmEmitCityKitRoads`
+  (`TrackBuilder.FullMapDressing.cs`) emits kit road-surface tiles into the
+  cell `FmTex_*` batch using `CityKitFactory.RoadMat()` (same atlas,
+  double-sided URP Lit, slightly cooler asphalt tint). Runtime road triangles
+  are classified with `FullMapMapStyle.TriangleWidth` and mapped to kit tiles:
+  - `Lane1` (< 4.5 m): kit67 plain asphalt
+  - `TwoLane` (4.5–6.0 m): kit04 solid white edge lines
+  - `TwoLaneBike` (6.0–9.0 m): kit05 yellow centre + white edge lines
+  - `FourLane` (≥ 9.0 m): kit03 white dashed centre + white edge lines
+- Every runtime triangle is first lifted/subdivided with the same rules as
+  `AddFmOverlay`/`EmitRoad`, then projected into lateral/longitudinal road
+  space and clipped into 5.7 m kit panels (repeating laterally on excursions),
+  offset +4.5–15 mm above the drawn road. Collision, `roadTop`, route spine
+  dashes and the checkered start strips are untouched; all 24 quadrants get
+  the skin.
+- **Plazas**: a deterministic 2×2 cluster of kit slabs is placed in LOD0 cells
+  across all quadrants, weighted by `houses` + town/farmland themes, terrain-
+  conformed and rejected unless clear of roads/water/trails/buildings.
+- Perf: everything merges into the existing `FmTex_*` cell mesh (one extra
+  submesh/draw call on road cells, shared atlas); LOD1+ keeps the cheap
+  vertex-coloured roads. `RoadGroundAudit.RunTiles` logs
+  `TILEAUDIT CITYKIT cells=... quadrants=.../24 | roadCells=... roadQuadrants=.../24 roadOverlayTris=...`.
+
+### Brainstorm — next kit ideas for per-tile agents
+- Junction decals: kit63 zebra crosswalk strips and kit07 STOP bars from
+  `FmChainPt`/anchors at town junctions (keep below the +0.19 m route dashes
+  and start strips).
+- Sidewalk / kerb trims: kit10/kit45/kit260 road+kerb showcase pieces as
+  footpath strips around the paved plazas in town tiles.
+- Arch-bridge landmark: kit181/183/185–187 (≈5.9 m high bridge/truss spans) as
+  a rural landmark set-piece on a flat highland/valley tile, off the OSM road
+  network and clear of audit foci.
+- True full-width lane mapping: recover source-triangle lateral frames before
+  the Loop 1→4 subdivision so each kit panel spans the full carriageway instead
+  of repeating per half-width runtime triangle (would reduce the dense lane
+  line count on wide roads).
+- Optional LOD1 skin for 400–900 m road continuity (watch the Intel UHD draw
+  call budget; keep it in `FmTex_*` not new GameObjects).
+- Kit street furniture (benches/lights) around town plazas, cleared with
+  `Free(...)` and merged into the same batch.
+
 ## Audit commands and gates
 - `RoadGroundAudit.RunTilesSmoke` (~10 s, audits neighbour cells only).
 - `RoadGroundAudit.RunTiles` (24 tiles, 352 foci, 1,408 cells, ~1 min).

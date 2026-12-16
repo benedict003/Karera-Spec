@@ -717,7 +717,8 @@ namespace KareraSpec.Editor
                     ReportTile(tile, acc);
                 }
                 tb.FullMapCityKitCoverage(out int ckCells, out int ckTiles);
-                Debug.Log($"TILEAUDIT CITYKIT cells={ckCells} quadrants={ckTiles}/24 (modular pavement plazas, road-cleared)");
+                tb.FullMapCityKitRoadCoverage(out int ckRoadCells, out int ckRoadTiles, out long ckRoadTris);
+                Debug.Log($"TILEAUDIT CITYKIT cells={ckCells} quadrants={ckTiles}/24 (modular pavement plazas, road-cleared) | roadCells={ckRoadCells} roadQuadrants={ckRoadTiles}/24 roadOverlayTris={ckRoadTris} (kit road skin, all roads)");
                 Debug.Log($"TILEAUDIT SUMMARY label={label} foci={foci.Count} cellsAudited={auditedCells.Count} elapsedMs={swAll.ElapsedMilliseconds}");
             }
             finally { Object.DestroyImmediate(go); }

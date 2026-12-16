@@ -1170,18 +1170,36 @@ namespace KareraSpec
         // Unique cells where a modular city-kit pavement plaza was emitted
         // (diagnostics for the all-quadrant coverage check).
         readonly HashSet<int> _fmCityKitCells = new HashSet<int>();
-        public void FullMapCityKitCoverage(out int cells, out int quadrants)
+        // Cells/quadrants where the kit road-surface skin was emitted, plus
+        // total overlay triangles emitted across unique cells.
+        readonly HashSet<int> _fmCityKitRoadCells = new HashSet<int>();
+        long _fmCityKitRoadTris;
+        bool _fmCityKitRoadLogged;
+
+        static int FmQuadrantsOf(HashSet<int> cellIds)
         {
-            cells = _fmCityKitCells.Count;
             var q = new HashSet<string>();
-            foreach (int id in _fmCityKitCells)
+            foreach (int id in cellIds)
             {
                 int ci = id % FM_COLS, cz = id / FM_COLS;
                 float cx = FM_MIN_X + (ci + 0.5f) * FM_CELL;
                 float czw = FM_MIN_Z + (cz + 0.5f) * FM_CELL;
                 q.Add(FmTileNameAt(cx, czw));
             }
-            quadrants = q.Count;
+            return q.Count;
+        }
+
+        public void FullMapCityKitCoverage(out int cells, out int quadrants)
+        {
+            cells = _fmCityKitCells.Count;
+            quadrants = FmQuadrantsOf(_fmCityKitCells);
+        }
+
+        public void FullMapCityKitRoadCoverage(out int cells, out int quadrants, out long overlayTris)
+        {
+            cells = _fmCityKitRoadCells.Count;
+            quadrants = FmQuadrantsOf(_fmCityKitRoadCells);
+            overlayTris = _fmCityKitRoadTris;
         }
 
         // ------------------------------------------------------------------

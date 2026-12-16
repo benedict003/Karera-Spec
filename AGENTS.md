@@ -56,6 +56,11 @@ Unity batchmode (Windows):
 - City-kit plazas: `CityKitFactory` pavement slabs placed as terrain-conformed
   2×2 plazas in LOD0 cells across all quadrants by `FullMapDressing`, cleared
   from roads/water/trails/buildings.
+- City-kit road skin (all roads, all 24 quadrants, LOD0): `FmEmitCityKitRoads`
+  paints kit asphalt/lane tiles (1-lane plain, 2-lane white edges, 2+bike yellow
+  centre, 4-lane dashed centre) over the runtime road mesh in `FmTex_*` (+4.5
+  to 15 mm); collision/OSM road geometry untouched. Cookbook notes + brainstorm:
+  `Docs/AgentsCookbook.md`.
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into

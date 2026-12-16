@@ -170,15 +170,17 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 
 ## Verification
 
-- `VerifyAll.RunRelevant` (FullMap-only; final re-run after the minimap /
-  interactive-map / city-kit pass): **30/30 pass**
+- `VerifyAll.RunRelevant` (FullMap-only; final re-run after the city-kit road
+  skin pass): **30/30 pass**
   (RoadGroundAudit fullmap 2, Horizon 4 incl. the far-collar mesh/material,
   Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
   the classic quirino/malico RoadGround tests are retired with those tracks and
   log `SKIP`; the shipping tile sweep `RoadGroundAudit.RunTiles` is
-  **24/24 PASS**, 1,408 cells, **103.6 s** final run (all `OBJGROUND
+  **24/24 PASS**, 1,408 cells, **122.0 s** final run (all `OBJGROUND
   railPost` grounding gates pass), with **TILEAUDIT CITYKIT cells=386
-  quadrants=24/24** confirming the modular pavement plazas reach every tile.
+  quadrants=24/24 | roadCells=1132 roadQuadrants=24/24
+  roadOverlayTris=2,366,724** confirming the modular pavement plazas and
+  kit road skin reach every tile.
 - Player build succeeds with 0 compile errors (**171.0 MB**).
 - Live player checks on Intel UHD: **60 FPS** once the spawn stream settles
   (28 FPS briefly during the initial 23-cell preload), with the 4.2 km
@@ -347,15 +349,34 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 ### Modular city-builder kit (all 24 quadrants)
 - Imported three pavement pieces extracted from the attached
   `modular-kit-city-builder-starter-kit` FBX (two 5.7 m square paving slabs
-  and one 8×17 m plaza patch; 2/2/6 tris; original kit atlas downscaled
-  4096→1024 JPEG, `citykit_pavement.jpg`) into `Resources/Models/CityKit/`
-  via `CityKitFactory`. The kit is a modular road/pavement/arch-bridge kit;
-  it is used as town **plaza pavement** rather than replacing the real OSM
-  road ribbons (road geometry/accuracy untouched).
-- `FullMapDressing` places a deterministic 2×2 cluster (11.4 m square) of
-  textured kit slabs in LOD0 cells across all quadrants, weighted by
+  and one 8 x 17 m plaza patch; 2/2/6 tris) plus the kit atlas (4096 downscaled
+  to 1024 JPEG, `citykit_pavement.jpg`) into `Resources/Models/CityKit/` via
+  `CityKitFactory`. The kit is a modular road/pavement/arch-bridge showcase;
+  its road-surface tiles are now applied to every road of every quadrant while
+  the real OSM road geometry, collision and OSM accuracy stay untouched.
+- **Kit road skin on all roads (all quadrants, LOD0)**: `FmEmitCityKitRoads`
+  (`TrackBuilder.FullMapDressing.cs`) draws the kit asphalt/lane tiles as a
+  textured skin in the cell `FmTex_*` batch (`CityKitFactory.RoadMat()`, same
+  atlas, double-sided URP Lit, slightly darker asphalt tint). Runtime road
+  triangles are classified by `FullMapMapStyle` width and mapped to kit tiles:
+  - 1-lane (<4.5 m): kit67 plain asphalt
+  - 2-lane (4.5-6.0 m): kit04 solid white edge lines
+  - 2-lane + bike (6.0-9.0 m): kit05 yellow centre + white edge lines
+  - 4-lane main (>=9.0 m): kit03 white dashed centre + white edge lines
+- Each runtime triangle is lifted/subdivided with the same rules as
+  `AddFmOverlay`/`EmitRoad`, projected into lateral/longitudinal road space and
+  clipped into 5.7 m kit panels (repeating laterally on lf excursions), then
+  offset +4.5-15 mm above the drawn road so cell road never pokes through and
+  the checkered start strips (+0.20 m) and route dashes (+0.19 m) remain on top.
+  The skin rides in the existing `FmTex_*` merged mesh (one extra submesh /
+  draw call on road cells, shared kit atlas); no new GameObjects or colliders;
+  live check held 60 FPS.
+- `FullMapDressing` also places a deterministic 2x2 cluster (11.4 m square) of
+  textured kit pavement slabs in LOD0 cells across all quadrants, weighted by
   `houses` + town/farmland themes; every vertex is conformed to the terrain
   grid (+7 cm) and the candidate is rejected unless the centre and outer
-  corners clear roads (≥4.8–8.5 m), water, trails and buildings. Plazas join
-  the cell's `FmTex_*` textured batch (one extra submesh only in cells that
-  receive a plaza); no new GameObjects or colliders.
+  corners clear roads (>=4.8-8.5 m), water, trails and buildings.
+- Coverage / audit: `RoadGroundAudit.RunTiles` logs
+  `TILEAUDIT CITYKIT cells=386 quadrants=24/24 | roadCells=1132
+  roadQuadrants=24/24 roadOverlayTris=2,366,724 (kit road skin, all roads)`
+  in the final 24/24 PASS run.

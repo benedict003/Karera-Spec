@@ -4,15 +4,23 @@ using UnityEngine;
 namespace KareraSpec
 {
     /// <summary>
-    /// Modular city-builder kit pavement pieces extracted from the attached
+    /// Modular city-builder kit pieces extracted from the attached
     /// modular-kit-city-builder-starter-kit (Blender modular road/pavement
     /// kit). Three low-poly plaza pieces (two 5.7 m square slabs + one 8 x 17 m
-    /// plaza patch) share the kit atlas (downscaled to 1024² for UHD budget).
+    /// plaza patch) and the kit road-surface tiles share the kit atlas
+    /// (downscaled to 1024^2 for the UHD budget).
     /// </summary>
     public static class CityKitFactory
     {
+        // Road-surface tiles in the kit atlas (see RoadUv).
+        public const int RoadTilePlain = 0;        // kit67: plain asphalt strip
+        public const int RoadTileTwoLane = 1;      // kit04: 4.55 m, solid white edges
+        public const int RoadTileTwoLaneBike = 2;  // kit05: 7.71 m, yellow center + white edges
+        public const int RoadTileFourLane = 3;      // kit03: 7.71 m, dashed center + white edges
+
         static PineVariant[] _variants;
         static Material _mat;
+        static Material _roadMat;
         static bool _tried;
 
         public static Material Mat()
@@ -24,6 +32,22 @@ namespace KareraSpec
             if (tex != null) MatUtil.SetMainTex(_mat, tex);
             _mat.enableInstancing = true;
             return _mat;
+        }
+
+        // Road skin material: same kit atlas, slightly cooler/darker so the
+        // asphalt sits against the terrain and plazas naturally.
+        public static Material RoadMat()
+        {
+            if (_roadMat != null) return _roadMat;
+            var tex = Resources.Load<Texture2D>("Textures/citykit_pavement");
+            _roadMat = MatUtil.Create(new Color(0.70f, 0.72f, 0.77f, 1f), 0f, 0.34f);
+            _roadMat.name = "CityKitRoad";
+            if (tex != null) MatUtil.SetMainTex(_roadMat, tex);
+            // Source road ribbons have mixed winding; the world material is
+            // double-sided (_Cull Off), so the road skin must match.
+            if (_roadMat.HasProperty("_Cull")) _roadMat.SetFloat("_Cull", 0f);
+            _roadMat.enableInstancing = true;
+            return _roadMat;
         }
 
         public static PineVariant[] GetVariants()
@@ -48,6 +72,31 @@ namespace KareraSpec
             }
             _variants = list.ToArray();
             return _variants;
+        }
+
+        // Length of one kit road panel along the driving direction (metres).
+        public static float RoadTileLengthM(int tile)
+            => tile == RoadTilePlain ? 7.96f : 5.7f;
+
+        // Maps local tile coordinates (lf across the panel, lfrac along it)
+        // into the kit atlas. UV rects come from the FBX UVs of the original
+        // road tiles; 3% / 2% insets keep bilinear filtering and mips off the
+        // neighbouring atlas regions.
+        public static Vector2 RoadUv(int tile, float lf, float lfrac)
+        {
+            lf = 0.03f + Mathf.Clamp01(lf) * 0.94f;
+            lfrac = 0.02f + Mathf.Clamp01(lfrac) * 0.96f;
+            switch (tile)
+            {
+                case RoadTilePlain: // kit67: atlas u = length (7.96 m), v = width (1.43 m)
+                    return new Vector2(0.166f + lfrac * 0.093f, 0.694f - lf * 0.023f);
+                case RoadTileTwoLane: // kit04: atlas u = width (4.55 m), v = length (5.7 m)
+                    return new Vector2(0.748f - lf * 0.065f, 0.230f + lfrac * 0.082f);
+                case RoadTileTwoLaneBike: // kit05: atlas v = width (7.71 m), u = length (5.7 m)
+                    return new Vector2(0.826f + lfrac * 0.082f, 0.304f - lf * 0.111f);
+                default: // kit03: atlas v = width (7.71 m), u = length (5.7 m)
+                    return new Vector2(0.912f + lfrac * 0.082f, 0.200f + lf * 0.111f);
+            }
         }
 
         static PineVariant BuildVariant(GameObject prefab, Material[] mats)
