@@ -38,6 +38,6 @@ Placement is deterministic per cell and biome-aware: per-tile `oaks` density fro
 ## Techniques used for the best plan/build
 - **Deterministic hashed-cell scatter**: per-cell xorshift seed + fixed random draw order; identical LOD0/LOD1 stream so LOD1 is a strict prefix (no popping/moving); no runtime RNG state.
 - **Biome masks from existing data only**: FmNoise stand/clump groves, shaped-DEM slope/elevation, urban building count, and the existing block-grid `Free` clearance test (road/water/trail/buildings).
-- **Merged batches, shared materials**: oaks append into `FmTex_*` via `FmTexAddVariant` (2 shared materials: bark + `Karera/Foliage` alpha-cutout leaves; no shadow pass for cards), zero extra GameObjects/colliders.
+- **Merged batches, shared materials**: oaks append into `FmTex_*` via `FmTexAddOak` (2 shared materials: bark + `Karera/Foliage` alpha-cutout leaves; no shadow pass for cards), zero extra GameObjects/colliders.
 - **Hard per-cell triangle budgets + density knob**: bounded Intel UHD cost, per-tile `oaks` tuning isolated to that tile (seeded by cell id), verified by `verify_fullmap_oaks.js` + `RunTiles` per-tile OAK audit.
 - **Asset pipeline in live Blender**: appended source oak objects from the open Blender session via MCP, baked transforms/base-centred pivots, split bark/leaf material slots, exported Y-up FBX to Unity and converted downscaled RGBA leaf/bark textures.
