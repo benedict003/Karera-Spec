@@ -93,14 +93,14 @@ namespace KareraSpec
             if (prefab != null) BuildFromModel(visualRoot, prefab, def, paint, built);
             else BuildProcedural(visualRoot, def, paint, built);
 
-            // True 1:1 real-world scale (web-checked, Docs/ScaleAudit.md):
-            // AE86 4.21 x 1.63 x 1.34 m, Civic FK8 4.56 x 1.88 x 1.43 m,
-            // procedural cars 3.96-4.78 m long / 1.68-1.92 m wide. The old
-            // 0.64x shrink made every player car ~2.7 m long against real
-            // 4.9-12.8 m roads and life-size parked traffic, breaking
-            // immersion. CarScale stays as the single alignment hook for
-            // visual rig / wheel rig / collider.
-            const float CarScale = 1.0f;
+            // Small-world scale (Docs/ScaleAudit.md): the roads are drawn at
+            // 0.72x of their real OSM width (ROAD_WIDTH_SCALE in
+            // convert_fullmap.js, centreline/length untouched), so cars use
+            // 0.75x to keep the car/road proportion and read smaller in the
+            // chase camera. CarScale is the single alignment hook for visual
+            // rig / wheel rig / collider; suspension travel is scaled below
+            // so it stays proportional to the smaller wheels.
+            const float CarScale = 0.75f;
             visualRoot.transform.localScale *= CarScale;
             if (built.WheelPositions != null)
                 for (int i = 0; i < built.WheelPositions.Length; i++) built.WheelPositions[i] *= CarScale;
@@ -135,6 +135,12 @@ namespace KareraSpec
                 ctrl.wheelRadiusM = built.WheelRadius;
                 ctrl.visualRoot = built.VisualRoot != null ? built.VisualRoot.transform : null;
                 ctrl.ApplyDef(def, tuning ?? new Tuning());
+                // Suspension travel/compression are absolute metres: scale
+                // them with the car so travel stays below the smaller wheel
+                // radius and the ride height stays proportional. The config
+                // instance is per-controller (VehicleController.config = new).
+                ctrl.config.suspensionDistance *= CarScale;
+                ctrl.config.springCompressionM *= CarScale;
                 ctrl.ConfigureWheels();
                 built.Controller = ctrl;
             }

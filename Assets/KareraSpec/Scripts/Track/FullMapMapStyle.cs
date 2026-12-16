@@ -45,12 +45,20 @@ namespace KareraSpec
             RoadLane1, RoadTwoLane, RoadTwoLaneBike, RoadFourLane,
         };
 
-        /// <summary>Classify a measured road width (metres) into the four map types.</summary>
+        /// <summary>Roads are drawn at this fraction of their real OSM width
+        /// (ROAD_WIDTH_SCALE in Tools/convert_fullmap.js). The class describes
+        /// the REAL road (lane count), so a measured width is divided by it
+        /// before thresholding - otherwise narrowing the carriageway would
+        /// downgrade every road's map class and road-skin lane pattern.</summary>
+        public const float VisualWidthScale = 0.72f;
+
+        /// <summary>Classify a measured (drawn) road width into the four map types.</summary>
         public static FullMapRoadKind KindOfWidth(float widthM)
         {
-            if (widthM >= 9.0f) return FullMapRoadKind.FourLane;
-            if (widthM >= 6.0f) return FullMapRoadKind.TwoLaneBike;
-            if (widthM >= 4.5f) return FullMapRoadKind.TwoLane;
+            float w = widthM / VisualWidthScale;
+            if (w >= 9.0f) return FullMapRoadKind.FourLane;
+            if (w >= 6.0f) return FullMapRoadKind.TwoLaneBike;
+            if (w >= 4.5f) return FullMapRoadKind.TwoLane;
             return FullMapRoadKind.Lane1;
         }
 

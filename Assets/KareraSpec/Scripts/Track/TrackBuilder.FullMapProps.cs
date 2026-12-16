@@ -964,12 +964,16 @@ namespace KareraSpec
                             var cm = _fmmCars[ci2];
                             if (cm != null && cm.Size.x > 0.02f && cm.Size.y > 0.02f && cm.Size.z > 0.05f)
                             {
+                                // Match the player car visual scale
+                                // (CarVisualFactory CarScale = 0.75) so parked
+                                // traffic and the player are the same size.
+                                const float ParkedCarScale = 0.75f;
                                 float[] carW = { 1.80f, 1.90f, 1.98f, 2.35f, 2.10f, 1.78f };
                                 float[] carL = { 4.45f, 4.60f, 4.95f, 6.40f, 5.40f, 4.10f };
                                 float[] carH = { 1.44f, 1.70f, 2.05f, 2.65f, 2.40f, 1.30f };
-                                float targetW = jeep ? 2.05f : carW[ci2];
-                                float targetLen = jeep ? 5.20f : carL[ci2];
-                                float targetH = jeep ? 2.10f : carH[ci2];
+                                float targetW = (jeep ? 2.05f : carW[ci2]) * ParkedCarScale;
+                                float targetLen = (jeep ? 5.20f : carL[ci2]) * ParkedCarScale;
+                                float targetH = (jeep ? 2.10f : carH[ci2]) * ParkedCarScale;
                                 Vector3 csc = new Vector3(targetW / cm.Size.x, targetH / cm.Size.y, targetLen / cm.Size.z);
                                 Vector3 cpos = new Vector3(a.x, surfY - 0.02f, a.z);
                                 FmEmitModel(cm, cpos, a.yawDeg, csc, 0, bodyCol, FmWhite(), ov, onrm, oc, ot);

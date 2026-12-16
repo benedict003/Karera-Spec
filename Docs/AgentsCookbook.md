@@ -154,6 +154,16 @@ placement philosophy, then anchor every object to its real-world location:
   `node Tools/verify_fullmap_hills.js` and keep the per-tile row PASS. Never
   move road/OSM geometry to chase a hill shape. Full 24-tile table:
   `Docs/FullMapHillsPerTile.md`.
+- **Carriageway width scale**: `Tools/convert_fullmap.js` draws every road at
+  `ROAD_WIDTH_SCALE` (default 0.72) of its real OSM width. Each cross-section
+  pair is scaled symmetrically around its midpoint, so the road CENTRELINE
+  and length stay exactly the OSM/TerraPrinter geometry -
+  `node Tools/verify_fullmap_osm.js` still reports public median 0.00 m,
+  p99 0.22 m, 99.9% <= 10 m (unchanged). The per-component `targetW`
+  metadata stays the real OSM width. Tune with
+  `ROAD_WIDTH_SCALE=0.8 node Tools/convert_fullmap.js`, then rerun
+  `RoadGroundAudit.RunTiles` (ROADGAP/SKIRT/SEAM) and
+  `verify_fullmap_osm.js`. Never move the road geometry itself.
 
 ## City-builder kit (modular road tiles + pavement plazas)
 - Source: attached `modular-kit-city-builder-starter-kit.zip` (Blender FBX with

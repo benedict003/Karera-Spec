@@ -11,6 +11,11 @@ function kindOfWidth(w) {
   if (w >= 4.5) return '2-lane';
   return '1-lane';
 }
+// fullmap.bytes roads are drawn at ROAD_WIDTH_SCALE (convert_fullmap.js) of
+// the real OSM width; the map class describes the real road, so the runtime
+// measured widths are divided by it before classification. Config widths in
+// fullmap_road_widths.json are already real and use kindOfWidth directly.
+const VISUAL_WIDTH_SCALE = 0.72;
 
 const widthsFile = path.join(__dirname, 'fullmap_road_widths.json');
 const binFile = path.join(__dirname, '..', 'Assets', 'KareraSpec', 'Resources', 'Data', 'fullmap.bytes');
@@ -64,7 +69,7 @@ for (let ti = 0; ti < 24; ti++) {
         const w = Math.min(d(A, B), Math.min(d(B, C), d(C, A)));
         if (!(w > 0.05 && w <= 40)) { badTris++; continue; }
         if (w < 2.5 || w > 25) oddTris++;
-        classTotal[kindOfWidth(w)]++;
+        classTotal[kindOfWidth(w / VISUAL_WIDTH_SCALE)]++;
         roadTris++; totalTris++;
       }
     }

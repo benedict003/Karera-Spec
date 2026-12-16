@@ -54,6 +54,12 @@ try {
   ROAD_WIDTH_OVERRIDES = JSON.parse(fs.readFileSync(require('path').join(__dirname, 'fullmap_road_widths.json'), 'utf8'));
 } catch (e) { ROAD_WIDTH_OVERRIDES = {}; }
 const ROAD_WIDTH_MIN = 3.5, ROAD_WIDTH_MAX = 16.0;
+// Visual carriageway scale. The road CENTRELINE and length stay exactly the
+// OSM/TerraPrinter geometry (Google-Maps accurate); only the drawn width is
+// scaled so the world reads at a smaller scale next to the scaled-down cars.
+// Every cross-section pair is scaled symmetrically around its midpoint, so
+// the centreline is unchanged. Tune with ROAD_WIDTH_SCALE=0.8 node ...
+const ROAD_WIDTH_SCALE = Math.max(0.3, Math.min(1.5, parseFloat(process.env.ROAD_WIDTH_SCALE || '0.72') || 0.72));
 function fallbackRoadWidth(rawM) {
   if (rawM <= 11.8) return 4.0;   // service / alleys
   if (rawM <= 13.4) return 5.4;   // residential / unclassified
@@ -222,13 +228,15 @@ function extractRoads(body, cx, cy, tileId, tileIdx) {
       else targetW = entry;
       overrideHits++;
     } else { targetW = fallbackRoadWidth(rawMed); overrideMiss++; }
+    // targetW stays the REAL OSM width (audit metadata); only the drawn
+    // carriageway below is scaled by ROAD_WIDTH_SCALE.
     targetW = Math.max(ROAD_WIDTH_MIN, Math.min(ROAD_WIDTH_MAX, targetW));
 
     const applyPair = (ia, ib) => {
       const A = vs[ia], B = vs[ib];
       const mx = (A[0] + B[0]) * 0.5, my = (A[1] + B[1]) * 0.5;
       const wM = Math.hypot(A[0] - B[0], A[1] - B[1]) * MM_H;
-      const keepWide = wM > 25.0 ? Math.min(ROAD_WIDTH_MAX, Math.max(10.0, wM * 0.5)) : targetW;
+      const keepWide = (wM > 25.0 ? Math.min(ROAD_WIDTH_MAX, Math.max(10.0, wM * 0.5)) : targetW) * ROAD_WIDTH_SCALE;
       const sc = (wM > 0.01 && wM <= 40) ? keepWide / wM : 1;
       scaled[ia] = [mx + (A[0] - mx) * sc, my + (A[1] - my) * sc, A[2]];
       scaled[ib] = [mx + (B[0] - mx) * sc, my + (B[1] - my) * sc, B[2]];
