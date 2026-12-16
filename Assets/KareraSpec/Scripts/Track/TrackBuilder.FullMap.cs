@@ -401,6 +401,7 @@ namespace KareraSpec
                                 for (int k = 0; k < hn * 2; k++) b.hull[k] = br.ReadSingle();
                                 blds[bi] = b;
                             }
+                            SmoothFmRoadMesh(roads, t);
                             BucketFmTile(t, roads, water, parks, trails, blds);
                         }
                     }
@@ -423,7 +424,7 @@ namespace KareraSpec
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var cfgs = new[] { (n: 20, full: 23f, fade: 37f), (n: 10, full: 30f, fade: 60f), (n: 8, full: 55f, fade: 85f), (n: 4, full: 55f, fade: 105f) };
-            const float PullCap = 12f;
+            const float PullCap = 24f;
             long totalSamples = 0;
             var samples = new List<Vector3>();
             var buckets = new Dictionary<long, List<int>>();
@@ -520,7 +521,7 @@ namespace KareraSpec
                                 // legs): pull only weakly toward the nearest
                                 // arm instead of benching to the wrong one.
                                 float altD = Mathf.Sqrt(altD2);
-                                if (altD < fadeW && altD < bestD + 20f) wgt *= 0.3f;
+                                if (altD < fadeW && altD < bestD + 20f) wgt *= 0.6f;
                                 _ = altY;
                                 float delta = (bestY - 0.08f - h) * wgt; // terrain sits 8 cm under the source road surface (was 30 cm: roads visibly floated off the 3D tile terrain)
                                 delta = Mathf.Clamp(delta, -PullCap, PullCap);
@@ -544,6 +545,120 @@ namespace KareraSpec
             for (int i = 0; i < m.verts.Length; i++) m.verts[i] = br.ReadSingle();
             for (int i = 0; i < m.tris.Length; i++) m.tris[i] = br.ReadInt32();
             return m;
+        }
+
+        // One Loop-style subdivision pass on the indexed source road mesh:
+        // source stations sit 15-80 m apart, so bends render as hard chords
+        // (zigzag). Subdividing each triangle x4 and applying Loop rules
+        // (boundary vertices smoothed only along the boundary, interior edge
+        // midpoints bulged toward their opposite vertices) rounds every
+        // station corner into a snake-like curve while staying within a
+        // clamped 1.0 m of the 3D tile model. Tile-border vertices are
+        // frozen so per-tile smoothing can never crack a seam.
+        void SmoothFmRoadMesh(FmMesh m, FmTile tile)
+        {
+            int vc = m.verts.Length / 3, tc = m.tris.Length / 3;
+            if (vc < 10 || tc < 10) return;
+            float xMin = tile.x0, xMax = tile.x0 + tile.dx * (tile.nx - 1);
+            float zMin = tile.z0, zMax = tile.z0 + tile.dz * (tile.ny - 1);
+            bool Frozen(float x, float z)
+                => x < xMin + 1.5f || x > xMax - 1.5f || z < zMin + 1.5f || z > zMax - 1.5f;
+
+            var neigh = new HashSet<int>[vc];
+            var bNeigh = new HashSet<int>[vc];
+            for (int i = 0; i < vc; i++) { neigh[i] = new HashSet<int>(); bNeigh[i] = new HashSet<int>(); }
+            var edgeOpp = new Dictionary<long, List<int>>();
+            long Key(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+            void AddEdge(int a, int b, int opp)
+            {
+                neigh[a].Add(b); neigh[b].Add(a);
+                long k = Key(a, b);
+                if (!edgeOpp.TryGetValue(k, out var l)) { l = new List<int>(); edgeOpp[k] = l; }
+                l.Add(opp);
+            }
+            for (int t = 0; t < tc; t++)
+            {
+                int a = m.tris[t * 3], b = m.tris[t * 3 + 1], c = m.tris[t * 3 + 2];
+                AddEdge(a, b, c); AddEdge(b, c, a); AddEdge(c, a, b);
+            }
+            foreach (var kv in edgeOpp)
+            {
+                if (kv.Value.Count != 1) continue; // boundary edge (open mesh)
+                int a = (int)(kv.Key >> 32), b = (int)(kv.Key & 0xffffffffL);
+                bNeigh[a].Add(b); bNeigh[b].Add(a);
+            }
+
+            var nv = new List<float>(m.verts);
+            var frozen = new List<bool>(vc);
+            for (int i = 0; i < vc; i++) frozen.Add(Frozen(m.verts[i * 3], m.verts[i * 3 + 2]));
+            var midIdx = new Dictionary<long, int>();
+            var midA = new List<int>(); var midB = new List<int>();
+            int Mid(int a, int b)
+            {
+                long k = Key(a, b);
+                if (midIdx.TryGetValue(k, out int id)) return id;
+                id = nv.Count / 3;
+                midIdx[k] = id; midA.Add(a); midB.Add(b);
+                float mx = (m.verts[a * 3] + m.verts[b * 3]) * 0.5f;
+                float my = (m.verts[a * 3 + 1] + m.verts[b * 3 + 1]) * 0.5f;
+                float mz = (m.verts[a * 3 + 2] + m.verts[b * 3 + 2]) * 0.5f;
+                nv.Add(mx); nv.Add(my); nv.Add(mz);
+                frozen.Add(Frozen(mx, mz));
+                return id;
+            }
+            var ntris = new List<int>(tc * 12);
+            for (int t = 0; t < tc; t++)
+            {
+                int a = m.tris[t * 3], b = m.tris[t * 3 + 1], c = m.tris[t * 3 + 2];
+                int mab = Mid(a, b), mbc = Mid(b, c), mca = Mid(c, a);
+                ntris.Add(a); ntris.Add(mab); ntris.Add(mca);
+                ntris.Add(mab); ntris.Add(b); ntris.Add(mbc);
+                ntris.Add(mca); ntris.Add(mbc); ntris.Add(c);
+                ntris.Add(mab); ntris.Add(mbc); ntris.Add(mca);
+            }
+            void ClampDisp(int id, float ox, float oy, float oz)
+            {
+                float dx = nv[id * 3] - ox, dy = nv[id * 3 + 1] - oy, dz = nv[id * 3 + 2] - oz;
+                float dl = Mathf.Sqrt(dx * dx + dz * dz);
+                if (dl > 1.0f) { float s = 1.0f / dl; dx *= s; dz *= s; }
+                if (dy > 0.25f) dy = 0.25f; else if (dy < -0.25f) dy = -0.25f;
+                nv[id * 3] = ox + dx; nv[id * 3 + 1] = oy + dy; nv[id * 3 + 2] = oz + dz;
+            }
+            // Even (original) vertices: boundary verts smooth along the
+            // boundary only; interior verts use all mesh neighbours.
+            for (int i = 0; i < vc; i++)
+            {
+                if (frozen[i]) continue;
+                var set = bNeigh[i].Count > 0 ? bNeigh[i] : neigh[i];
+                if (set.Count == 0) continue;
+                float ax = 0f, ay = 0f, az = 0f;
+                foreach (int j in set) { ax += m.verts[j * 3]; ay += m.verts[j * 3 + 1]; az += m.verts[j * 3 + 2]; }
+                float inv = 1f / set.Count;
+                float ox = m.verts[i * 3], oy = m.verts[i * 3 + 1], oz = m.verts[i * 3 + 2];
+                nv[i * 3] = ox * 0.75f + ax * inv * 0.25f;
+                nv[i * 3 + 1] = oy * 0.75f + ay * inv * 0.25f;
+                nv[i * 3 + 2] = oz * 0.75f + az * inv * 0.25f;
+                ClampDisp(i, ox, oy, oz);
+            }
+            // Odd (midpoint) vertices: interior edges bulge toward their
+            // opposite vertices; boundary edges stay on the chord.
+            for (int mi = 0; mi < midA.Count; mi++)
+            {
+                int id = vc + mi;
+                if (frozen[id]) continue;
+                var opps = edgeOpp[Key(midA[mi], midB[mi])];
+                if (opps.Count < 2) continue;
+                float ox = nv[id * 3], oy = nv[id * 3 + 1], oz = nv[id * 3 + 2];
+                float ax = 0f, ay = 0f, az = 0f;
+                foreach (int j in opps) { ax += m.verts[j * 3]; ay += m.verts[j * 3 + 1]; az += m.verts[j * 3 + 2]; }
+                float inv = 1f / opps.Count;
+                nv[id * 3] = ox * 0.75f + ax * inv * 0.25f;
+                nv[id * 3 + 1] = oy * 0.75f + ay * inv * 0.25f;
+                nv[id * 3 + 2] = oz * 0.75f + az * inv * 0.25f;
+                ClampDisp(id, ox, oy, oz);
+            }
+            m.verts = nv.ToArray();
+            m.tris = ntris.ToArray();
         }
 
         void BucketFmTile(FmTile tile, FmMesh roads, FmMesh water, FmMesh parks, FmMesh trails, FmBuilding[] blds)
