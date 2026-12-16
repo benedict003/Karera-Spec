@@ -1794,6 +1794,53 @@ namespace KareraSpec
             prefabCount = _fmCityPrefabCount;
         }
 
+        // Oak tree placement coverage (per-cell counts set on LOD0 builds).
+        public void FullMapOakCoverage(out int treeCells, out int treeQuadrants, out long trees,
+            out int bushCells, out int bushQuadrants, out long bushes)
+        {
+            var tset = new HashSet<int>();
+            trees = 0;
+            foreach (var kv in _fmOaksByCell)
+            {
+                if (kv.Value <= 0) continue;
+                tset.Add(kv.Key);
+                trees += kv.Value;
+            }
+            treeCells = tset.Count;
+            treeQuadrants = FmQuadrantsOf(tset);
+            var bset = new HashSet<int>();
+            bushes = 0;
+            foreach (var kv in _fmOakBushesByCell)
+            {
+                if (kv.Value <= 0) continue;
+                bset.Add(kv.Key);
+                bushes += kv.Value;
+            }
+            bushCells = bset.Count;
+            bushQuadrants = FmQuadrantsOf(bset);
+        }
+
+        public void FullMapOakTileStats(string tileId, out int trees, out int bushes, out int cells,
+            out int placeableCells, out float oakKnob)
+        {
+            trees = bushes = cells = placeableCells = 0;
+            oakKnob = 0f;
+            if (!FmTileBoundsOf(tileId, out float tx0, out float tx1, out float tz0, out float tz1)
+                || _fmCellData == null) return;
+            var th = _fmThemes != null && _fmThemes.TryGetValue(tileId, out var t) ? t : null;
+            if (th != null) oakKnob = th.oaks;
+            for (int ci = 0; ci < _fmCellData.Length; ci++)
+            {
+                var d = _fmCellData[ci];
+                if (d == null) continue;
+                float ccx = (d.x0 + d.x1) * 0.5f, ccz = (d.z0 + d.z1) * 0.5f;
+                if (ccx < tx0 || ccx >= tx1 || ccz < tz0 || ccz >= tz1) continue;
+                placeableCells++;
+                if (_fmOaksByCell.TryGetValue(d.id, out int tc)) { trees += tc; if (tc > 0) cells++; }
+                if (_fmOakBushesByCell.TryGetValue(d.id, out int bc)) bushes += bc;
+            }
+        }
+
         // Brand signage coverage across the map (all quadrants check).
         public void FullMapBrandCoverage(out int cells, out int quadrants, out long signs, out int namedHulls)
         {

@@ -17,6 +17,7 @@ namespace KareraSpec
     //   understory bush/reed/fern/stone/mushroom/log density (0..1.5)
     //   palms      mango / banana / palm / props-tree settlement density (0..1.5)
     //   rocks      stylized/rock-pack scatter density (0..1.5)
+    //   oaks       Blender oak tree + bush density per tile (0..1.5)
     //   roadWorks  chance per road-bearing cell of a construction-prop cluster
     //              (0..1)
     //   hillSteep  per-tile DEM contrast strength: steepens the real hillsides
@@ -39,6 +40,7 @@ namespace KareraSpec
         public float understory;
         public float palms;
         public float rocks;
+        public float oaks;
         public float roadWorks;
         public float hillSteep;
         public float hillWide;
@@ -81,6 +83,12 @@ namespace KareraSpec
         PineVariant _fmmSpruce1, _fmmSpruce2, _fmmSpruceTiny, _fmmBushAvg;
         PineVariant _fmmFlowerRed, _fmmFlowerWhite;
         PineVariant _fmmPalm, _fmmAcacia;
+        PineVariant[] _fmmOaks;
+        int[] _fmmOakTris;
+        PineVariant _fmmOakBush;
+        readonly Dictionary<int, int> _fmOaksByCell = new Dictionary<int, int>();
+        readonly Dictionary<int, int> _fmOakBushesByCell = new Dictionary<int, int>();
+        bool _fmOakLogged;
         PineVariant[] _fmmCityKit;
         bool _fmCityKitLogged;
         // Urban city buildings (attached Buildings.obj / city buildings 2)
@@ -132,7 +140,7 @@ namespace KareraSpec
             _fmThemeDefault = new FmTileTheme
             {
                 tile = "*", theme = "valley", houses = 0.35f, landmarks = 0.4f, trees = 1f,
-                grass = 1f, flowers = 0.5f, understory = 1f, palms = 0.5f, rocks = 0.5f, roadWorks = 0.15f,
+                grass = 1f, flowers = 0.5f, understory = 1f, palms = 0.5f, rocks = 0.5f, oaks = 0.7f, roadWorks = 0.15f,
                 hillSteep = 0.30f, hillWide = 0.012f, hillRock = 0.50f,
             };
             try
@@ -190,6 +198,10 @@ namespace KareraSpec
                 _fmmFlowerWhite = TreePackFactory.Get("Flower_bush_white");
                 _fmmPalm = TreePackFactory.GetPalm();
                 _fmmAcacia = TreePackFactory.GetAcacia();
+                OakFactory.EnsureLoaded();
+                _fmmOaks = OakFactory.Trees();
+                _fmmOakTris = OakFactory.TreeTris();
+                _fmmOakBush = OakFactory.Bush();
                 _fmmCityKit = CityKitFactory.GetVariants();
                 CityBuildingFactory.EnsureLoaded();
                 _fmmCityBld = CityBuildingFactory.CityVariants();
@@ -448,6 +460,96 @@ namespace KareraSpec
                 var part = var.Parts[p];
                 if (part == null || part.Mesh == null) continue;
                 FmTexAddMesh(batch, part.Mesh, mtx, part.Materials, tint, grassWind, 0f, invH);
+            }
+        }
+
+        // Fast flat-cached emitter for the heavy oak tree meshes: per-submesh
+        // compact vertex/normal/uv/index arrays are extracted once and reused
+        // for every instance, avoiding per-tree Mesh array allocations and
+        // only copying vertices actually referenced by each submesh.
+        sealed class FmFlatSub
+        {
+            public Vector3[] V;
+            public Vector3[] N;
+            public Vector2[] Uv;
+            public int[] T;
+            public Material Mat;
+        }
+        sealed class FmFlatVariant
+        {
+            public List<FmFlatSub> Subs = new List<FmFlatSub>();
+        }
+        readonly Dictionary<PineVariant, FmFlatVariant> _fmOakFlatCache = new Dictionary<PineVariant, FmFlatVariant>();
+
+        FmFlatVariant FmOakFlat(PineVariant var)
+        {
+            FmFlatVariant fv;
+            if (_fmOakFlatCache.TryGetValue(var, out fv)) return fv;
+            fv = new FmFlatVariant();
+            for (int p = 0; p < var.Parts.Length; p++)
+            {
+                var part = var.Parts[p];
+                if (part == null || part.Mesh == null || part.Materials == null) continue;
+                var m = part.Mesh;
+                var vs = m.vertices;
+                var ns = m.normals;
+                var uvs = m.uv;
+                if (ns == null || ns.Length != vs.Length) ns = new Vector3[vs.Length];
+                if (uvs == null || uvs.Length != vs.Length) uvs = new Vector2[vs.Length];
+                int smc = Mathf.Max(1, m.subMeshCount);
+                var map = new int[vs.Length];
+                for (int si = 0; si < smc; si++)
+                {
+                    var idx = m.GetIndices(si, false);
+                    if (idx == null || idx.Length < 3) continue;
+                    for (int i = 0; i < map.Length; i++) map[i] = -1;
+                    var cv = new List<Vector3>(idx.Length / 2);
+                    var cn = new List<Vector3>(idx.Length / 2);
+                    var cu = new List<Vector2>(idx.Length / 2);
+                    var ct = new int[idx.Length];
+                    for (int k = 0; k < idx.Length; k++)
+                    {
+                        int oi = idx[k];
+                        int ni = map[oi];
+                        if (ni < 0)
+                        {
+                            ni = cv.Count;
+                            map[oi] = ni;
+                            cv.Add(vs[oi]); cn.Add(ns[oi]); cu.Add(uvs[oi]);
+                        }
+                        ct[k] = ni;
+                    }
+                    fv.Subs.Add(new FmFlatSub
+                    {
+                        V = cv.ToArray(), N = cn.ToArray(), Uv = cu.ToArray(), T = ct,
+                        Mat = part.Materials[Mathf.Min(si, part.Materials.Length - 1)]
+                    });
+                }
+            }
+            _fmOakFlatCache[var] = fv;
+            return fv;
+        }
+
+        void FmTexAddOak(List<FmTexSlot> batch, PineVariant var, Vector3 pos, float yawDeg, Vector3 scale, Color32 tint)
+        {
+            if (var == null || var.Parts == null) return;
+            var fv = FmOakFlat(var);
+            var rot = Quaternion.Euler(0f, yawDeg, 0f);
+            var mtx = Matrix4x4.TRS(pos, rot, scale);
+            for (int s = 0; s < fv.Subs.Count; s++)
+            {
+                var sub = fv.Subs[s];
+                if (sub.Mat == null || sub.V.Length == 0) continue;
+                var slot = FmTexSlotFor(batch, sub.Mat);
+                int b = slot.V.Count;
+                for (int i = 0; i < sub.V.Length; i++)
+                {
+                    slot.V.Add(mtx.MultiplyPoint3x4(sub.V[i]));
+                    slot.N.Add(rot * sub.N[i]);
+                    slot.Uv.Add(sub.Uv[i]);
+                    slot.C.Add(tint);
+                }
+                for (int k = 0; k < sub.T.Length; k++) slot.T.Add(b + sub.T[k]);
             }
         }
 
@@ -1658,6 +1760,112 @@ namespace KareraSpec
                     float sx = sc * (0.85f + 0.3f * rng.Next());
                     FmTexAddVariant(batch, pick, new Vector3(x, y, z), r1 * 1440f, new Vector3(sx, sc, sx), texTint);
                     placed++;
+                }
+            }
+
+            // ---- 2b. Oak trees from the attached oak pack (LOD0 + LOD1 prefix) ----
+            // Per-tile density comes from fullmap_tiles.json `oaks`; placement
+            // follows real land cover: valley/farmland/forest-edge groves,
+            // low/mid elevations, gentle/moderate slopes (<= ~35 deg), 8 m
+            // road clearance, 2.8 m water, 2.2 m trails, 5.5-7 m buildings;
+            // dense town cells get fewer yard/edge oaks. Deterministic RNG so
+            // LOD1 placements are a strict prefix of the LOD0 stream.
+            if (_fmmOaks != null && _fmmOaks.Length > 0)
+            {
+                // Per-tile density knob (fullmap_tiles.json `oaks`, 0..1.5).
+                // LOD0 full stream; LOD1 emits a strict prefix (first 40%, max
+                // 8) of the same accepted RNG stream so trees never pop/move.
+                float oakKnob = Mathf.Clamp(th.oaks, 0f, 1.5f);
+                int fullTarget = oakKnob <= 0.001f ? 0 : Mathf.Clamp(Mathf.RoundToInt(8f * oakKnob), 1, 12);
+                int target = lod0 ? fullTarget : Mathf.Min(6, Mathf.CeilToInt(fullTarget * 0.40f));
+                int bcount = d.buildings != null ? d.buildings.Count : 0;
+                float oakTriBudget = lod0
+                    ? (bcount >= 80 ? 24000f : bcount >= 40 ? 30000f : 36000f)
+                    : 16000f;
+                float usedOakTris = 0f;
+                // GLSL-style smoothstep thresholds (Unity Mathf.SmoothStep is
+                // an interpolation from..to, not an edge0/edge1 threshold).
+                float SStep(float e0, float e1, float x)
+                {
+                    float t = Mathf.Clamp01((x - e0) / Mathf.Max(e1 - e0, 1e-5f));
+                    return t * t * (3f - 2f * t);
+                }
+                var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x4f1bbcdcu)));
+                int placedTrees = 0, placedBushes = 0;
+                int attemptsMax = fullTarget * 8;
+                for (int att = 0; att < attemptsMax && placedTrees < target; att++)
+                {
+                    // Fixed random draw order keeps the accepted stream
+                    // identical for LOD0 and LOD1 (strict-prefix LOD).
+                    float x = x0 + 2f + rng.Next() * (spanX - 4f), z = z0 + 2f + rng.Next() * (spanZ - 4f);
+                    float rModel = rng.Next(), rH = rng.Next(), rYaw = rng.Next(), rW = rng.Next();
+                    float rRoll = rng.Next(), rUrban = rng.Next(), rTint = rng.Next();
+                    float h = FmGridHeight(gh, n, (x - x0) * invX, (z - z0) * invZ);
+                    if (h > 620f) continue;
+                    float stand = SStep(0.30f, 0.62f, FmNoise(x * 0.0024f + 9.0f, z * 0.0024f - 3.0f));
+                    float clump = SStep(0.46f, 0.70f, FmNoise(x * 0.0065f + 17.3f, z * 0.0065f - 9.1f));
+                    float elevW = 1f - 0.70f * SStep(320f, 560f, h);
+                    float p = Mathf.Clamp((0.16f + 0.50f * stand + 0.60f * clump) * elevW, 0.05f, 0.92f);
+                    if (rRoll > p) continue;
+                    float urbanSkip = bcount >= 5 ? Mathf.Clamp01((bcount - 5f) / 135f) * 0.55f : 0f;
+                    if (urbanSkip > 0f && rUrban < urbanSkip) continue;
+                    float bldR = bcount >= 80 ? 5.5f : bcount >= 40 ? 5.0f : 4.5f;
+                    if (!Free(x, z, 7.5f, 3.0f, 2.5f, bldR, 0.866f)) continue;
+                    int vi;
+                    if (theme == "farmland" || theme == "valley") vi = rModel < 0.45f ? 0 : rModel < 0.80f ? 1 : 2;
+                    else if (theme == "town") vi = rModel < 0.30f ? 0 : rModel < 0.60f ? 1 : 2;
+                    else vi = rModel < 0.25f ? 0 : rModel < 0.65f ? 1 : 2;
+                    if (vi >= _fmmOaks.Length) vi = 0;
+                    var pick = _fmmOaks[vi];
+                    if (pick == null || pick.Size.y < 0.05f) continue;
+                    int tri = _fmmOakTris != null && vi < _fmmOakTris.Length ? _fmmOakTris[vi] : 0;
+                    if (tri > 0 && usedOakTris + tri > oakTriBudget) break;
+                    float targetH = Mathf.Lerp(5.0f, 10.0f, Mathf.Pow(rH, 1.1f));
+                    float sc = targetH / pick.Size.y;
+                    float sx = sc * (0.88f + 0.26f * rW);
+                    byte br = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(222f, 255f, rTint)), 0, 255);
+                    Color32 tint = new Color32((byte)Mathf.Min(255, br + 8), (byte)Mathf.Min(255, br + 4), (byte)Mathf.Max(0, br - 10), 255);
+                    FmTexAddOak(batch, pick, new Vector3(x, CellY(x, z) - 0.18f, z),
+                        rYaw * 360f, new Vector3(sx, sc, sx), tint);
+                    usedOakTris += tri;
+                    placedTrees++;
+                }
+                if (lod0 && _fmmOakBush != null && _fmmOakBush.Size.y > 0.05f)
+                {
+                    int btarget = oakKnob <= 0.001f ? 0 : Mathf.Clamp(Mathf.RoundToInt(2.5f * oakKnob), 0, 3);
+                    float bushTris = 6000f;
+                    int oneBushTris = OakFactory.BushTris();
+                    var brng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x4f1bbcd2u)));
+                    int battempts = btarget * 6;
+                    for (int att = 0; att < battempts && placedBushes < btarget && bushTris > 0f; att++)
+                    {
+                        float x = x0 + 2f + brng.Next() * (spanX - 4f), z = z0 + 2f + brng.Next() * (spanZ - 4f);
+                        float rH = brng.Next(), rYaw = brng.Next(), rRoll = brng.Next();
+                        float h = FmGridHeight(gh, n, (x - x0) * invX, (z - z0) * invZ);
+                        if (h > 650f) continue;
+                        float stand = SStep(0.30f, 0.62f, FmNoise(x * 0.0024f + 9.0f, z * 0.0024f - 3.0f));
+                        float clump = SStep(0.46f, 0.70f, FmNoise(x * 0.0065f + 17.3f, z * 0.0065f - 9.1f));
+                        float elevW = 1f - 0.75f * SStep(320f, 560f, h);
+                        float p = Mathf.Clamp((0.22f + 0.50f * stand + 0.50f * clump) * elevW, 0.05f, 0.90f);
+                        if (rRoll > p) continue;
+                        if (!Free(x, z, 5.5f, 1.5f, 1.8f, bcount >= 40 ? 3.5f : 2.8f, 0.82f)) continue;
+                        if (oneBushTris > 0 && bushTris < oneBushTris) break;
+                        float sc = Mathf.Lerp(1.0f, 1.9f, rH) / _fmmOakBush.Size.y;
+                        FmTexAddOak(batch, _fmmOakBush, new Vector3(x, CellY(x, z) - 0.10f, z),
+                            rYaw * 360f, new Vector3(sc * 0.9f, sc, sc * 0.9f), texTint);
+                        if (oneBushTris > 0) bushTris -= oneBushTris;
+                        placedBushes++;
+                    }
+                }
+                if (lod0)
+                {
+                    _fmOaksByCell[d.id] = placedTrees;
+                    _fmOakBushesByCell[d.id] = placedBushes;
+                    if (!_fmOakLogged && placedTrees > 0)
+                    {
+                        _fmOakLogged = true;
+                        Debug.Log($"TrackBuilder: oak trees placed in cell {d.ci},{d.cz} trees={placedTrees} bushes={placedBushes} knob={oakKnob:0.00}");
+                    }
                 }
             }
 

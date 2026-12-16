@@ -157,13 +157,13 @@ namespace KareraSpec.Editor
         {
             var o = cam.offset;
             float horizontal = Mathf.Sqrt(o.x * o.x + o.z * o.z);
-            // Bounds track the 1:1 real-car chase framing: the rig sits
-            // ~5.4 m back and ~2.25 m up so a life-size 4.2-4.6 m car covers
-            // ~22-26% of the screen width at hFOV 100 (GTA/Forza-class
-            // third-person framing), with the road and landscape dominant.
+            // Bounds track the pulled-back real-car chase framing: the rig
+            // sits ~7.6 m back and ~2.9 m up so a life-size 4.2-4.6 m car
+            // reads smaller in frame (~9-11% of screen width at hFOV 100)
+            // while the delayed chase follow keeps the car centered.
             bool ok = o.z < 0f
-                      && horizontal >= 4.6f && horizontal <= 6.0f
-                      && o.y >= 1.8f && o.y <= 2.7f
+                      && horizontal >= 6.4f && horizontal <= 8.8f
+                      && o.y >= 2.3f && o.y <= 3.6f
                       && cam.fovHorizontalDeg >= 90f && cam.fovHorizontalDeg <= 110f;
             Check(name, ok,
                 $"{source} offset=({N(o.x)},{N(o.y)},{N(o.z)}) horiz={N(horizontal)} fovH={N(cam.fovHorizontalDeg)}");

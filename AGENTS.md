@@ -105,6 +105,22 @@ Unity batchmode (Windows):
   `roadTop`; kit panels map once across the width with seamless longitudinal
   0..1 UV (no panel-seam inset). Cookbook notes + brainstorm:
   `Docs/AgentsCookbook.md`.
+- Oak trees (Blender oak pack, all 24 quadrants): assets generated from the
+  attached `Oak+trees+ZIP.zip` / `oak+tree+files+1.blend` using the live
+  Blender session: `Models/TreesPack/oak_tree_0..2.fbx` (thick/round/thin oak,
+  1,750–2,586 tris, baked Z-up→Y-up) and `oak_bush.fbx` (2,864 tris after
+  card thinning), textures `oak_bark.jpg`, `oak_leaves.png` (RGBA),
+  `oak_leaves_bush.png` (RGBA). `OakFactory` shares 2 materials per cell
+  (bark + `Karera/Foliage` alpha-cutout leaf cards, no leaf shadow pass) and
+  merges meshes into `FmTex_*` (no per-tree GOs/colliders). Per-tile density
+  `fullmap_tiles.json` `oaks` (highland/ridge 0.30–0.55, forest 0.80–0.90,
+  valley/farmland 0.85–1.30, town 0.45–0.65); deterministic grove-clump
+  scatter (FmNoise stand/clump, elevation fade 320–560 m, slope ≤ ~30°,
+  road 7.5 m / water 3 m / trail 2.5 m / building 4.5–5.5 m clearance,
+  urban-density skip), LOD1 = strict prefix (40%, max 6), per-cell
+  triangle budgets (36/30/24k LOD0, 16k LOD1) + 6k bush budget. Audit:
+  `TILEAUDIT <tile> OAK ...`, `TILEAUDIT OAKS ...` (all 24 quadrants),
+  `node Tools/verify_fullmap_oaks.js`, table `Docs/FullMapOaksPerTile.md`.
 - Hills per tile (real-DEM anchored): `fullmap_tiles.json` `hillSteep` /
   `hillWide` / `hillRock` feed `ShapeFullMapTerrain` (monotone DEM contrast,
   8% relief cap, 120-360 m road-distance mask); terrain LOD grids are
@@ -112,8 +128,10 @@ Unity batchmode (Windows):
   Audit: `node Tools/verify_fullmap_hills.js` (24/24); per-tile table:
   `Docs/FullMapHillsPerTile.md`.
 - Player scale: cars are true 1:1 real size (`CarVisualFactory` `CarScale=1`,
-  AE86 4.21 m / Civic FK8 4.56 m); chase camera `(0, 2.25, -5.4)` m,
-  look 1.05 m, hFOV 100 (`Docs/ScaleAudit.md` web research).
+  AE86 4.21 m / Civic FK8 4.56 m); chase camera `(0, 2.9, -7.6)` m (pulled
+  back/up so the car reads ~9–11% screen width), look 1.05 m, hFOV 100,
+  delayed follow unchanged (`Docs/ScaleAudit.md`). CameraVerify bounds and
+  saved scene updated.
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into

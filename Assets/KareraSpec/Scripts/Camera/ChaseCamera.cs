@@ -15,14 +15,13 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing at 1:1 car scale: 2.25 m up and 5.4 m back, so the
-        // rear bumper of a real 4.2-4.6 m car sits ~3.0-3.3 m from the lens
-        // and the body covers ~22-26% of the screen width at hFOV 100 -
-        // the open-world/racing third-person framing of GTA/Forza-class
-        // games (camera ~2-2.5 m up, 4.5-5.5 m behind, hFOV ~100). The
-        // scene assets store this same offset - keep the two in sync (see
-        // CameraVerify).
-        public Vector3 offset = new Vector3(0f, 2.25f, -5.4f);
+        // Chase framing at 1:1 car scale: 2.9 m up and 7.6 m back (pulled
+        // back/up from 2.25 m / 5.4 m) so the car reads smaller in frame
+        // (~9-11% of screen width at hFOV 100, rear bumper ~5.5 m from the
+        // lens) while the delayed chase follow keeps orbiting/following the
+        // car smoothly. The scene asset stores this same offset - keep the two
+        // in sync (see CameraVerify).
+        public Vector3 offset = new Vector3(0f, 2.9f, -7.6f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;

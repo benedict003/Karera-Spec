@@ -739,6 +739,19 @@ namespace KareraSpec.Editor
                 Debug.Log($"TILEAUDIT CITYBLD modelCells={cbHullCells} modelQuadrants={cbHullTiles}/24 models={cbHullCount} (urban buildings replaced with real city2/Buildings.obj zip models) | bldCells={cbPrefabCells} bldQuadrants={cbPrefabTiles}/24 bldModels={cbPrefabCount} (Buildings.obj high-detail)");
                 tb.FullMapBrandCoverage(out int brCells, out int brQuads, out long brSigns, out int brNamed);
                 Debug.Log($"TILEAUDIT BRAND signCells={brCells} signQuadrants={brQuads}/24 signs={brSigns} osmNamedHulls={brNamed} (real brand/place fascia signs)");
+                // Per-quadrant oak tree placement audit (LOD0 stream).
+                foreach (var tile in reportTiles)
+                {
+                    tb.FullMapOakTileStats(tile, out int oTrees, out int oBushes, out int oCells,
+                        out int oPlace, out float oKnob);
+                    bool oakOk = oKnob > 0f && oTrees > 0;
+                    Debug.Log($"TILEAUDIT {tile} OAK trees={oTrees} bushes={oBushes} cells={oCells}/{oPlace} knob={N(oKnob)}");
+                    if (fullSweep && !oakOk)
+                        Debug.Log($"TILEAUDIT {tile} FAIL OAK trees={oTrees} knob={N(oKnob)} (want oak knob>0 and >=1 tree placed)");
+                }
+                tb.FullMapOakCoverage(out int oakCells, out int oakQuads, out long oakTrees,
+                    out int oakBushCells, out int oakBushQuads, out long oakBushes);
+                Debug.Log($"TILEAUDIT OAKS treeCells={oakCells} treeQuadrants={oakQuads}/24 trees={oakTrees} | bushCells={oakBushCells} bushQuadrants={oakBushQuads}/24 bushes={oakBushes} (Blender oak pack)");
                 Debug.Log($"TILEAUDIT SUMMARY label={label} foci={foci.Count} cellsAudited={auditedCells.Count} elapsedMs={swAll.ElapsedMilliseconds}");
             }
             finally { Object.DestroyImmediate(go); }

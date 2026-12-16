@@ -27,7 +27,7 @@ All 24 tiles A1..F4 exist.
 File: `Assets/KareraSpec/Resources/Data/fullmap_tiles.json`.
 Each entry: `tile`, `theme`, and knobs:
 `houses`, `landmarks`, `trees`, `grass`, `flowers`, `understory`, `palms`,
-`rocks`, `roadWorks`, plus the per-tile hill character
+`rocks`, `oaks`, `roadWorks`, plus the per-tile hill character
 `hillSteep` (0..0.7), `hillWide` (0..0.04) and `hillRock` (0..1).
 Themes: `highland`, `ridge`, `valley`, `forest`, `town`, `farmland`.
 
@@ -283,6 +283,60 @@ placement philosophy, then anchor every object to its real-world location:
   network and clear of audit foci.
 - Optional LOD1 skin for 400–900 m road continuity (watch the Intel UHD draw
   call budget; keep it in `FmTex_*` not new GameObjects).
+
+## Oak trees (Blender oak pack) + per-tile placement
+- Source: attached `Oak+trees+ZIP.zip` / `oak+tree+files+1.blend`; generated
+  in the live Blender session via MCP (`gen_oak_mcp.py` in temp): appended
+  `Thick tree oak joined`, `Tree 4 joined`, `Thin tree joined`, `bush joined`,
+  baked transforms, base-centred pivots, split 2 material slots (bark, leaf
+  cards), exported Y-up FBX with `bake_space_transform=True`.
+- Models: `Resources/Models/TreesPack/oak_tree_0.fbx` (2,540 tris, broad
+  19 m native canopy scaled down), `oak_tree_1.fbx` (1,750 tris, 4.86 m
+  native), `oak_tree_2.fbx` (2,586 tris, 4.79 m native), `oak_bush.fbx`
+  (2,864 tris; 42% duplicate leaf cards thinned). Textures:
+  `Resources/Textures/oak_bark.jpg` (512²), `oak_leaves.png` (1024×665 RGBA),
+  `oak_leaves_bush.png` (512×914 RGBA). All FBX metas have `isReadable: 1`.
+- Materials: `OakFactory` shares `OakBark` (URP Lit double-sided) and
+  `OakLeaves` / `OakLeavesBush` (`Karera/Foliage` alpha-cutout, double-sided,
+  upward sky ambient/wrap sun, no shadow-caster pass) across every cell;
+  `FmTexAddVariant` merges them into `FmTex_*` (up to 2 extra submeshes per
+  cell, no per-tree GameObjects/colliders).
+- Density: `fullmap_tiles.json` `oaks` knob per tile (0.30–0.55
+  highland/ridge, 0.80–0.90 forest, 0.85–1.30 valley/farmland, 0.45–0.65
+  town; recommended values from terrain/land-cover analysis). Per cell:
+  `target = clamp(round(10*oaks), 1, 14)` trees; LOD1 emits strict prefix
+  `min(8, ceil(0.4*target))` using the same fixed random draw order, no
+  bushes. Bushes LOD0 only, target `clamp(round(3*oaks), 0, 4)`, 6k tri cap.
+- Placement (`AddFmDressing` oak block): deterministic xorshift per cell;
+  grove masks `SStep(0.30,0.62,FmNoise(x*0.0024,z*0.0024))` and
+  `SStep(0.46,0.70,FmNoise(x*0.0065,z*0.0065))` (GLSL-style smoothstep helper
+  — Unity `Mathf.SmoothStep(from,to,t)` is an interpolation, not an edge
+  threshold!), elevation weight fade 320→560 m (hard cap 620 m), `Free`
+  rejection with road 7.5 m / water 3.0 m / trail 2.5 m / buildings
+  4.5–5.5 m clearance and slope ny ≥ 0.866 (~30°), urban skip
+  `clamp01((hulls-5)/135)*0.55`. Per-cell triangle budgets 36k rural / 30k
+  mid / 24k dense at LOD0, 16k at LOD1. Flat compact per-submesh oak caches
+  in FmTexAddOak avoid per-tree mesh allocations. Scale target height 5–10 m
+  (`targetH / variant.Size.y`), width jitter ±13%, yaw random, root sunk
+  0.18 m, subtle vertex tint.
+- Diagnostics: `RoadGroundAudit.RunTiles` logs `TILEAUDIT <tile> OAK
+  trees=... bushes=... cells=.../... knob=...` for all 24 quadrants and
+  `TILEAUDIT OAKS treeCells=... treeQuadrants=24/24 trees=... | bush...`;
+  `FAIL OAK` when knob<=0 or trees==0. `node Tools/verify_fullmap_oaks.js
+  --log <RunTiles.log> --md Docs/FullMapOaksPerTile.md` validates the 24
+  knobs + terrain stats and writes the per-tile table. Current result: all
+  24 quadrants covered (see `Docs/FullMapOaksPerTile.md`).
+- Techniques for best plan/build (see `Docs/FullMapOaksPerTile.md`):
+  deterministic hashed-cell scatter with LOD prefix streams; biome masks
+  from existing terrain/road/water/building data (zero new rasters);
+  merged `FmTex_*` batch + shared materials; strict per-cell triangle
+  budgets; per-tile knob tuning isolated per cell seed; audit-driven
+  verification (`TILEAUDIT OAK`, PERF hop timings, player FPS check);
+  live-Blender MCP asset generation + validation.
+- Chase camera (smaller car in frame): `ChaseCamera.offset = (0, 2.9, -7.6)`
+  (was 2.25 / 5.4) with look height 1.05 m, hFOV 100 and the same delayed
+  yaw follow; `KareraSpec.unity` serialized offset + `CameraVerify` bounds
+  updated. Car reads ~9–11% screen width (~5.5 m lens-to-rear-bumper).
 - Kit street furniture (benches/lights) around town plazas, cleared with
   `Free(...)` and merged into the same batch.
 
@@ -296,8 +350,8 @@ placement philosophy, then anchor every object to its real-world location:
 - Ridge-top tree lines: seed extra canopy clusters along the high-ground
   shoulder in highland/ridge tiles using `hillSteep` to scale density.
 - Player-scale guard: cars are 1:1 real size (AE86 4.21 x 1.63 x 1.34 m,
-  Civic FK8 4.56 x 1.88 x 1.43 m); keep chase camera ~2.25 m up / 5.4 m back
-  / hFOV 100 so the car reads ~22-26% of screen width and road furniture
+  Civic FK8 4.56 x 1.88 x 1.43 m); chase camera (0, 2.9, -7.6) m / look 1.05
+  / hFOV 100 so the car reads ~9-11% of screen width and road furniture
   (7 m streetlights, 3.2-9 m buildings) gives true human-scale depth cues.
 - Optional 140-260 m far-LOD hill skirt/proxy if the fog end is ever pushed
   past 4.2 km; budget one new draw call only.

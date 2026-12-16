@@ -249,13 +249,7 @@ Changes:
   visual-only shrink; a 4.21 m AE86 was effectively 2.7 m long and 1.04 m
   wide against life-size roads and parked traffic). Visual rig, wheel rig,
   body collider and WheelColliders all now match the real 1:1 dimensions.
-- **Chase camera** re-framed for 1:1 cars: offset `(0, 2.25, -5.4)` m,
-  look height 1.05 m (body/beltline), hFOV 100; `ChaseCamera.cs`, the saved
-  `Assets/Scenes/KareraSpec.unity` camera and `KareraSceneSetup.cs` are in
-  sync. `CameraVerify` framing bounds updated to the real-car range
-  (horizontal 4.6-6.0 m, height 1.8-2.7 m).
-- At this framing a 1.63-1.88 m wide car sits ~3.0-3.3 m from the lens and
-  covers ~22-26% of screen width - matching the web-checked convention.
+- **Chase camera** re-framed for 1:1 cars: offset (0, 2.9, -7.6) m (pulled back/up from 2.25 / 5.4 so the car reads smaller in frame), look height 1.05 m (body/beltline), hFOV 100; ChaseCamera.cs, the saved scene and CameraVerify bounds are synced. The delayed yaw follow and constant orbit radius are unchanged; the car now covers ~9-11% of screen width (was ~22-26%).
 
 Verification: `VerifyAll.RunRelevant` 30/30 (CameraVerify 4/4,
 CarTuningVerify 3/3), `RoadGroundAudit.RunTiles` 24/24 PASS; live player

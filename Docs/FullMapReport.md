@@ -176,7 +176,7 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
   the classic quirino/malico RoadGround tests are retired with those tracks and
   log `SKIP`; the shipping tile sweep `RoadGroundAudit.RunTiles` is
-  **24/24 PASS**, 1,408 cells, **126.0 s** final run (all `OBJGROUND
+  **24/24 PASS**, 1,408 cells, **478.9 s** final run (grew from ~126 s with the 51,624 urban models + 8,986 oak trees; all 24 tile audits pass) (all `OBJGROUND
   railPost` grounding gates pass), with **TILEAUDIT CITYKIT cells=386
   quadrants=24/24 | roadCells=1132 roadQuadrants=24/24
   roadOverlayTris=2,558,292** confirming the modular pavement plazas and
@@ -194,7 +194,8 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   `node Tools/verify_fullmap_hills.js` is **24/24 PASS** (world elevation
   66.5-822.0 m unchanged; mean slope +6.5%); `verify_fullmap_road_classes.js`
   PASS.
-- Player build succeeds with 0 compile errors (**191.1 MB**). Live 24-quadrant tour via the tile teleport grid: 56-60 FPS, no exceptions, real zip-model buildings at realistic 1-5 storey heights (varied houses, shops, apartments and mid-rise towers instead of uniform facade boxes) and crisp brand/place fascia signs (e.g. Mang Inasal sign on a C3 OSM storefront; OSM-tagged brands mapped where OSM building ways exist). Road lane lines are continuous after the source-frame full-width kit mapping fix (no duplicated half-width lines or panel-seam gaps).
+- Oak trees: Blender-exported pack (3 tree variants + bush, shared bark/foliage materials) placed across all 24 quadrants with per-tile oaks knobs: **TILEAUDIT OAKS treeCells=1396 treeQuadrants=24/24 trees=8,986 | bushCells=1384 bushQuadrants=24/24 bushes=2,345**, OAKS AUDIT: PASS 24/24 (Docs/FullMapOaksPerTile.md); full sweep 479 s (1,408 cells, oak tree streaming/budget work). Per-tile placement uses grove-noise clumps, elevation/slope limits, road/water/trail/building clearance and urban skip; LOD1 is a deterministic prefix.
+- Player build succeeds with 0 compile errors (**193.2 MB**). Live 24-quadrant tour via the tile teleport grid: 56-60 FPS, no exceptions, real zip-model buildings at realistic 1-5 storey heights (varied houses, shops, apartments and mid-rise towers instead of uniform facade boxes) and crisp brand/place fascia signs (e.g. Mang Inasal sign on a C3 OSM storefront; OSM-tagged brands mapped where OSM building ways exist). Road lane lines are continuous after the source-frame full-width kit mapping fix (no duplicated half-width lines or panel-seam gaps).
 - Live player checks on Intel UHD: **60 FPS** once the spawn stream settles
   (28 FPS briefly during the initial 23-cell preload), with the 4.2 km
   sightline ring (LOD0–LOD3), local road-network minimap, merged vegetation and
@@ -209,11 +210,7 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   fog end (the old plane cut the ground before the 4.2 km fog finished). The
   collar shares `Karera/Lite` and the cell terrain tint (`FmTerrainColor`) to
   avoid a colour seam.
-- **Framing / scale**: chase rig `(0, 1.95, -4.1)` m, look height 0.95 m,
-  horizontal FOV 100°, car visual scale **0.64**. At the 2.68 m camera-to-rear-
-  bumper distance the 1.15 m body spans ~18% of the screen width (was ~38% at
-  the old 2.8 m / 0.7× rig), so the road and landscape dominate. `CameraVerify`
-  gates the offsets against code and all three scenes.
+- **Framing / scale**: chase rig (0, 2.9, -7.6) m, look height 1.05 m, horizontal FOV 100 deg, car visual scale **1.0** (1:1: AE86 4.21 m / Civic FK8 4.56 m). The camera was pulled back/up from (0, 2.25, -5.4) so the car reads smaller (~9-11% of screen width) while the delayed chase follow keeps orbiting/following it; CameraVerify gates the offsets against code and saved scenes.
 - **Main menu lobby (2026-12-16)**: reference-inspired full-bleed game lobby
   over a tropical 3D diorama (checker-tile plaza, palm trees, flower-bed
   border, stylised rocks, hazy hills, cloud sky). Edge-anchored cards: driver

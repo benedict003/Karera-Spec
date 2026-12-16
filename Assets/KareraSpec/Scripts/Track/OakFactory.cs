@@ -1,0 +1,176 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace KareraSpec
+{
+    /// <summary>
+    /// Real oak tree assets generated in Blender from the attached
+    /// Oak+trees+ZIP / oak+tree+files+1.blend pack:
+    ///  - oak_tree_0/1/2.fbx: thick oak, round oak, thin oak (bark mesh + alpha
+    ///    cutout oak-branch leaf cards, 1,766-2,610 tris, base-centred Y-up).
+    ///  - oak_bush.fbx: leaf-card bush (2,864 tris after thinning duplicate
+    ///    cards; understory accent).
+    /// Textures: Resources/Textures/oak_bark.jpg, oak_leaves.png (RGBA) and
+    /// oak_leaves_bush.png (RGBA), downscaled from the pack sources. All oak
+    /// variants share two materials (bark + alpha-cutout leaves) so every cell
+    /// adds at most 2 submeshes in the FmTex batch (no per-tree GameObjects).
+    /// </summary>
+    public static class OakFactory
+    {
+        static readonly List<PineVariant> _trees = new List<PineVariant>();
+        static readonly List<int> _treeTris = new List<int>();
+        static PineVariant _bush;
+        static int _bushTris;
+        static bool _loaded;
+        static Material _barkMat, _leavesMat, _bushLeavesMat;
+
+        public static Material BarkMat()
+        {
+            if (_barkMat != null) return _barkMat;
+            var tex = Resources.Load<Texture2D>("Textures/oak_bark");
+            _barkMat = MatUtil.Create(Color.white, 0f, 0.25f);
+            _barkMat.name = "OakBark";
+            if (tex != null) MatUtil.SetMainTex(_barkMat, tex);
+            if (_barkMat.HasProperty("_Cull")) _barkMat.SetFloat("_Cull", 0f);
+            _barkMat.enableInstancing = true;
+            return _barkMat;
+        }
+
+        static Material LeavesMaterial(string texPath, string name, float cutoff)
+        {
+            var tex = Resources.Load<Texture2D>(texPath);
+            if (tex == null) Debug.LogWarning($"OakFactory: texture {texPath} missing");
+            var shader = Shader.Find("Karera/Foliage");
+            Material m;
+            if (shader != null)
+            {
+                m = new Material(shader) { name = name };
+                m.color = Color.white;
+                if (m.HasProperty("_Color")) m.SetColor("_Color", Color.white);
+                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", cutoff);
+                if (m.HasProperty("_Cull")) m.SetFloat("_Cull", 0f);
+                if (m.HasProperty("_FillLight")) m.SetFloat("_FillLight", 0.50f);
+            }
+            else
+            {
+                m = MatUtil.Create(Color.white, 0f, 0.45f);
+                m.name = name;
+                m.EnableKeyword("_ALPHATEST_ON");
+                if (m.HasProperty("_AlphaClip")) m.SetFloat("_AlphaClip", 1f);
+                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", cutoff);
+                if (m.HasProperty("_Cull")) m.SetFloat("_Cull", 0f);
+            }
+            if (tex != null) MatUtil.SetMainTex(m, tex);
+            m.renderQueue = 2450;
+            m.enableInstancing = true;
+            return m;
+        }
+
+        public static Material LeavesMat()
+        {
+            if (_leavesMat == null)
+                _leavesMat = LeavesMaterial("Textures/oak_leaves", "OakLeaves", 0.36f);
+            return _leavesMat;
+        }
+
+        public static Material BushLeavesMat()
+        {
+            if (_bushLeavesMat == null)
+                _bushLeavesMat = LeavesMaterial("Textures/oak_leaves_bush", "OakLeavesBush", 0.34f);
+            return _bushLeavesMat;
+        }
+
+        static int Tris(PineVariant v)
+        {
+            if (v == null || v.Parts == null) return 0;
+            int n = 0;
+            for (int p = 0; p < v.Parts.Length; p++)
+            {
+                var part = v.Parts[p];
+                if (part == null || part.Mesh == null) continue;
+                int smc = Mathf.Max(1, part.Mesh.subMeshCount);
+                for (int si = 0; si < smc; si++)
+                {
+                    var idx = part.Mesh.GetIndices(si, false);
+                    if (idx != null) n += idx.Length / 3;
+                }
+            }
+            return n;
+        }
+
+        static PineVariant Load(string name, bool bush)
+        {
+            var prefab = Resources.Load<GameObject>($"Models/TreesPack/{name}");
+            if (prefab == null)
+            {
+                Debug.LogWarning($"OakFactory: Models/TreesPack/{name} missing");
+                return null;
+            }
+            var parts = new List<PinePart>();
+            var union = new Bounds();
+            bool first = true;
+            var mfs = prefab.GetComponentsInChildren<MeshFilter>(true);
+            foreach (var mf in mfs)
+            {
+                var src = mf.sharedMesh;
+                if (src == null || src.vertexCount == 0) continue;
+                var mesh = src;
+                var b = mesh.bounds;
+                var off = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+                if (off.sqrMagnitude > 0.0025f)
+                {
+                    mesh = Object.Instantiate(src);
+                    var vs = mesh.vertices;
+                    for (int i = 0; i < vs.Length; i++) vs[i] += off;
+                    mesh.vertices = vs;
+                    mesh.RecalculateBounds();
+                }
+                var rend = mf.GetComponent<Renderer>();
+                var sm = rend != null ? rend.sharedMaterials : null;
+                int smc = Mathf.Max(1, mesh.subMeshCount);
+                var mats = new Material[smc];
+                for (int si = 0; si < smc; si++)
+                {
+                    string mn = sm != null && sm.Length > 0 && sm[Mathf.Min(si, sm.Length - 1)] != null
+                        ? sm[Mathf.Min(si, sm.Length - 1)].name.ToLowerInvariant() : "";
+                    bool leaf = mn.Contains("leaf") || mn.Contains("leaves") || mn.Contains("branch") || mn.Contains("bush");
+                    if (sm == null || sm.Length == 0) leaf = si != 0;
+                    mats[si] = leaf ? (bush ? BushLeavesMat() : LeavesMat()) : BarkMat();
+                }
+                parts.Add(new PinePart { Mesh = mesh, Materials = mats });
+                if (first) { union = mesh.bounds; first = false; } else union.Encapsulate(mesh.bounds);
+            }
+            if (parts.Count == 0) return null;
+            return new PineVariant
+            {
+                Parts = parts.ToArray(),
+                Height = Mathf.Max(union.size.y, 0.05f),
+                Size = union.size,
+            };
+        }
+
+        public static void EnsureLoaded()
+        {
+            if (_loaded) return;
+            _loaded = true;
+            BarkMat(); LeavesMat(); BushLeavesMat();
+            string[] names = { "oak_tree_0", "oak_tree_1", "oak_tree_2" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                var v = Load(names[i], false);
+                if (v == null) continue;
+                _trees.Add(v);
+                _treeTris.Add(Tris(v));
+                Debug.Log($"OakFactory {names[i]}: native {v.Size.x:F2} x {v.Size.y:F2} x {v.Size.z:F2} m tris={_treeTris[_treeTris.Count - 1]}");
+            }
+            _bush = Load("oak_bush", true);
+            if (_bush != null) _bushTris = Tris(_bush);
+            Debug.Log($"OakFactory: loaded trees={_trees.Count} bush={(_bush != null ? 1 : 0)}");
+        }
+
+        public static PineVariant[] Trees() { EnsureLoaded(); return _trees.ToArray(); }
+        public static int[] TreeTris() { EnsureLoaded(); return _treeTris.ToArray(); }
+        public static PineVariant Bush() { EnsureLoaded(); return _bush; }
+        public static int BushTris() { EnsureLoaded(); return _bushTris; }
+    }
+}
