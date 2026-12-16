@@ -522,7 +522,7 @@ namespace KareraSpec
                                 float altD = Mathf.Sqrt(altD2);
                                 if (altD < fadeW && altD < bestD + 20f) wgt *= 0.3f;
                                 _ = altY;
-                                float delta = (bestY - 0.30f - h) * wgt;
+                                float delta = (bestY - 0.08f - h) * wgt; // terrain sits 8 cm under the source road surface (was 30 cm: roads visibly floated off the 3D tile terrain)
                                 delta = Mathf.Clamp(delta, -PullCap, PullCap);
                                 h += delta;
                             }
@@ -648,8 +648,8 @@ namespace KareraSpec
             // lift both ends to the same bilinear reference the road lift
             // uses (_fmReady is not set yet during bucketing, so FmHeightAt
             // is the tile DEM directly) instead of the source Y.
-            ay = Mathf.Max(ay, ta + 0.18f);
-            by = Mathf.Max(by, tb + 0.18f);
+            ay = Mathf.Max(ay, ta + 0.05f);
+            by = Mathf.Max(by, tb + 0.05f);
             float drop = Mathf.Max(0.18f, Mathf.Max(ay - ta, by - tb)); // was 0.35: forced a ~0.8 m causeway bank even where the gap is 0.12 m
             float run = Mathf.Clamp(drop * 1.15f + 0.25f, 0.4f, 15f);
             float a2x = ax + ox * run, a2z = az + oz * run;
@@ -1193,13 +1193,13 @@ namespace KareraSpec
         }
 
         float FmRoadLiftY(Vector3 p, float[] gh, int n, float invX, float invZ, float x0, float z0, float spanX, float spanZ)
-            => Mathf.Max(p.y, FmRefY(p, gh, n, invX, invZ, x0, z0, spanX, spanZ) + 0.18f);
+            => Mathf.Max(p.y, FmRefY(p, gh, n, invX, invZ, x0, z0, spanX, spanZ) + 0.05f);
 
         // LOD-invariant lifted road height for profile-anchored dressing
         // (dashes, start strips, bots, respawns): binary road Y lifted to
         // just above the bilinear DEM, matching the mesh lift closely.
         public float FullMapLiftedY(float x, float z, float srcY)
-            => _fmReady ? Mathf.Max(srcY, FmHeightAt(x, z) + 0.18f) : srcY;
+            => _fmReady ? Mathf.Max(srcY, FmHeightAt(x, z) + 0.05f) : srcY;
 
         // layer: 0 road top, 1 water, 2 parks, 3 trails, 4 road skirt
         void AddFmOverlay(List<float> src, int layer, float[] gh, int n, float spanX, float spanZ, float x0, float z0,

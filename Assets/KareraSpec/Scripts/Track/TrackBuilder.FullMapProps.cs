@@ -356,7 +356,7 @@ namespace KareraSpec
                 if (bldRad > 0f && Near(bldHash, 20f, ax, az, bldRad)) return false;
                 if (waterCheck && Near(waterHash, 20f, ax, az, 2.5f)) return false;
                 if (roadCheck && Near(roadHash, 10f, ax, az, 1.0f)) return false;
-                float edgeLiftY = Mathf.Max(ey, FmHeightAt(ex, ez) + 0.18f);
+                float edgeLiftY = Mathf.Max(ey, FmHeightAt(ex, ez) + 0.05f);
                 if (minDrop > -100f)
                 {
                     float terr6 = FmHeightAt(ex + nx * 6f, ez + nz * 6f);
