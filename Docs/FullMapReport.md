@@ -135,7 +135,11 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 - **Full-map overlay (`M`)**: a 1,536² whole-world overview (all 24 tiles,
   parks/water, 2 px-dilated road mask, orange route spine, player arrow with
   dark outline). It is painted once on first open (**208 ms** measured) and
-  cached; only the player/bot markers update. `N` toggles mute.
+  cached; only the player/bot markers update. A right-side **TELEPORT TO TILE**
+  panel adds a 4×6 grid A1..F4 (north-up); clicking a tile places the car on
+  the nearest road inside that tile, snaps the streamed cells/camera, clears
+  velocity and highlights the current tile (`TeleportToTile` /
+  `TryTeleportPointInTile`; race/lap progress is preserved). `N` toggles mute.
 - **One merged mesh per cell** with vertex colours + one shared `Karera/Lite`
   material (1 draw call per cell, no per-building/per-tree GameObjects).
   Buildings are extruded hull prisms with per-building deterministic wall/roof

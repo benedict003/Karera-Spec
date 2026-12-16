@@ -62,6 +62,9 @@ namespace KareraSpec
         Text _menuProfile, _menuCar, _garageTitle, _garageStats, _garageMsg, _notifyText, _countdownText;
         Text _menuAvatar, _menuName, _menuRank, _menuLevel, _menuCredits, _menuFleet, _menuGarageSub, _menuFreeSub;
         Text _menuCarSpec, _menuRoute, _menuRouteSpec, _menuEventSpec, _menuWeekly, _menuStartSub, _menuOwnedBadge;
+        Text _fullMapTileInfo;
+        readonly Button[] _fullMapTileButtons = new Button[24];
+        static readonly Color FullMapTileIdle = new Color(0.09f, 0.13f, 0.20f, 0.96f);
         readonly Text[] _menuFeed = new Text[3];
         static Sprite _menuCardSprite, _menuCircleSprite, _menuFadeTopSprite, _menuFadeBottomSprite;
         Text _hudInfo, _hudTime, _hudSpeed, _hudGear, _hudAssists, _hudNitroText;
@@ -1474,6 +1477,7 @@ namespace KareraSpec
                     return;
                 }
                 _fullMapOverlay.SetActive(true);
+                _fullMapOpen = true;
                 UpdateFullMapDots();
             }
             else if (_fullMapOverlay != null) _fullMapOverlay.SetActive(false);
@@ -1545,11 +1549,59 @@ namespace KareraSpec
                 if (dimg != null) dimg.raycastTarget = false;
                 _fullMapDotList.Add(dot);
             }
+
+            // Tile teleport panel (right of the map): 4 x 6 grid A1..F4,
+            // north-up so the buttons match the overview orientation.
+            var tp = Card(root.transform, "TileTeleportPanel", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
+                new Vector2(-20f, 0f), new Vector2(310f, 560f),
+                new Color(0.045f, 0.055f, 0.08f, 0.97f), true);
+            TxtAt(tp, "TELEPORT TO TILE", 20, TextAnchor.MiddleLeft, Accent, TL,
+                new Vector2(16, -12), new Vector2(278, 28), true);
+            TxtAt(tp, "Click a tile · car lands on nearest road", 11, TextAnchor.MiddleLeft, TxtDim, TL,
+                new Vector2(16, -42), new Vector2(280, 18));
+            _fullMapTileInfo = TxtAt(tp, "Current tile: —", 15, TextAnchor.MiddleLeft, LobbyGoldTxt, TL,
+                new Vector2(16, -66), new Vector2(278, 24), true);
+            for (int r = 0; r < 6; r++)
+            {
+                for (int c = 0; c < 4; c++)
+                {
+                    string tid = ((char)('A' + r)).ToString() + (c + 1);
+                    var tb = CardButton(tp, tid, () =>
+                    {
+                        if (Manager != null) Manager.TeleportToTile(tid);
+                        UpdateFullMapDots();
+                    }, TL, TL, new Vector2(16 + c * 71f, -(100 + r * 54f)),
+                        new Vector2(63f, 46f), FullMapTileIdle, 16);
+                    _fullMapTileButtons[r * 4 + c] = tb;
+                }
+            }
+            TxtAt(tp, "F is the short southern row.\nTeleport keeps race/lap progress.\nM closes the map.",
+                11, TextAnchor.UpperLeft, TxtDim, TL, new Vector2(16, -436), new Vector2(278, 64));
+
             _fullMapOverlay.SetActive(false);
+        }
+
+        void UpdateFullMapTileHighlight()
+        {
+            if (Manager == null) return;
+            string cur = Manager.CurrentTileId;
+            if (_fullMapTileInfo != null)
+                _fullMapTileInfo.text = string.IsNullOrEmpty(cur) ? "Current tile: —" : $"Current tile: {cur}";
+            for (int r = 0; r < 6; r++)
+            {
+                for (int c = 0; c < 4; c++)
+                {
+                    var b = _fullMapTileButtons[r * 4 + c];
+                    if (b == null) continue;
+                    string id = ((char)('A' + r)).ToString() + (c + 1);
+                    SetButtonColor(b, id == cur ? Accent : FullMapTileIdle);
+                }
+            }
         }
 
         void UpdateFullMapDots()
         {
+            UpdateFullMapTileHighlight();
             if (!_fullMapOpen || Manager == null || _fullMapDotList.Count == 0 || _fullMapSpanM <= 1f) return;
             var player = Manager.PlayerRoot;
             if (player == null) return;

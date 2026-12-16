@@ -2760,6 +2760,95 @@ namespace KareraSpec
         // ------------------------------------------------------------------
         // Nearest road point (free-drive respawn)
         // ------------------------------------------------------------------
+        /// <summary>Tile id (A1..F4) at a world position; same grid as FmTileNameAt.</summary>
+        public string FullMapTileAt(Vector3 world) => FmTileNameAt(world.x, world.z);
+
+        static bool FmTileBoundsOf(string tileId, out float x0, out float x1, out float z0, out float z1)
+        {
+            x0 = x1 = z0 = z1 = 0f;
+            if (string.IsNullOrEmpty(tileId) || tileId.Length < 2) return false;
+            int row = char.ToUpperInvariant(tileId[0]) - 'A';
+            int col = tileId[1] - '1';
+            if (row < 0 || row > 5 || col < 0 || col > 3) return false;
+            x0 = FM_MIN_X + col * 5200f;
+            x1 = x0 + 5200f;
+            switch (row)
+            {
+                case 0: z0 = 7800f; z1 = 13000f; break;   // A
+                case 1: z0 = 2600f; z1 = 7800f; break;    // B
+                case 2: z0 = -2600f; z1 = 2600f; break;   // C
+                case 3: z0 = -7800f; z1 = -2600f; break;  // D
+                case 4: z0 = -13000f; z1 = -7800f; break; // E
+                default: z0 = FM_MIN_Z; z1 = -13000f; break; // F (short southern row)
+            }
+            return true;
+        }
+
+        /// <summary>Nearest road point to the centre of tile A1..F4, constrained
+        /// to lie inside that tile. Used by the full-map tile teleport buttons.</summary>
+        public bool TryTeleportPointInTile(string tileId, Vector3 preferredForward, out Vector3 pos, out Vector3 forward)
+        {
+            pos = Vector3.zero; forward = Vector3.forward;
+            if (!FmTileBoundsOf(tileId, out float x0, out float x1, out float z0, out float z1)) return false;
+            Vector3 centre = new Vector3((x0 + x1) * 0.5f, 0f, (z0 + z1) * 0.5f);
+            if (!_fmDataLoaded || _fmCellData == null)
+                return TryNearestRoadPoint(centre, preferredForward, out pos, out forward);
+            int ci0 = Mathf.Clamp(Mathf.FloorToInt((x0 - FM_MIN_X) / FM_CELL), 0, FM_COLS - 1);
+            int ci1 = Mathf.Clamp(Mathf.FloorToInt((x1 - 0.01f - FM_MIN_X) / FM_CELL), 0, FM_COLS - 1);
+            int cz0 = Mathf.Clamp(Mathf.FloorToInt((z0 - FM_MIN_Z) / FM_CELL), 0, FM_ROWS - 1);
+            int cz1 = Mathf.Clamp(Mathf.FloorToInt((z1 - 0.01f - FM_MIN_Z) / FM_CELL), 0, FM_ROWS - 1);
+            float bestD2 = float.MaxValue;
+            bool found = false;
+            Vector3 bestPos = centre, bestCentroid = centre, bestFwd = Vector3.forward;
+            for (int cz = cz0; cz <= cz1; cz++)
+            {
+                for (int ci = ci0; ci <= ci1; ci++)
+                {
+                    var data = _fmCellData[cz * FM_COLS + ci];
+                    if (data == null) continue;
+                    var list = data.roadTop;
+                    for (int i = 0; i + 8 < list.Count; i += 9)
+                    {
+                        Vector3 a = new Vector3(list[i], list[i + 1], list[i + 2]);
+                        Vector3 b = new Vector3(list[i + 3], list[i + 4], list[i + 5]);
+                        Vector3 c = new Vector3(list[i + 6], list[i + 7], list[i + 8]);
+                        ClosestOnTriXZ(centre, a, b, c, out Vector3 cp, out float d2);
+                        if (cp.x < x0 + 2f || cp.x > x1 - 2f || cp.z < z0 + 2f || cp.z > z1 - 2f) continue;
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2; bestPos = cp; found = true;
+                            bestCentroid = (a + b + c) / 3f;
+                            Vector3 e1 = b - a, e2 = c - a, e3 = c - b;
+                            Vector3 bestEdge = e1.sqrMagnitude >= e2.sqrMagnitude
+                                ? (e1.sqrMagnitude >= e3.sqrMagnitude ? e1 : e3)
+                                : (e2.sqrMagnitude >= e3.sqrMagnitude ? e2 : e3);
+                            bestFwd = new Vector3(bestEdge.x, 0f, bestEdge.z);
+                        }
+                    }
+                }
+            }
+            if (!found)
+                return TryNearestRoadPoint(centre, preferredForward, out pos, out forward);
+            Vector3 toC = bestCentroid - bestPos; toC.y = 0f;
+            float dC = toC.magnitude;
+            if (dC > 0.05f)
+            {
+                float nudge = Mathf.Min(0.45f, dC * 0.25f);
+                bestPos.x += toC.x / dC * nudge;
+                bestPos.z += toC.z / dC * nudge;
+            }
+            bestPos.x = Mathf.Clamp(bestPos.x, x0 + 1f, x1 - 1f);
+            bestPos.z = Mathf.Clamp(bestPos.z, z0 + 1f, z1 - 1f);
+            if (bestFwd.sqrMagnitude < 0.01f) bestFwd = new Vector3(0f, 0f, 1f);
+            bestFwd.Normalize();
+            Vector3 pf = new Vector3(preferredForward.x, 0f, preferredForward.z);
+            if (pf.sqrMagnitude > 0.01f && Vector3.Dot(bestFwd, pf) < 0f) bestFwd = -bestFwd;
+            pos = bestPos;
+            pos.y = FullMapLiftedY(pos.x, pos.z, pos.y);
+            forward = bestFwd;
+            return true;
+        }
+
         public bool TryNearestRoadPoint(Vector3 world, Vector3 preferredForward, out Vector3 pos, out Vector3 forward)
         {
             pos = world; forward = preferredForward.sqrMagnitude > 0.01f ? preferredForward.normalized : Vector3.forward;

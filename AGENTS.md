@@ -45,7 +45,9 @@ Unity batchmode (Windows):
   tris, 6 km outside the bounds, sunk 120 m) shares the cell terrain palette;
   fog ends at 4,200 m and the camera far clip is 6,200 m.
 - Whole-map overlay: `M` paints a cached 1,536² overview (north-up) with
-  player/bot markers; `N` toggles mute.
+  player/bot markers and a 4×6 A1..F4 **teleport to tile** grid
+  (`GameManager.TeleportToTile` → `TrackBuilder.TryTeleportPointInTile`); `N`
+  toggles mute.
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into

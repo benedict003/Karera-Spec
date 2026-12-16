@@ -722,6 +722,44 @@ namespace KareraSpec
             }
         }
 
+        public string CurrentTileId =>
+            _trackBuilder != null && _trackBuilder.IsFullMapTrack && _playerBuilt != null && _playerBuilt.Root != null
+                ? _trackBuilder.FullMapTileAt(_playerBuilt.Root.transform.position)
+                : "";
+
+        /// <summary>Teleport the player onto the nearest road to the centre of
+        /// tile A1..F4 (full-map inspection tool, driven by the M overlay).</summary>
+        public bool TeleportToTile(string tileId)
+        {
+            if (_playerBuilt == null || _playerBuilt.Root == null || _trackBuilder == null || !_trackBuilder.IsFullMapTrack)
+                return false;
+            var tr = _playerBuilt.Root.transform;
+            if (!_trackBuilder.TryTeleportPointInTile(tileId, tr.forward, out Vector3 rp, out Vector3 rf))
+                return false;
+            _fmOffRoadScan = 0f; _fmOffRoadTimer = 0f; _fmOffRoadDist = 0f; _fmOffRoadWarned = false;
+            tr.position = rp + Vector3.up * 0.25f;
+            tr.rotation = Quaternion.LookRotation(rf, Vector3.up);
+            var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
+            if (rb != null) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+            if (_playerBuilt.Controller != null) _playerBuilt.Controller.ResetDynamicState();
+            _trackBuilder.FullMapSnap(rp);
+            Physics.SyncTransforms();
+            if (_chaseCam != null) _chaseCam.SnapToTarget();
+            if (CurrentProfile != null)
+            {
+                float bestD = float.MaxValue, bestS = _lastClosestS;
+                for (int i = 0; i < CurrentProfile.Count; i += 5)
+                {
+                    float d = (CurrentProfile.Points[i] - rp).sqrMagnitude;
+                    if (d < bestD) { bestD = d; bestS = i * CurrentProfile.Ds; }
+                }
+                CurrentProfile.ClosestS(rp, bestS, out float s, out float lateral);
+                _lastClosestS = s; // keep unwrapped race/lap progress intact
+            }
+            _ui?.Notify($"Teleported to tile {tileId}");
+            return true;
+        }
+
         public void StartRaceFromUI() => StartRace(IsRaceMode);
 
         public void ResumePause()

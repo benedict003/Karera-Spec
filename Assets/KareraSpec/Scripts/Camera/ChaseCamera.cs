@@ -87,6 +87,14 @@ namespace KareraSpec
             }
         }
 
+        /// <summary>Snap the camera behind the target's current heading (teleport/respawn).</summary>
+        public void SnapToTarget()
+        {
+            if (target == null) return;
+            _camYawDeg = YawDegOf(target);
+            Snap();
+        }
+
         void Awake()
         {
             _cam = GetComponent<Camera>();
