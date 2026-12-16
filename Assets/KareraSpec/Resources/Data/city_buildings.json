@@ -1,0 +1,316 @@
+{
+  "note": "City building set extracted from user-supplied Buildings.obj + buildings_texture.rar (16 OBJ objects; hollow facade scaffold 'bina.002' skipped -> 15 buildings). Exported from Blender as city_0..city_14.fbx (1 unit = 1 m, Y-up, UVs/normals preserved, pivot base-centred: X/Z centre at 0, min Y at 0, original orientation kept). All 15 buildings share ONE material and ONE 2048x2048 albedo atlas 'city_buildings_atlas' (Resources/Textures/CityBuildings/city_buildings_atlas.jpg). Every FBX's UVs were remapped into its source texture's atlas rect (atlasRect, pixel coords, origin top-left); source UVs outside 0..1 (Repeat-tiled bina1/2/4/5/6/8/9/basecolor faces) were split at integer UV boundaries and wrapped per-fragment before remapping, so all UVs are now inside 0..1 and the atlas material should use Clamp wrap. Atlas regions: bina10 & basecolor 960x960, bina1/2/3/4/6 480x480, bina5/9 240x480, bina8 480x240, with 2px gutters (1px clamped-edge bleed per side). Source mapping: bina* -> binaN; materyal1/texture/Material -> basecolor. Buildings over 6000 source tris (measured after FBX round-trip) (bina, bina.005) were decimated with Blender Decimate collapse to ~5000 tris before remapping. width = X extent, depth = Z extent, height = Y extent measured from the exported mesh bounds. Only albedo is used (no normal/AO/metal/rough maps).",
+  "units": "metres",
+  "atlas": {
+    "texture": "city_buildings_atlas",
+    "file": "Textures/CityBuildings/city_buildings_atlas.jpg",
+    "width": 2048,
+    "height": 2048,
+    "wrap": "clamp",
+    "origin": "top-left",
+    "regions": {
+      "bina10": {
+        "x": 2,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "basecolor": {
+        "x": 964,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "bina1": {
+        "x": 2,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "bina2": {
+        "x": 484,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "bina3": {
+        "x": 966,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "bina4": {
+        "x": 1448,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "bina6": {
+        "x": 2,
+        "y": 1446,
+        "width": 480,
+        "height": 480
+      },
+      "bina5": {
+        "x": 484,
+        "y": 1446,
+        "width": 240,
+        "height": 480
+      },
+      "bina9": {
+        "x": 726,
+        "y": 1446,
+        "width": 240,
+        "height": 480
+      },
+      "bina8": {
+        "x": 968,
+        "y": 1446,
+        "width": 480,
+        "height": 240
+      }
+    }
+  },
+  "buildings": [
+    {
+      "file": "city_0",
+      "source": "bina",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina3",
+      "atlasRect": {
+        "x": 966,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "width": 24.46,
+      "depth": 26.71,
+      "height": 39.26,
+      "tris": 5033
+    },
+    {
+      "file": "city_1",
+      "source": "bina.001",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina5",
+      "atlasRect": {
+        "x": 484,
+        "y": 1446,
+        "width": 240,
+        "height": 480
+      },
+      "width": 34.86,
+      "depth": 22.06,
+      "height": 40.45,
+      "tris": 1188
+    },
+    {
+      "file": "city_2",
+      "source": "bina.003",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "basecolor",
+      "atlasRect": {
+        "x": 964,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "width": 24.2,
+      "depth": 24.7,
+      "height": 50.28,
+      "tris": 3834
+    },
+    {
+      "file": "city_3",
+      "source": "bina.004",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina1",
+      "atlasRect": {
+        "x": 2,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "width": 25.1,
+      "depth": 29.04,
+      "height": 12.96,
+      "tris": 1702
+    },
+    {
+      "file": "city_4",
+      "source": "bina.005",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina10",
+      "atlasRect": {
+        "x": 2,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "width": 44.55,
+      "depth": 37.82,
+      "height": 18.03,
+      "tris": 4994
+    },
+    {
+      "file": "city_5",
+      "source": "bina.006",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina4",
+      "atlasRect": {
+        "x": 1448,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "width": 19.73,
+      "depth": 19.7,
+      "height": 54.19,
+      "tris": 3731
+    },
+    {
+      "file": "city_6",
+      "source": "bina.007",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina9",
+      "atlasRect": {
+        "x": 726,
+        "y": 1446,
+        "width": 240,
+        "height": 480
+      },
+      "width": 30.38,
+      "depth": 31.61,
+      "height": 46.95,
+      "tris": 1893
+    },
+    {
+      "file": "city_7",
+      "source": "bina.008",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina8",
+      "atlasRect": {
+        "x": 968,
+        "y": 1446,
+        "width": 480,
+        "height": 240
+      },
+      "width": 48.25,
+      "depth": 25.68,
+      "height": 20.65,
+      "tris": 4270
+    },
+    {
+      "file": "city_8",
+      "source": "bina.009",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina6",
+      "atlasRect": {
+        "x": 2,
+        "y": 1446,
+        "width": 480,
+        "height": 480
+      },
+      "width": 19.28,
+      "depth": 14.62,
+      "height": 38.03,
+      "tris": 1437
+    },
+    {
+      "file": "city_9",
+      "source": "bina.010",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "basecolor",
+      "atlasRect": {
+        "x": 964,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "width": 24.7,
+      "depth": 24.2,
+      "height": 50.28,
+      "tris": 5526
+    },
+    {
+      "file": "city_10",
+      "source": "bina.012",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "basecolor",
+      "atlasRect": {
+        "x": 964,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "width": 14.32,
+      "depth": 11.84,
+      "height": 33.82,
+      "tris": 6966
+    },
+    {
+      "file": "city_11",
+      "source": "bina.013",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "basecolor",
+      "atlasRect": {
+        "x": 964,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "width": 18.2,
+      "depth": 20.29,
+      "height": 35.41,
+      "tris": 3296
+    },
+    {
+      "file": "city_12",
+      "source": "bina.014",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "bina2",
+      "atlasRect": {
+        "x": 484,
+        "y": 964,
+        "width": 480,
+        "height": 480
+      },
+      "width": 22.07,
+      "depth": 31.43,
+      "height": 24.78,
+      "tris": 4502
+    },
+    {
+      "file": "city_13",
+      "source": "bina.015",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "basecolor",
+      "atlasRect": {
+        "x": 964,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "width": 20.77,
+      "depth": 12.51,
+      "height": 27.55,
+      "tris": 4196
+    },
+    {
+      "file": "city_14",
+      "source": "bina.036",
+      "texture": "city_buildings_atlas",
+      "atlasSource": "basecolor",
+      "atlasRect": {
+        "x": 964,
+        "y": 2,
+        "width": 960,
+        "height": 960
+      },
+      "width": 15.77,
+      "depth": 15.52,
+      "height": 53.3,
+      "tris": 4116
+    }
+  ]
+}

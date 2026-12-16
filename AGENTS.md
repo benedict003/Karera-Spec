@@ -13,10 +13,13 @@ quirino/malico tracks are retired; `tracks.json` contains only `fullmap`.
 - `Assets/KareraSpec/Resources/Data/` — runtime JSON/bytes (tracks, fullmap,
   per-tile themes).
 - `Assets/KareraSpec/Resources/Models/` — FBX packs from the user Downloads
-  (HousesPack, Buildings, TreesPack, GrassPack, Props, Railings, CityKit).
+  (HousesPack, Buildings, TreesPack, GrassPack, Props, Railings, CityKit,
+  CityBuildings, CityLowRise).
 - `Assets/KareraSpec/Resources/Textures/` — pack textures, including
-  `grey.png` + `Barrier_Yellow_Left/Right.png` for the railing barriers and
-  `citykit_pavement.jpg` for the modular city-kit plazas.
+  `grey.png` + `Barrier_Yellow_Left/Right.png` for the railing barriers,
+  `citykit_pavement.jpg` for the modular city-kit plazas, and
+  `CityBuildings/city_buildings_atlas.jpg` (shared 2048² atlas for the 15
+  `CityBuildings/city_*.fbx`), `city_facade.jpg` / `city_roof.jpg`.
 - `Docs/` — audit and design records.
 - `AGENTS.md` (this file) and `Docs/AgentsCookbook.md` (workflow).
 
@@ -53,6 +56,23 @@ Unity batchmode (Windows):
 - Minimap road classes (`FullMapMapStyle`): 4-lane main (amber), 2-lane + bike
   (teal), 2-lane (sky blue), 1-lane (sand); shared by HUD minimap, overview
   and legend. Audit: `node Tools/verify_fullmap_road_classes.js`.
+- Urban fill (all 24 quadrants): OSM building hull count per cell classifies
+  urban cells (≥5 hulls; 853 cells, 47,991 hulls). Every non-prefab urban hull
+  renders as a textured facade/roof prism in `FmTex_*` (`city_facade.jpg` /
+  `city_roof.jpg`, Karera/Lite, per-building vertex tint) at LOD0/1; LOD2 keeps
+  cheap vertex prisms. `CityBuildingFactory` loads `CityBuildings` (15 buildings
+  from Buildings.obj, single 2048² atlas, decimated >6k tris) and `CityLowRise`
+  (6 city2 buildings, metadata `realWorldScale`); `FmPlanBuilding` budgets
+  prefabs per urban cell (density-scaled, anchored largest hull; LOD0 cap
+  9–22k tris, LOD1 9k) — 2,157 prefabs across all 853 urban cells, box
+  colliders on hull footprints. Audit log: `TILEAUDIT CITYBLD`.
+- Road-edge shoulders: `AddSkirtEdge` stores a flat 2.6 m apron per road
+  boundary edge; `AddFmShoulders` emits it at road-edge grade with an outer drop
+  to terrain into the cell mesh (LOD0/1, visual-only, no collider), urban
+  concrete vs rural earth palette keyed by hull density, skipping edges whose
+  terrain drops > 1.8 m so the earth skirt bank owns cliffs. Not in
+  `FmRoadCol_*`; colours avoid the exact skirt palette (ROADGAP/SKIRT/SEAM
+  unaffected).
 - City-kit plazas: `CityKitFactory` pavement slabs placed as terrain-conformed
   2×2 plazas in LOD0 cells across all quadrants by `FullMapDressing`, cleared
   from roads/water/trails/buildings.

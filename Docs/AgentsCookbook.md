@@ -185,6 +185,36 @@ placement philosophy, then anchor every object to its real-world location:
   vertex-coloured roads. `RoadGroundAudit.RunTiles` logs
   `TILEAUDIT CITYKIT cells=... quadrants=.../24 | roadCells=... roadQuadrants=.../24 roadOverlayTris=...`.
 
+## Urban city buildings (all 24 quadrants) + road-edge shoulders
+- Urban classification is data-driven from OSM hull count per cell (>=
+  5 hulls = 853 cells / 47,991 hulls), not theme/houses knobs: the densest
+  tiles are forest/valley/ridge themes (C2 6,658 hulls, B2 4,915).
+- **Tier 1 textured hulls**: for every urban hull not upgraded to a prefab,
+  `FmEmitUrbanHull` emits walls with `city_facade.jpg` tiled UVs (6.4 m x 5.6 m
+  = 2x2 window bays) and a `city_roof.jpg` fan into the `FmTex_*` batch at
+  LOD0/1; Karera/Lite with per-building wall/roof vertex tints. `AddFmBuildings`
+  skips the duplicate vertex prism at LOD0/1 but keeps the LOD0 hull collider;
+  LOD2 still draws the cheap vertex prisms.
+- **Tier 2 prefabs**: `CityBuildingFactory` (Resources/Data/city_buildings.json
+  + city_lowrise.json) loads 15 `CityBuildings/city_*.fbx` sharing the
+  2048² `city_buildings_atlas.jpg` (single material; UVs pre-wrapped into the
+  atlas, clamp-safe) and 6 `CityLowRise/lowrise_*.fbx` (from city2.26.blend;
+  scaled by metadata `realWorldScale` to true metres). `FmPlanBuilding` places
+  at least the largest-footprint anchor hull per urban cell plus up to
+  4/3/2/1 prefabs by hull density (>=80/40/20/5), footprint-fit to the hull,
+  height caps 44/34/26/20 m, LOD0 budget 9-22k tris per cell, LOD1 cap 9k.
+  Result: 2,157 prefabs across 853 cells (all 24 quadrants), box colliders.
+- **Road-edge shoulders**: `AddSkirtEdge` writes a flat 2.6 m apron
+  (`d.roadShoulder`) per boundary edge; `AddFmShoulders` emits subdivided flat
+  quads at `FmRoadLiftY` road-edge grade plus an outer vertical earth drop to
+  terrain into the LOD0/1 cell mesh (`FmCell_*`, no collider). Urban palette
+  (>=5 hull cell) = concrete grey, rural = earth/gravel; segments whose outer
+  edge sits >1.8 m above terrain are skipped so cliff edges keep the green
+  earth skirt. Shoulder colours are deliberately distinct from exact skirt
+  colours (10,18,7)/(12,23,9), so ROADGAP/SKIRT/SEAM audits are unchanged.
+- Audit log: `TILEAUDIT CITYBLD hullCells=... hullQuadrants=.../24 hulls=...
+  prefabCells=... prefabQuadrants=.../24 prefabs=...`.
+
 ### Brainstorm — next kit ideas for per-tile agents
 - Junction decals: kit63 zebra crosswalk strips and kit07 STOP bars from
   `FmChainPt`/anchors at town junctions (keep below the +0.19 m route dashes

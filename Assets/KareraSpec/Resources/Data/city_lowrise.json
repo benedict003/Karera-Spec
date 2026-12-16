@@ -1,0 +1,90 @@
+{
+  "note": "Standalone low-rise buildings extracted from user-supplied 'city buildings 2.rar' -> ciudadortogonal.26.blend (the 'ciudad ortogonal' city2 diorama; 53x56 m, 661 mesh objects). Each lowrise_i.fbx is ONE complete self-contained source object (evaluated with its modifiers, e.g. Array, kept), merged to a single mesh with ONE material 'lowrise_<i>' and ONE small JPG atlas 'lowrise_<i>.jpg' (Resources/Textures/CityLowRise) holding all source textures the object used (2-5px gutters, 2px clamped bleed; textures resized to max 512px). Pivot base-centred: X/Z centre at 0, min Y at 0; 1 unit = 1 m, Y-up FBX, original orientation kept; transforms applied. Objects over 2500 tris (after evaluating modifiers) were decimated with Blender Decimate collapse to ~2300 tris (UV preserved); UVs outside 0..1 were split/wrapped per triangle at integer UV boundaries before remapping into the building atlas (atlas material should use Clamp wrap). width = exported X extent, depth = exported Z extent, height = exported Y extent (metres, at the diorama's native 1-unit=1-m scale, where the city2 diorama is semi-miniature). realWorldHeight is an estimate in real metres from the visible storey count (storeysEstimate x ~3 m) and realWorldScale = realWorldHeight / height is the uniform scale factor to apply in Unity if the building is to read at real-world street scale. tris measured after FBX round-trip.",
+  "units": "metres",
+  "buildings": [
+    {
+      "file": "lowrise_0",
+      "source": "ortoedificio-frontal-frontal",
+      "sourceCollection": "Collection",
+      "description": "L-shaped pink-roof apartment block",
+      "texture": "lowrise_0",
+      "width": 11.36,
+      "depth": 15.86,
+      "height": 4.99,
+      "realWorldHeight": 12,
+      "realWorldScale": 2.4,
+      "storeysEstimate": 4,
+      "tris": 2307
+    },
+    {
+      "file": "lowrise_1",
+      "source": "ortoedificiocontechorojo-",
+      "sourceCollection": "EdificioTechoRojoCOmpleto",
+      "description": "red-roof multi-storey apartment block (EdificioTechoRojoCOmpleto module)",
+      "texture": "lowrise_1",
+      "width": 2.72,
+      "depth": 5,
+      "height": 4.19,
+      "realWorldHeight": 24,
+      "realWorldScale": 5.73,
+      "storeysEstimate": 8,
+      "tris": 2393
+    },
+    {
+      "file": "lowrise_2",
+      "source": "ortoedificiotechoceleste -COMPLETO.007",
+      "sourceCollection": "edificiotechoblancoalladodelrojo-COMPLETO",
+      "description": "white/blue tech-facade block (edificiotechoblancoalladodelrojo-COMPLETO module)",
+      "texture": "lowrise_2",
+      "width": 1.47,
+      "depth": 4.06,
+      "height": 4.04,
+      "realWorldHeight": 12,
+      "realWorldScale": 2.97,
+      "storeysEstimate": 4,
+      "tris": 2300
+    },
+    {
+      "file": "lowrise_3",
+      "source": "hospitalcompleto.002",
+      "sourceCollection": "Collection",
+      "description": "grey-blue hospital/clinic slab block",
+      "texture": "lowrise_3",
+      "width": 1.49,
+      "depth": 6.58,
+      "height": 3.39,
+      "realWorldHeight": 15,
+      "realWorldScale": 4.42,
+      "storeysEstimate": 5,
+      "tris": 2368
+    },
+    {
+      "file": "lowrise_4",
+      "source": "otcholocalcomercial-completo",
+      "sourceCollection": "Collection",
+      "description": "OXXO corner convenience store",
+      "texture": "lowrise_4",
+      "width": 3.41,
+      "depth": 4.25,
+      "height": 1.29,
+      "realWorldHeight": 4.2,
+      "realWorldScale": 3.26,
+      "storeysEstimate": 1,
+      "tris": 400
+    },
+    {
+      "file": "lowrise_5",
+      "source": "ortoedificiorojo-frontal",
+      "sourceCollection": "Collection",
+      "description": "red 2-storey balcony building",
+      "texture": "lowrise_5",
+      "width": 3.04,
+      "depth": 1.78,
+      "height": 2.39,
+      "realWorldHeight": 6,
+      "realWorldScale": 2.51,
+      "storeysEstimate": 2,
+      "tris": 1108
+    }
+  ]
+}

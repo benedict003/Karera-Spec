@@ -67,6 +67,9 @@ namespace KareraSpec
             public float x0, z0, x1, z1;
             public readonly List<float> roadTop = new List<float>();
             public readonly List<float> roadSkirt = new List<float>();
+            // Flat road-edge shoulder apron quads (same level as the road
+            // edge, extending outward before the embankment skirt).
+            public readonly List<float> roadShoulder = new List<float>();
             // Decimated road/skirt soups for far LODs (BuildFmRoadLods):
             // LOD1 ~1/4 density, LOD2/3 ~1/12. LOD0 always uses roadTop.
             public readonly List<float> roadL1 = new List<float>();
@@ -1135,6 +1138,19 @@ namespace KareraSpec
             float a2y = Mathf.Min(ay - 0.25f, FmHeightAt(a2x, a2z) - 0.45f);
             float b2y = Mathf.Min(by - 0.25f, FmHeightAt(b2x, b2z) - 0.45f);
             int id = FmCellIndex(mx, mz);
+            // Flat shoulder apron: extends 2.6 m outward from the road edge at
+            // the road-edge grade (emitted in AddFmShoulders), then the earth
+            // skirt bank continues beyond it.
+            const float shoulderW = 2.6f;
+            float sAx = ax + ox * shoulderW, sAz = az + oz * shoulderW;
+            float sBx = bx + ox * shoulderW, sBz = bz + oz * shoulderW;
+            var sh = _fmCellData[id].roadShoulder;
+            sh.Add(ax); sh.Add(ay); sh.Add(az);
+            sh.Add(bx); sh.Add(by); sh.Add(bz);
+            sh.Add(sBx); sh.Add(by); sh.Add(sBz);
+            sh.Add(ax); sh.Add(ay); sh.Add(az);
+            sh.Add(sBx); sh.Add(by); sh.Add(sBz);
+            sh.Add(sAx); sh.Add(ay); sh.Add(sAz);
             var dst = _fmCellData[id].roadSkirt;
             // sloped bank: top A, top B, outer B / top A, outer B, outer A
             dst.Add(ax); dst.Add(ay); dst.Add(az);
@@ -1528,6 +1544,19 @@ namespace KareraSpec
             cells = _fmCityKitRoadCells.Count;
             quadrants = FmQuadrantsOf(_fmCityKitRoadCells);
             overlayTris = _fmCityKitRoadTris;
+        }
+
+        // Urban fill diagnostics: textured city hull cells/quadrants and
+        // attached city/lowrise building prefab cells/quadrants.
+        public void FullMapCityBuildingCoverage(out int hullCells, out int hullQuadrants, out long hullCount,
+            out int prefabCells, out int prefabQuadrants, out int prefabCount)
+        {
+            hullCells = _fmCityHullCells.Count;
+            hullQuadrants = FmQuadrantsOf(_fmCityHullCells);
+            hullCount = _fmCityHullCount;
+            prefabCells = _fmCityPrefabCells.Count;
+            prefabQuadrants = FmQuadrantsOf(_fmCityPrefabCells);
+            prefabCount = _fmCityPrefabCount;
         }
 
         // ------------------------------------------------------------------
@@ -1926,7 +1955,8 @@ namespace KareraSpec
                 AddFmOverlay(d.trails, 3, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(skirtSrc, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(roadSrc, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, roadColV, roadColT, lod == 0);
-                AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, bldColV, bldColT, lod == 0);
+                AddFmShoulders(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt);
+                AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, bldColV, bldColT, lod == 0, true, lod);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, bldColV, bldColT, lod);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, lod);
                 AddFmDressing(cell, d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, bldColV, bldColT, lod);
@@ -1940,7 +1970,7 @@ namespace KareraSpec
                 AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, false);
+                AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, false, 2);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, null, null, 2);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, 2);
             }
@@ -2097,6 +2127,84 @@ namespace KareraSpec
         // just above the bilinear DEM, matching the mesh lift closely.
         public float FullMapLiftedY(float x, float z, float srcY)
             => _fmReady ? Mathf.Max(srcY, FmHeightAt(x, z) + 0.05f) : srcY;
+
+        // Flat road-edge shoulder apron (visual ground extension beside every
+        // road edge, same level as the road edge, merged into the cell mesh).
+        // The outer vertical edge drops to the drawn terrain so there is never
+        // a see-through gap; the earth skirt bank continues underneath/beyond.
+        void AddFmShoulders(FmCellData d, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
+            List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris)
+        {
+            var src = d.roadShoulder;
+            if (src == null || src.Count < 18) return;
+            float invX = n / Mathf.Max(spanX, 0.01f), invZ = n / Mathf.Max(spanZ, 0.01f);
+            var th = FmThemeOf(d);
+            string theme = th != null && th.theme != null ? th.theme : "valley";
+            bool urban = FmUrbanMinHulls > 0 && FmUrbanCell(d);
+            Color32 cA = urban ? FmCol(0.205f, 0.200f, 0.188f) : FmCol(0.155f, 0.140f, 0.112f);
+            Color32 cB = urban ? FmCol(0.180f, 0.176f, 0.166f) : FmCol(0.132f, 0.118f, 0.094f);
+            Color32 side = urban ? FmCol(0.075f, 0.073f, 0.068f) : FmCol(0.058f, 0.052f, 0.041f);
+            float RawY(Vector3 p)
+            {
+                if (p.x >= x0 && p.x <= x0 + spanX && p.z >= z0 && p.z <= z0 + spanZ)
+                    return FmGridHeight(gh, n, (p.x - x0) * invX, (p.z - z0) * invZ);
+                return FmOwnGridY(p, n, out float oy) ? oy : FmHeightAt(p.x, p.z);
+            }
+            void Tri(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
+            {
+                int bi = v.Count;
+                v.Add(a); v.Add(b); v.Add(c);
+                nrm.Add(Vector3.up); nrm.Add(Vector3.up); nrm.Add(Vector3.up);
+                col.Add(ca); col.Add(cb); col.Add(cc);
+                tris.Add(bi); tris.Add(bi + 2); tris.Add(bi + 1);
+            }
+            void SideQuad(Vector3 a, Vector3 b, Color32 ca, Color32 cb)
+            {
+                // outer vertical earth drop from shoulder edge down to terrain
+                float dyA = RawY(a) - 0.35f, dyB = RawY(b) - 0.35f;
+                if (a.y <= dyA + 0.02f && b.y <= dyB + 0.02f) return;
+                Vector3 a2 = new Vector3(a.x, Mathf.Min(dyA, a.y - 0.02f), a.z);
+                Vector3 b2 = new Vector3(b.x, Mathf.Min(dyB, b.y - 0.02f), b.z);
+                int bi = v.Count;
+                v.Add(a); v.Add(b); v.Add(b2); v.Add(a2);
+                Vector3 nn = Vector3.Cross(b - a, a2 - a).normalized;
+                if (nn.sqrMagnitude < 0.01f) nn = Vector3.up;
+                for (int k = 0; k < 4; k++) { nrm.Add(nn); col.Add(side); }
+                tris.Add(bi); tris.Add(bi + 2); tris.Add(bi + 1);
+                tris.Add(bi); tris.Add(bi + 3); tris.Add(bi + 2);
+            }
+            for (int i = 0; i + 17 < src.Count; i += 18)
+            {
+                Vector3 tA = new Vector3(src[i], src[i + 1], src[i + 2]);
+                Vector3 tB = new Vector3(src[i + 3], src[i + 4], src[i + 5]);
+                Vector3 sB = new Vector3(src[i + 6], src[i + 7], src[i + 8]);
+                Vector3 sA = new Vector3(src[i + 15], src[i + 16], src[i + 17]);
+                // Split long boundary edges so the outer drop follows terrain.
+                float edgeLen = Vector2.Distance(new Vector2(tA.x, tA.z), new Vector2(tB.x, tB.z));
+                int segs = Mathf.Clamp(Mathf.CeilToInt(edgeLen / 8f), 1, 8);
+                for (int si = 0; si < segs; si++)
+                {
+                    float u0 = (float)si / segs, u1 = (float)(si + 1) / segs;
+                    // Interpolate along the road edge (tA->tB) and laterally
+                    // outward to the shoulder outer edge (sA->sB).
+                    Vector3 pA0 = Vector3.Lerp(tA, tB, u0), pB0 = Vector3.Lerp(tA, tB, u1);
+                    Vector3 pA1 = Vector3.Lerp(sA, sB, u0), pB1 = Vector3.Lerp(sA, sB, u1);
+                    pA0.y = FmRoadLiftY(pA0, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    pB0.y = FmRoadLiftY(pB0, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    pA1.y = pA0.y; pB1.y = pB0.y; // flat extension, same level as road edge
+                    // Do not build a shelf with a tall vertical curtain over
+                    // cliff/steep embankment edges: the earth skirt bank owns
+                    // those edges instead.
+                    float dropA = pA1.y - RawY(pA1), dropB = pB1.y - RawY(pB1);
+                    if (Mathf.Max(dropA, dropB) > 1.8f) continue;
+                    Color32 ca = (si & 1) == 0 ? cA : cB;
+                    Color32 cb = (si & 1) == 0 ? cB : cA;
+                    Tri(pA0, pB0, pB1, ca, cb, cb);
+                    Tri(pA0, pB1, pA1, ca, cb, ca);
+                    SideQuad(pA1, pB1, ca, cb);
+                }
+            }
+        }
 
         // layer: 0 road top, 1 water, 2 parks, 3 trails, 4 road skirt
         void AddFmOverlay(List<float> src, int layer, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
@@ -2547,7 +2655,7 @@ namespace KareraSpec
 
         void AddFmBuildings(FmCellData d, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
             List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
-            List<Vector3> colV, List<int> colT, bool collectCollider, bool allowUpgrade = true)
+            List<Vector3> colV, List<int> colT, bool collectCollider, bool allowUpgrade = true, int lod = 0)
         {
             if (d.buildings == null || d.buildings.Count == 0) return;
             float invX = n / spanX, invZ = n / spanZ;
@@ -2563,9 +2671,13 @@ namespace KareraSpec
                 // colliders with the identical budgeted selection.
                 if (_fmDressReady && allowUpgrade)
                 {
-                    var bplan = FmPlanBuilding(d, thB, budB, bi, b, gh, n, x0, z0, invX, invZ);
+                    var bplan = FmPlanBuilding(d, thB, budB, bi, b, gh, n, x0, z0, invX, invZ, lod);
                     if (bplan.kind != FmBldKind.Prism) continue;
                 }
+                // Urban cells (>=5 OSM hulls) render every remaining hull as a
+                // textured city facade/roof prism in AddFmDressing; skip the
+                // vertex-coloured visual here but still emit the LOD0 collider.
+                bool texUrban = _fmDressReady && allowUpgrade && lod <= 1 && FmUrbanCell(d);
                 float cx = 0f, cz = 0f;
                 float minH = float.MaxValue;
                 for (int k = 0; k < hn; k++)
@@ -2617,13 +2729,16 @@ namespace KareraSpec
                     float len = Mathf.Sqrt(dx * dx + dz * dz);
                     if (len < 0.05f) continue;
                     Vector3 wn = new Vector3(dz / len, 0f, -dx / len);
-                    int wb = v.Count;
-                    v.Add(new Vector3(ax, baseY, az)); v.Add(new Vector3(bx, baseY, bz));
-                    v.Add(new Vector3(bx, topY, bz)); v.Add(new Vector3(ax, topY, az));
-                    nrm.Add(wn); nrm.Add(wn); nrm.Add(wn); nrm.Add(wn);
-                    col.Add(wallDark); col.Add(wallDark); col.Add(wall); col.Add(wall);
-                    tris.Add(wb); tris.Add(wb + 2); tris.Add(wb + 1);
-                    tris.Add(wb); tris.Add(wb + 3); tris.Add(wb + 2);
+                    if (!texUrban)
+                    {
+                        int wb = v.Count;
+                        v.Add(new Vector3(ax, baseY, az)); v.Add(new Vector3(bx, baseY, bz));
+                        v.Add(new Vector3(bx, topY, bz)); v.Add(new Vector3(ax, topY, az));
+                        nrm.Add(wn); nrm.Add(wn); nrm.Add(wn); nrm.Add(wn);
+                        col.Add(wallDark); col.Add(wallDark); col.Add(wall); col.Add(wall);
+                        tris.Add(wb); tris.Add(wb + 2); tris.Add(wb + 1);
+                        tris.Add(wb); tris.Add(wb + 3); tris.Add(wb + 2);
+                    }
                     if (collectCollider && colV != null)
                     {
                         int cb = colV.Count;
@@ -2636,16 +2751,22 @@ namespace KareraSpec
                 // Flat roof (fan around centroid).
                 int rc = v.Count;
                 Vector3 roofC = new Vector3(cx, topY, cz);
-                v.Add(roofC); nrm.Add(Vector3.up); col.Add(roof);
+                if (!texUrban)
+                {
+                    v.Add(roofC); nrm.Add(Vector3.up); col.Add(roof);
+                }
                 for (int k = 0; k < hn; k++)
                 {
                     int i0 = k, i1 = (k + 1) % hn;
                     if (flip) { int tmp = i0; i0 = i1; i1 = tmp; }
-                    v.Add(new Vector3(b.hull[i0 * 2], topY, b.hull[i0 * 2 + 1]));
-                    v.Add(new Vector3(b.hull[i1 * 2], topY, b.hull[i1 * 2 + 1]));
-                    nrm.Add(Vector3.up); nrm.Add(Vector3.up);
-                    col.Add(roof); col.Add(roof);
-                    tris.Add(rc); tris.Add(rc + 2 + k * 2); tris.Add(rc + 1 + k * 2);
+                    if (!texUrban)
+                    {
+                        v.Add(new Vector3(b.hull[i0 * 2], topY, b.hull[i0 * 2 + 1]));
+                        v.Add(new Vector3(b.hull[i1 * 2], topY, b.hull[i1 * 2 + 1]));
+                        nrm.Add(Vector3.up); nrm.Add(Vector3.up);
+                        col.Add(roof); col.Add(roof);
+                        tris.Add(rc); tris.Add(rc + 2 + k * 2); tris.Add(rc + 1 + k * 2);
+                    }
                     if (collectCollider && colV != null)
                     {
                         int cb = colV.Count;
