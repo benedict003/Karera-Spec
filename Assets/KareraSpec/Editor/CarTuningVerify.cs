@@ -48,12 +48,12 @@ namespace KareraSpec.Editor
                 $"drift={N(d.drift)} grip={N(d.grip)} downforce={N(d.downforce)} drive={d.drive}");
         }
 
-        // Mirrors VehicleController's rear lateral-grip shaping.
-        static float DriftScale(float driftStat) => Mathf.Lerp(0.75f, 1.15f, Mathf.Clamp01(driftStat));
+        // Mirrors VehicleController's easier-driving rear lateral-grip shaping.
+        static float DriftScale(float driftStat) => Mathf.Lerp(0.72f, 1.05f, Mathf.Clamp01(driftStat));
         static float HoldLoss(float driftStat, float speed01, float counter, float recovery)
         {
-            float hold = Mathf.Lerp(0.22f, 0.34f, Mathf.Clamp01(speed01));
-            float cnt = Mathf.Lerp(0.10f, 0.02f, Mathf.Clamp01(recovery));
+            float hold = Mathf.Lerp(0.14f, 0.24f, Mathf.Clamp01(speed01));
+            float cnt = Mathf.Lerp(0.08f, 0.02f, Mathf.Clamp01(recovery));
             return Mathf.Lerp(hold, cnt, Mathf.Clamp01(counter)) * DriftScale(driftStat);
         }
         const float HandbrakeLoss = 0.42f;
@@ -70,8 +70,8 @@ namespace KareraSpec.Editor
             float truenoGrip = 1f - truenoLoss;
             float hbGrip = 1f - HandbrakeLoss;
 
-            bool ok = truenoGrip >= 0.68f          // planted: keeps >68% rear lateral grip
-                      && truenoLoss < silviaLoss - 0.02f  // and less loss than a sideways-happy car
+            bool ok = truenoGrip >= 0.72f          // planted: keeps >72% rear lateral grip
+                      && truenoLoss < silviaLoss - 0.015f // and less loss than a sideways-happy car
                       && hbGrip <= 0.62f           // handbrake still breaks traction
                       && HoldLoss(trueno.drift, 1f, 1f, 1f) < truenoLoss * 0.5f; // countersteer restores grip
 

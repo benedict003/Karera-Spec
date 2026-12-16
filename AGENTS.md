@@ -13,7 +13,9 @@ quirino/malico tracks are retired; `tracks.json` contains only `fullmap`.
 - `Assets/KareraSpec/Resources/Data/` — runtime JSON/bytes (tracks, fullmap,
   per-tile themes).
 - `Assets/KareraSpec/Resources/Models/` — FBX packs from the user Downloads
-  (HousesPack, Buildings, TreesPack, GrassPack, Props).
+  (HousesPack, Buildings, TreesPack, GrassPack, Props, Railings).
+- `Assets/KareraSpec/Resources/Textures/` — pack textures, including
+  `grey.png` + `Barrier_Yellow_Left/Right.png` for the railing barriers.
 - `Docs/` — audit and design records.
 - `AGENTS.md` (this file) and `Docs/AgentsCookbook.md` (workflow).
 
@@ -44,6 +46,17 @@ Unity batchmode (Windows):
   fog ends at 4,200 m and the camera far clip is 6,200 m.
 - Whole-map overlay: `M` paints a cached 1,536² overview (north-up) with
   player/bot markers; `N` toggles mute.
+- Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
+  FullMap places contiguous spans only on high/dangerous edges (steep drops,
+  sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into
+  `FmTex_*`, LOD1 procedural beams, and LOD0 `FmRailCol_*` + `GuardRail`
+  collision walls. Audit gate: `OBJGROUND railPost float <= 2%`.
+- Landscape/driving: terrain vertex-tint field/forest/highland patches;
+  denser trees/grass/flowers/rocks; easier-driving grip/steer/TCS/ESC/brakes
+  and forgiving surfaces (`CarTuningVerify` mirrors the rear-grip formulas).
+- Map check: `node Tools/verify_fullmap_osm.js` compares `fullmap.bytes`
+  roads against a fresh OSM extract in the real-world rect (public roads
+  median 0.00 m, p99 0.20 m, 99.9% <= 10 m).
 
 ## Audit gates (RoadGroundAudit.RunTiles)
 - ROADGAP: min >= -0.20, buried <= 0.1%; target p50 in [0, 0.8], p95 <= 2,

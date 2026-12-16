@@ -164,12 +164,10 @@ namespace KareraSpec
             tuning = tuning ?? new Tuning();
             massKg = def.mass * tuning.MassMult;
             drive = def.drive == "f" ? Drivetrain.Front : def.drive == "a" ? Drivetrain.All : Drivetrain.Rear;
-            // Global tyre improvement +20% peak grip (mu): scales _baseForward/
-            // _baseSide in ConfigureWheels, so decay/asymptote, load sensitivity
-            // (mu ~ Fz^-0.15) and the combined-slip ellipse all scale coherently.
-            // Cornering stiffness rises with peak grip at the same peak slip
-            // angle (BCD proportional to D), no geometry/ESC retune needed.
-            _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult) * 1.20f;
+            // Global tyre grip: +32% peak grip (was +20%). The 2026-12-17
+            // easier-driving pass adds cornering stability and more forgiving
+            // edges so keyboard players can stay on the FullMap's real roads.
+            _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult) * 1.32f;
             _aeroDrag = def.aeroDrag;
             _downforce = def.downforce;
             _baseTopSpeedMs = def.topSpeed;
@@ -181,15 +179,16 @@ namespace KareraSpec
             // and how hard it is to hold once sliding (see rear-grip shaping).
             _driftStat = Mathf.Clamp01(def.drift);
 
-            config.brakeDecel = def.brake;
+            config.brakeDecel = def.brake * 1.16f;
             config.peakSlipRad = def.peakSlip;
             config.cornerStiffness = def.cornerStiffness;
             config.frontWeightBias = def.drive == "f" ? 0.58f : def.drive == "a" ? 0.53f : 0.50f;
-            config.maxSteerLowDeg = def.profile == "drift" ? 34f : def.profile == "rally" ? 36f : def.profile == "muscle" ? 26f : def.profile == "everyday" ? 30f : 32f;
-            config.steerResponseRate = (def.profile == "muscle" ? 2.6f : def.profile == "drift" ? 3.8f : 3.2f) * 1.20f; // +20% control response
-            config.steerReturnRate = (def.profile == "drift" ? 5.0f : 4.2f) * 1.20f;
-            config.forwardGripScale = def.profile == "rally" ? 0.92f : 1.0f;
-            config.sidewaysGripScale = def.profile == "drift" ? 0.96f : 1.0f;
+            config.maxSteerLowDeg = (def.profile == "drift" ? 34f : def.profile == "rally" ? 36f : def.profile == "muscle" ? 26f : def.profile == "everyday" ? 30f : 32f) + 2f;
+            config.maxSteerHighDeg = 5.5f; // a little more lock at speed for easier bends
+            config.steerResponseRate = (def.profile == "muscle" ? 2.6f : def.profile == "drift" ? 3.8f : 3.2f) * 1.30f;
+            config.steerReturnRate = (def.profile == "drift" ? 5.0f : 4.2f) * 1.30f;
+            config.forwardGripScale = def.profile == "rally" ? 0.95f : 1.0f;
+            config.sidewaysGripScale = def.profile == "drift" ? 1.0f : 1.08f;
             _input.steerResponseRate = config.steerResponseRate;
             _input.steerReturnRate = config.steerReturnRate;
 
@@ -774,7 +773,7 @@ namespace KareraSpec
 
             // Speed-sensitive steering lock (falls off fast) + Ackermann split.
             // Extra lock while sliding gives countersteer room to catch the car.
-            float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + driftSpeed * 0.14f));
+            float lockDeg = Mathf.Max(config.maxSteerHighDeg, config.maxSteerLowDeg / (1f + driftSpeed * 0.115f));
             // Countersteer lock: allow steering angle comparable to the slide angle
             // (capped at full low-speed lock) so front tyres can align with velocity.
             // (+20% recovery: 0.85 -> 1.02 of slide angle.) Uses the filtered slide
@@ -930,9 +929,10 @@ namespace KareraSpec
                     if (totalWheelTorque > 0f && driveT < 0f) driveT = 0f;
                 }
                 // Traction control: cut torque early, before the driven tyres saturate.
-                if (TcsOn && driveT > 0 && grounded && hit.forwardSlip > 0.18f)
+                if (TcsOn && driveT > 0 && grounded && hit.forwardSlip > 0.12f)
                 {
-                    driveT *= Mathf.Clamp01(1f - (hit.forwardSlip - 0.18f) * 2.2f) * 0.7f + 0.3f;
+                    // Easier driving: TCS bites earlier and cuts more torque.
+                    driveT *= Mathf.Clamp01(1f - (hit.forwardSlip - 0.12f) * 2.2f) * 0.55f + 0.25f;
                     TcsActiveLast = true;
                 }
                 // While the handbrake is engaged the rear drive is mostly disengaged,
@@ -949,9 +949,9 @@ namespace KareraSpec
                 if (!isFront && stabilityOn && !handbrake && escFactor > 0f)
                     pedalT *= 1f - 0.55f * escFactor;
                 // ABS: release past the longitudinal slip peak (handbrake bypasses it, like a real lever).
-                if (AbsOn && pedalT > 0 && grounded && hit.forwardSlip < -0.22f)
+                if (AbsOn && pedalT > 0 && grounded && hit.forwardSlip < -0.16f)
                 {
-                    pedalT *= 0.15f;
+                    pedalT *= 0.12f;
                     AbsActiveLast = true;
                 }
                 wc.brakeTorque = pedalT + handT;
@@ -988,9 +988,9 @@ namespace KareraSpec
                 // exactly the old 3.2 at the mid-speed midpoint): at speed
                 // the same yaw rate carries further, so damping must bite
                 // sooner. The torque cap below still bounds authority.
-                float dampGain = Mathf.Lerp(2.6f, 3.8f, driftSpeed01);
+                float dampGain = Mathf.Lerp(3.2f, 4.6f, driftSpeed01);
                 float dampTorque = -rb.angularVelocity.y * dampGain * escFactor * pushFactor * rb.inertiaTensor.y;
-                float maxEscTorque = massKg * (2.64f + 1.21f * _recoveryFactor * _counterSmooth); // long-drift recovery boost (+10%), still capped
+                float maxEscTorque = massKg * (3.10f + 1.35f * _recoveryFactor * _counterSmooth); // easier-driving stability boost
                 dampTorque = Mathf.Clamp(dampTorque, -maxEscTorque, maxEscTorque);
                 rb.AddTorque(new Vector3(0f, dampTorque, 0f), ForceMode.Force);
             }
@@ -1105,12 +1105,12 @@ namespace KareraSpec
                     // lateral demand scales with V^2, so a fast drift needs
                     // more rear falloff to settle at its deeper equilibrium
                     // angle instead of snapping straight or running wide.
-                    float counterLoss = Mathf.Lerp(0.10f, 0.02f, _recoveryFactor);
-                    float holdLoss = Mathf.Lerp(0.22f, 0.34f, _driftSpeed01);
+                    float counterLoss = Mathf.Lerp(0.08f, 0.02f, _recoveryFactor);
+                    float holdLoss = Mathf.Lerp(0.14f, 0.24f, _driftSpeed01);
                     // The car's drift stat scales how much rear grip it sheds:
                     // a planted car (drift ~0.35) keeps ~25% more grip, a
                     // sideways-happy one (0.62) loses ~13% more.
-                    float driftScale = Mathf.Lerp(0.75f, 1.15f, _driftStat);
+                    float driftScale = Mathf.Lerp(0.72f, 1.05f, _driftStat);
                     float rearLoss = Mathf.Lerp(holdLoss, counterLoss, _counterSmooth) * driftScale;
                     sideExt *= 1f - rearLoss * _betaFactor;
                 }
@@ -1123,7 +1123,7 @@ namespace KareraSpec
                     float rearSpin = Mathf.Clamp01((WheelForwardSlip[i] - 0.15f) / 0.45f);
                     // Drift character also decides how much rear lateral grip
                     // wheelspin eats: planted cars keep more of it.
-                    float spinLoss = Mathf.Lerp(0.14f, 0.26f, _driftStat);
+                    float spinLoss = Mathf.Lerp(0.10f, 0.22f, _driftStat);
                     if (rearSpin > 0f) sideExt *= 1f - spinLoss * rearSpin;
                 }
                 // Handbrake: rear lateral grip falls progressively (locked-wheel sliding),

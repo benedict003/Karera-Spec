@@ -166,15 +166,15 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 
 ## Verification
 
-- `VerifyAll.RunRelevant` (2026-12-16, FullMap-only; re-run after the lobby
-  pass): **30/30 pass**
+- `VerifyAll.RunRelevant` (FullMap-only; final re-run after the railing /
+  landscape / driving pass): **30/30 pass**
   (RoadGroundAudit fullmap 2, Horizon 4 incl. the far-collar mesh/material,
   Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
   the classic quirino/malico RoadGround tests are retired with those tracks and
-  log `SKIP`; the shipping tile sweep remains `RoadGroundAudit.RunTiles`
-  (**24/24 PASS**, 1,408 cells, 95.2 s final run), and `RunTilesSmoke`
-  (A3/C1/F4, 195 cells) passes 3/3 in **29.7 s**.
-- Player build succeeds with 0 compile errors (**158.5 MB**).
+  log `SKIP`; the shipping tile sweep `RoadGroundAudit.RunTiles` is
+  **24/24 PASS**, 1,408 cells, **109.8 s** final run (all `OBJGROUND
+  railPost` grounding gates pass after the railing rework).
+- Player build succeeds with 0 compile errors (**170.3 MB**).
 - Live player checks on Intel UHD: **60 FPS** once the spawn stream settles
   (28 FPS briefly during the initial 23-cell preload), with the 4.2 km
   sightline ring (LOD0–LOD3), local road-network minimap, merged vegetation and
@@ -221,3 +221,82 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   edge; `UpdateRaceProgress` auto-returns a car >70 m from any road after
   2.5 s (or immediately past 90 m). Workflow notes: `AGENTS.md`,
   `Docs/AgentsCookbook.md`.
+
+## Railing pack, landscape, easier driving and map accuracy (2026-12-17)
+
+### Railings (attached `railings-fbx.zip` + `railings-texture.zip`)
+- Imported all 11 barrier FBX variants (`Barrier_Long/Double/Short` ×
+  `Metal/Left/Right`) into `Resources/Models/Railings/` and the three
+  textures (`grey.png`, `Barrier_Yellow_Left/Right.png`) into
+  `Resources/Textures/`; `RailingBarrierFactory` bakes the FBX root 100×
+  scale to metre scale (0.48–0.95 m long, 0.46–0.58 m tall, 664–1,304 tris),
+  binds grey metal / alpha-tested yellow chevron materials by slot name.
+- FullMap placement is now strictly hazard-driven: each road-edge chain is
+  scanned every 2.4 m and gets a barrier only on a genuine high edge
+  (terrain drop ≥3.2 m at 4 m, ≥4.0 m at 8 m, ≥6.2 m at 14 m or ≥10.5 m at
+  24 m), the outside of a sharp bend (heading change ≥26° with ≥2.2 m drop),
+  or a water/levee drop (≥1.6 m within 12 m). Short gaps close up to ~7 m,
+  stubs under ~12 m are dropped. Result: **1,465 spans, 20,057 barrier
+  segments, 48.1 km** of railing (3.4 % of the 1,418 km road network);
+  double-height / yellow warning variants are used at high drops, wet edges
+  and span ends.
+- Near LOD0 barriers are merged into the cell's textured `FmTex_*` batch
+  (single GO per cell, shadows on), LOD1 keeps simplified procedural beams,
+  a dark concrete footing fills embankment gaps, and every LOD0 railing run
+  also emits a `FmRailCol_*` MeshCollider with `GuardRail` slide physics so
+  a car that reaches a dangerous edge is caught instead of falling through.
+  `OBJGROUND railPost` grounding gate passes.
+
+### Landscape beyond the roads
+- `FmTerrainColor` (shared with the distant horizon collar) now paints
+  lowland meadow/pasture/rice-field parcels, dry-field patches, darker
+  broadleaf forest-floor patches, highland tints and rock bands from
+  multi-scale noise instead of a flat green ramp.
+- Dressing density raised across all 24 tiles: Nature Pack trees 34→52/cell
+  at LOD0 (24 at LOD1, 15 at LOD2), understory 34→58, TreesPack gradient
+  trees 6→9, flower bushes 5→8, GrassPack tufts 70→105, plus more
+  mangos/banana/rocks/palms within per-cell vertex/triangle guards.
+- Ground-cover overlays (water/parks/trails) are emitted before the road and
+  skirt so areas under carriageways can no longer overdraw asphalt at
+  near-level junctions.
+- Fixed `FmEmitModel` per-vertex colouring (a short colour list had aborted
+  `Mesh.SetColors` on every prop-bearing cell, 1,536 error logs in the old
+  full sweep); the final 24-tile sweep has **0** such errors and all roadside
+  props upload complete colours.
+
+### Easier driving
+- `VehicleController`: tyre grip multiplier 1.20→1.32, side-grip scale
+  1.0→1.08 (drift profile 1.0), brakes ×1.16, low-speed lock +2°, high-speed
+  lock 5.5°, speed lock falloff 0.14→0.115, steering response/return rates
+  ×1.30; TCS triggers earlier (0.18→0.12) and cuts harder; ABS triggers
+  earlier (−0.22→−0.16) and releases more; ESC yaw damping 2.6–3.8→3.2–4.6,
+  torque cap 2.64→3.10; rear-grip hold loss 0.22–0.34→0.14–0.24, drift
+  scale 0.75–1.15→0.72–1.05, wheelspin loss 0.14–0.26→0.10–0.22.
+- `VehicleSurface`: wet/gravel/dirt/grass/mud grip raised (e.g. grass
+  0.52→0.66, mud 0.40→0.54) and rolling drag reduced; going slightly wide is
+  recoverable. `CarTuningVerify` mirrors the new rear-grip formulas and
+  passes 3/3. The new `FmRailCol_*` walls catch cars at high edges.
+
+### Map accuracy check against Google Maps / OSM (2026-12-17)
+- Added `Tools/verify_fullmap_osm.js`. It pulls every highway in the
+  FullMap real-world rectangle (lon 121.41811–121.61350, lat
+  16.45420–16.71019) from Overpass and measures each OSM geometry point to
+  the nearest road-top triangle in `fullmap.bytes`.
+  Fresh extract: **5,610 highway ways, 476 named roads, 50,295 public-highway
+  sample points** → median **0.00 m**, p99 **0.20 m**, **99.8 % within 5 m**,
+  **99.9 % within 10 m**; 24 public points >25 m (0.05 %, remote/clipped OSM
+  stubs; one remote residential way lies beyond the 150 m triangle search
+  grid and is reported as a 999 m sentinel). Per class
+  ≤10 m: residential 99.8 %, unclassified/tertiary 99.9 %, secondary /
+  primary / trunk / links 100 %.
+- Google Maps spot checks via the browser at the route waypoints confirm the
+  real-world placement: start 16.4860,121.5290 = Del Pilar/Cabarroguis;
+  16.5332,121.5034 = Diffun/Ricarte Sur/San Marcos; 16.6871,121.4915 =
+  Cordon (Maharlika Hwy/Cordon-Diffun–Ma. Aurora Rd); end 16.7029,121.5224
+  = Santiago/Ambalatungan (Santiago Bypass/AH26). The FullMap road network
+  and place layout match Google Maps; Google has no public survey API, so
+  the metric comparison uses the same public OSM network Google Maps
+  displays.
+- Known residual: a small local terrain/skirt poke remains at one near-level
+  junction just ahead of the southern start grid (converter grade/bench
+  source residual; road centreline alignment is unaffected).

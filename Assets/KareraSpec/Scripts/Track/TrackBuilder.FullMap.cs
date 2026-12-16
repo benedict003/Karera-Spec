@@ -100,6 +100,10 @@ namespace KareraSpec
             public int kind, chainId;
             public uint seed;
             public bool town;
+            // Railing spans (kind 4): segment length and imported-barrier
+            // variant index (see RailingBarrierFactory.Names).
+            public float railLen;
+            public int railVariant;
         }
 
         public struct FmChainPt
@@ -139,8 +143,8 @@ namespace KareraSpec
             public Mesh mesh;
             public MeshFilter filter;
             public MeshRenderer renderer;
-            public GameObject terrainColGo, roadColGo, bldColGo;
-            public Mesh terrainColMesh, roadColMesh, bldColMesh;
+            public GameObject terrainColGo, roadColGo, bldColGo, railColGo;
+            public Mesh terrainColMesh, roadColMesh, bldColMesh, railColMesh;
             public GameObject objGo;   // roadside objects mesh (separate GO; castShadow at LOD0)
             public Mesh objMesh;
             public GameObject texGo;    // textured dressing batch (houses/trees/grass cutout)
@@ -1327,17 +1331,19 @@ namespace KareraSpec
             if (cell.terrainColGo != null) DestroyFmObj(cell.terrainColGo, immediate);
             if (cell.roadColGo != null) DestroyFmObj(cell.roadColGo, immediate);
             if (cell.bldColGo != null) DestroyFmObj(cell.bldColGo, immediate);
+            if (cell.railColGo != null) DestroyFmObj(cell.railColGo, immediate);
             if (cell.terrainColMesh != null) DestroyFmObj(cell.terrainColMesh, immediate);
             if (cell.roadColMesh != null) DestroyFmObj(cell.roadColMesh, immediate);
             if (cell.bldColMesh != null) DestroyFmObj(cell.bldColMesh, immediate);
+            if (cell.railColMesh != null) DestroyFmObj(cell.railColMesh, immediate);
             if (cell.objGo != null) DestroyFmObj(cell.objGo, immediate);
             if (cell.objMesh != null) DestroyFmObj(cell.objMesh, immediate);
             if (cell.texGo != null) DestroyFmObj(cell.texGo, immediate);
             if (cell.texMesh != null) DestroyFmObj(cell.texMesh, immediate);
             cell.go = null; cell.mesh = null; cell.filter = null; cell.renderer = null;
             cell.texGo = null; cell.texMesh = null;
-            cell.terrainColGo = null; cell.roadColGo = null; cell.bldColGo = null;
-            cell.terrainColMesh = null; cell.roadColMesh = null; cell.bldColMesh = null;
+            cell.terrainColGo = null; cell.roadColGo = null; cell.bldColGo = null; cell.railColGo = null;
+            cell.terrainColMesh = null; cell.roadColMesh = null; cell.bldColMesh = null; cell.railColMesh = null;
             cell.objGo = null; cell.objMesh = null;
             cell.lod = -1; cell.pendingLod = -1;
         }
@@ -1382,18 +1388,45 @@ namespace KareraSpec
         // the low-LOD horizon reads as the same landscape, not a colour seam).
         static Color32 FmTerrainColor(float x, float z, float h, Vector3 nrm)
         {
-            float lowN = FmNoise(x * 0.004f, z * 0.004f);
+            float lowN = FmNoise(x * 0.0036f + 2.1f, z * 0.0036f - 4.7f);
             float midN = FmNoise(x * 0.021f + 13f, z * 0.021f + 7f);
+            float microN = FmNoise(x * 0.075f + 31f, z * 0.075f - 17f);
+            float fieldN = FmNoise(x * 0.0017f + 41f, z * 0.0017f - 23f);
+            float fieldN2 = FmNoise(x * 0.0046f - 12f, z * 0.0046f + 57f);
+            float forestN = FmNoise(x * 0.0024f + 9f, z * 0.0024f - 3f);
             float elevT = Mathf.InverseLerp(120f, 760f, h);
             // Values are linear (Karera/Lite outputs linear->tonemap->sRGB).
-            Color low = Color.Lerp(new Color(0.055f, 0.155f, 0.035f), new Color(0.095f, 0.245f, 0.060f), lowN);
-            Color high = Color.Lerp(new Color(0.035f, 0.110f, 0.028f), new Color(0.060f, 0.160f, 0.045f), midN);
-            Color col = Color.Lerp(low, high, Mathf.Clamp01(elevT * 1.15f));
+            Color lowA = new Color(0.052f, 0.148f, 0.031f);
+            Color lowB = new Color(0.112f, 0.255f, 0.060f);
+            Color col = Color.Lerp(lowA, lowB, Mathf.SmoothStep(0.18f, 0.82f, lowN));
+
+            // Lowland farmland / rice-field patchwork: large colour parcels
+            // readable on the 30 m DEM grid at zero geometry cost.
+            float lowland = 1f - Mathf.SmoothStep(170f, 330f, h);
+            float flat = Mathf.SmoothStep(0.80f, 0.96f, nrm.y);
+            float patch = Mathf.SmoothStep(0.50f, 0.66f, fieldN) * lowland * flat;
+            Color rice = new Color(0.095f, 0.235f, 0.060f);
+            Color pasture = new Color(0.180f, 0.255f, 0.080f);
+            Color dryField = new Color(0.205f, 0.190f, 0.075f);
+            Color fieldCol = Color.Lerp(rice, pasture, Mathf.SmoothStep(0.35f, 0.70f, fieldN2));
+            fieldCol = Color.Lerp(fieldCol, dryField, Mathf.SmoothStep(0.68f, 0.92f, fieldN2) * 0.55f);
+            col = Color.Lerp(col, fieldCol, patch * 0.62f);
+
+            // Darker broadleaf forest-floor patches on the foothills.
+            float forest = Mathf.SmoothStep(0.56f, 0.76f, forestN)
+                         * Mathf.Lerp(0.35f, 1f, Mathf.SmoothStep(0.05f, 0.35f, elevT));
+            col = Color.Lerp(col, new Color(0.028f, 0.086f, 0.030f), forest * 0.42f);
+
+            // Highland pasture / forest tints above ~250 m.
+            Color high = Color.Lerp(new Color(0.038f, 0.112f, 0.030f), new Color(0.068f, 0.170f, 0.050f), midN);
+            col = Color.Lerp(col, high, Mathf.Clamp01(elevT * 1.15f));
+
             float steep = Mathf.SmoothStep(0.82f, 0.58f, nrm.y);
             Color rock = Color.Lerp(new Color(0.175f, 0.160f, 0.135f), new Color(0.290f, 0.265f, 0.220f), midN);
             float rk = Mathf.Clamp01(steep * 0.9f + Mathf.Max(0f, elevT - 0.62f) * 0.55f);
             col = Color.Lerp(col, rock, rk);
-            float shade = 0.88f + 0.18f * midN;
+
+            float shade = 0.85f + 0.18f * midN + 0.06f * (microN - 0.5f);
             return FmCol(col.r * shade, col.g * shade, col.b * shade);
         }
 
@@ -1428,9 +1461,11 @@ namespace KareraSpec
             if (cell.terrainColGo != null) { DestroyFmObj(cell.terrainColGo, false); cell.terrainColGo = null; }
             if (cell.roadColGo != null) { DestroyFmObj(cell.roadColGo, false); cell.roadColGo = null; }
             if (cell.bldColGo != null) { DestroyFmObj(cell.bldColGo, false); cell.bldColGo = null; }
+            if (cell.railColGo != null) { DestroyFmObj(cell.railColGo, false); cell.railColGo = null; }
             if (cell.terrainColMesh != null) { DestroyFmObj(cell.terrainColMesh, false); cell.terrainColMesh = null; }
             if (cell.roadColMesh != null) { DestroyFmObj(cell.roadColMesh, false); cell.roadColMesh = null; }
             if (cell.bldColMesh != null) { DestroyFmObj(cell.bldColMesh, false); cell.bldColMesh = null; }
+            if (cell.railColMesh != null) { DestroyFmObj(cell.railColMesh, false); cell.railColMesh = null; }
             if (cell.objGo != null) { DestroyFmObj(cell.objGo, false); cell.objGo = null; }
             if (cell.objMesh != null) { DestroyFmObj(cell.objMesh, false); cell.objMesh = null; }
             if (cell.texGo != null) { DestroyFmObj(cell.texGo, false); cell.texGo = null; }
@@ -1507,11 +1542,14 @@ namespace KareraSpec
                 // cells whose slice decimates to nothing).
                 var roadSrc = lod == 0 ? d.roadTop : (d.roadL1.Count > 0 ? d.roadL1 : d.roadTop);
                 var skirtSrc = lod == 0 ? d.roadSkirt : (d.skirtL1.Count > 0 ? d.skirtL1 : d.roadSkirt);
-                AddFmOverlay(roadSrc, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, roadColV, roadColT, lod == 0);
-                AddFmOverlay(skirtSrc, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                // Ground covers first, carriageway + embankment last: draping
+                // parks/water/trails over the lifted terrain used to paint green
+                // park polygons on top of the road at near-level junctions.
                 AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.parks, 2, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.trails, 3, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(skirtSrc, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(roadSrc, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, roadColV, roadColT, lod == 0);
                 AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, bldColV, bldColT, lod == 0);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, bldColV, bldColT, lod);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, lod);
@@ -1523,9 +1561,9 @@ namespace KareraSpec
                 // visible out to 2.8 km so nothing pops out inside the fog.
                 // Skirts included: without them LOD2 roads floated as bare
                 // ribbons above the coarse grid on hillsides.
-                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, false);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, null, null, 2);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, 2);
@@ -1563,6 +1601,8 @@ namespace KareraSpec
             // ---- roadside objects mesh (separate GO; casts shadows at LOD0) ----
             if (objV.Count >= 3)
             {
+                if (objC.Count != objV.Count || objN.Count != objV.Count)
+                    UnityEngine.Debug.LogError($"FM OBJ MISMATCH cell {d.ci},{d.cz} lod {lod} v={objV.Count} n={objN.Count} c={objC.Count} t={objT.Count}");
                 var om = new Mesh { name = $"FmObj_{d.ci}_{d.cz}_L{lod}" };
                 om.indexFormat = objV.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
                 om.SetVertices(objV);
@@ -1606,6 +1646,12 @@ namespace KareraSpec
                     bcm.RecalculateBounds();
                     cell.bldColMesh = bcm;
                     cell.bldColGo = MakeFmCollider($"FmBldCol_{d.ci}_{d.cz}", bcm, null);
+                }
+                if (cell.railColMesh != null)
+                {
+                    cell.railColGo = MakeFmCollider($"FmRailCol_{d.ci}_{d.cz}", cell.railColMesh, null);
+                    if (cell.railColGo != null && cell.railColGo.GetComponent<GuardRail>() == null)
+                        cell.railColGo.AddComponent<GuardRail>();
                 }
             }
         }
@@ -1881,9 +1927,9 @@ namespace KareraSpec
             uint s = FmHash((uint)(d.id * 2654435761u + 0x9e3779b9u));
             if (s == 0u) s = 1u;
             float Next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (s & 0xffffffu) / 16777216f; }
-            int target = lod == 0 ? Mathf.Clamp(Mathf.RoundToInt(34f * treeMul), 4, 64)
-                       : lod == 1 ? Mathf.Clamp(Mathf.RoundToInt(16f * treeMul), 2, 40)
-                       : Mathf.Clamp(Mathf.RoundToInt(10f * treeMul), 3, 18);
+            int target = lod == 0 ? Mathf.Clamp(Mathf.RoundToInt(52f * treeMul), 6, 88)
+                       : lod == 1 ? Mathf.Clamp(Mathf.RoundToInt(24f * treeMul), 2, 56)
+                       : Mathf.Clamp(Mathf.RoundToInt(15f * treeMul), 3, 26);
             int attemptsMax = target * (lod == 0 ? 4 : 3);
             int placed = 0;
             float invX = n / spanX, invZ = n / spanZ;
@@ -1977,12 +2023,12 @@ namespace KareraSpec
             // reeds / grasstuft / stone / mushroom / log / root species.
             if (lod == 0 && underMul > 0.01f)
             {
-                int uTarget = Mathf.Clamp(Mathf.RoundToInt(34f * underMul), 0, 72);
+                int uTarget = Mathf.Clamp(Mathf.RoundToInt(58f * underMul), 0, 100);
                 uint us = FmHash((uint)(d.id * 2246822519u + 0x85ebca6bu));
                 if (us == 0u) us = 1u;
                 float UNext() { us ^= us << 13; us ^= us >> 17; us ^= us << 5; return (us & 0xffffffu) / 16777216f; }
                 int uPlaced = 0;
-                for (int att = 0; att < uTarget * 3 && uPlaced < uTarget && v.Count < 110000; att++)
+                for (int att = 0; att < uTarget * 3 && uPlaced < uTarget && v.Count < 150000; att++)
                 {
                     float x = x0 + UNext() * spanX;
                     float z = z0 + UNext() * spanZ;

@@ -27,11 +27,13 @@ namespace KareraSpec
         {
             switch (t)
             {
-                case SurfaceType.WetAsphalt: return new SurfaceDef { Type = t, DisplayName = "Wet asphalt", GripMult = 0.68f, RollingDragCoeff = 0.016f };
-                case SurfaceType.Gravel: return new SurfaceDef { Type = t, DisplayName = "Gravel", GripMult = 0.70f, RollingDragCoeff = 0.028f };
-                case SurfaceType.Dirt: return new SurfaceDef { Type = t, DisplayName = "Dirt", GripMult = 0.75f, RollingDragCoeff = 0.040f };
-                case SurfaceType.Grass: return new SurfaceDef { Type = t, DisplayName = "Grass", GripMult = 0.52f, RollingDragCoeff = 0.050f };
-                case SurfaceType.Mud: return new SurfaceDef { Type = t, DisplayName = "Mud", GripMult = 0.40f, RollingDragCoeff = 0.090f };
+                // Easier-driving pass: off-tarmac surfaces are less punishing
+                // so missing a bend or clipping a shoulder is recoverable.
+                case SurfaceType.WetAsphalt: return new SurfaceDef { Type = t, DisplayName = "Wet asphalt", GripMult = 0.74f, RollingDragCoeff = 0.015f };
+                case SurfaceType.Gravel: return new SurfaceDef { Type = t, DisplayName = "Gravel", GripMult = 0.78f, RollingDragCoeff = 0.024f };
+                case SurfaceType.Dirt: return new SurfaceDef { Type = t, DisplayName = "Dirt", GripMult = 0.82f, RollingDragCoeff = 0.030f };
+                case SurfaceType.Grass: return new SurfaceDef { Type = t, DisplayName = "Grass", GripMult = 0.66f, RollingDragCoeff = 0.038f };
+                case SurfaceType.Mud: return new SurfaceDef { Type = t, DisplayName = "Mud", GripMult = 0.54f, RollingDragCoeff = 0.060f };
                 default: return new SurfaceDef { Type = SurfaceType.DryAsphalt, DisplayName = "Dry asphalt", GripMult = 1.0f, RollingDragCoeff = 0.013f };
             }
         }

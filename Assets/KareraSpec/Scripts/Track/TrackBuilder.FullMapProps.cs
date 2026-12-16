@@ -337,7 +337,37 @@ namespace KareraSpec
                 return Mathf.Acos(Mathf.Clamp(dot, -1f, 1f)) * Mathf.Rad2Deg;
             }
 
-            bool TryAnchor(FmChain ch, int kind, float s, float offset, float slopeMin, float bldRad, float juncRad, bool waterCheck, bool roadCheck, int yawMode, float minDrop)
+            // Hazard classifier for railings: only real high edges (road edge
+            // dropping away sharply), the outside of sharp bends with a drop,
+            // and steep drops next to water get a barrier.
+            byte RailRiskAt(FmChain ch, float s, out float dropMax)
+            {
+                SampleAt(ch, s, out float ex, out float ey, out float ez,
+                    out float nx, out float nz, out float dx, out float dz);
+                float edgeY = Mathf.Max(ey, FmHeightAt(ex, ez) + 0.05f);
+                float d4 = edgeY - FmHeightAt(ex + nx * 4f, ez + nz * 4f);
+                float d8 = edgeY - FmHeightAt(ex + nx * 8f, ez + nz * 8f);
+                float d14 = edgeY - FmHeightAt(ex + nx * 14f, ez + nz * 14f);
+                float d24 = edgeY - FmHeightAt(ex + nx * 24f, ez + nz * 24f);
+                dropMax = Mathf.Max(Mathf.Max(d4, d8), Mathf.Max(d14, d24));
+                byte fl = 0;
+                // High / steep edge: a car leaving the shoulder would fall.
+                // Deliberately strict: only genuine drops (>=3-5 m) qualify.
+                if (d4 >= 3.2f || d8 >= 4.0f || d14 >= 6.2f || d24 >= 10.5f) fl |= 1;
+                // Dangerous bend outside (only the outer side of the curve).
+                bool bendOut = false;
+                for (int pi = 0; pi < ch.pts.Count; pi++)
+                {
+                    var pp = ch.pts[pi];
+                    if (pp.bendOut && Mathf.Abs(pp.s - s) <= 18f) { bendOut = true; break; }
+                }
+                if (bendOut && HeadingChangeAt(ch, s) >= 26f && (d8 >= 2.2f || d4 >= 2.0f)) fl |= 2;
+                // Water / levee edge dropping away below the shoulder.
+                if (Near(waterHash, 20f, ex + nx * 7f, ez + nz * 7f, 12f) && (d8 >= 1.6f || d4 >= 1.4f)) fl |= 4;
+                return fl;
+            }
+
+            bool TryAnchor(FmChain ch, int kind, float s, float offset, float slopeMin, float bldRad, float juncRad, bool waterCheck, bool roadCheck, int yawMode, float minDrop, float railLen = 0f, int railVariant = 0)
             {
                 SampleAt(ch, s, out float ex, out float ey, out float ez, out float nx, out float nz, out float dx, out float dz);
                 float ax = ex + nx * offset, az = ez + nz * offset;
@@ -361,17 +391,12 @@ namespace KareraSpec
                 {
                     float terr6 = FmHeightAt(ex + nx * 6f, ez + nz * 6f);
                     float drop = edgeLiftY - terr6;
-                    if (kind == 4)
-                    {
-                        float head = HeadingChangeAt(ch, s);
-                        if (!(drop >= 2.2f || (drop >= 1.2f && head >= 28f))) return false;
-                    }
-                    else if (kind == 3)
+                    if (kind == 3)
                     {
                         float head = HeadingChangeAt(ch, s);
                         if (!(drop >= 1.2f || (drop >= 0.5f && head >= 20f))) return false;
                     }
-                    else if (drop < minDrop) return false;
+                    else if (kind != 4 && drop < minDrop) return false;
                 }
                 if (kind == 7 && CountNear(bldHash, 20f, ax, az, 25f) < 3) return false;
                 int capIdx = cellId * 8 + kind;
@@ -391,10 +416,79 @@ namespace KareraSpec
                     x = ax, z = az, edgeX = ex, edgeZ = ez, edgeY = ey,
                     footY = footY, run = run, offset = offset,
                     nx = nx, nz = nz, yawDeg = yawDeg, dirX = dx, dirZ = dz,
-                    sAlong = s, kind = kind, chainId = ch.id, seed = seed, town = town || village
+                    sAlong = s, kind = kind, chainId = ch.id, seed = seed, town = town || village,
+                    railLen = railLen, railVariant = railVariant
                 });
                 totalByKind[kind]++;
                 return true;
+            }
+
+            // ---- railings: contiguous barrier runs on dangerous/high edges ----
+            // Scan each road-edge chain every 2.4 m, classify real hazards
+            // (high drop, bend outside, water edge), close short gaps, drop
+            // stubs, and place continuous imported-barrier segments only there.
+            int railSpans = 0;
+            const float railStep = 2.4f;
+            foreach (var rch in _fmChains)
+            {
+                if (rch.pts.Count < 2 || rch.length < 8f) continue;
+                int ns = Mathf.Max(1, Mathf.FloorToInt(rch.length / railStep) + 1);
+                var rflags = new byte[ns];
+                var rdrops = new float[ns];
+                for (int k = 0; k < ns; k++)
+                {
+                    float s = Mathf.Min(k * railStep, rch.length);
+                    rflags[k] = RailRiskAt(rch, s, out rdrops[k]);
+                }
+                // Close gaps up to 3 stations (~7 m) between hazardous stretches.
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    for (int k = 1; k < ns - 1; k++)
+                    {
+                        if (rflags[k] != 0) continue;
+                        bool l = false, r = false;
+                        for (int j = 1; j <= 3; j++) if (k - j >= 0 && rflags[k - j] != 0) { l = true; break; }
+                        for (int j = 1; j <= 3; j++) if (k + j < ns && rflags[k + j] != 0) { r = true; break; }
+                        if (l && r)
+                        {
+                            rflags[k] = 1;
+                            rdrops[k] = Mathf.Max(rdrops[Mathf.Max(0, k - 1)], rdrops[Mathf.Min(ns - 1, k + 1)]);
+                        }
+                    }
+                }
+                int k0 = 0;
+                while (k0 < ns)
+                {
+                    if (rflags[k0] == 0) { k0++; continue; }
+                    int s0 = k0;
+                    while (k0 + 1 < ns && rflags[k0 + 1] != 0) k0++;
+                    int s1 = k0;
+                    int cnt = s1 - s0 + 1;
+                    float maxDrop = 0f;
+                    for (int q = s0; q <= s1; q++) maxDrop = Mathf.Max(maxDrop, rdrops[q]);
+                    // Skip short stubs unless the edge is extremely high.
+                    bool keep = cnt >= 5 || (maxDrop >= 8f && cnt >= 3);
+                    if (keep)
+                    {
+                        railSpans++;
+                        for (int q = s0; q <= s1; q++)
+                        {
+                            float s = Mathf.Min(q * railStep, rch.length);
+                            if (s < 0.6f || s > rch.length - 0.6f) continue;
+                            SampleAt(rch, s, out float rx, out float ry, out float rz,
+                                out float rnx, out float rnz, out float rdx, out float rdz);
+                            bool leftSide = (rdx * rnz - rdz * rnx) > 0f;
+                            bool heavy = rdrops[q] >= 6.5f || (rflags[q] & 4) != 0;
+                            bool warn = q <= s0 + 1 || q >= s1 - 1 || (rflags[q] & 2) != 0 || (rflags[q] & 4) != 0;
+                            // 0 Long_Metal, 1/2 Long yellow L/R, 3 Double_Metal, 4/5 Double yellow L/R
+                            int rv = warn
+                                ? (heavy ? (leftSide ? 4 : 5) : (leftSide ? 1 : 2))
+                                : (heavy ? 3 : 0);
+                            TryAnchor(rch, 4, s, 0.72f, 0.15f, 0.8f, 5f, false, true, 1, -999f, railStep, rv);
+                        }
+                    }
+                    k0++;
+                }
             }
 
             foreach (var ch in _fmChains)
@@ -415,8 +509,6 @@ namespace KareraSpec
                 if (poleChain) { float s = Next01() * 42f; while (s < ch.length) { TryAnchor(ch, 1, s, 2.0f, 0.78f, 2.5f, 8f, true, true, 1, -999f); s += 38f + Next01() * 10f; } }
                 // delineators (rural drop/bend)
                 { float s = Next01() * 25f; while (s < ch.length) { TryAnchor(ch, 3, s, 0.8f, 0.50f, 1.5f, 8f, false, true, 0, 0f); s += 25f; } }
-                // guardrail posts (6 m stations, drop/bend gated inside)
-                { float s = Next01() * 6f; while (s < ch.length) { TryAnchor(ch, 4, s, 0.55f, 0.35f, 0f, 4f, false, true, 1, 0f); s += 6f; } }
                 // warning signs at bend-outside apexes
                 {
                     float lastSign = -999f;
@@ -437,7 +529,7 @@ namespace KareraSpec
                 { float s = Next01() * 500f; while (s < ch.length) { if (Next01() > 0.35f) TryAnchor(ch, 7, s, 2.8f, 0.78f, 2.0f, 10f, true, true, 0, -999f); s += 500f + Next01() * 400f; } }
             }
             sw.Stop();
-            UnityEngine.Debug.Log($"TrackBuilder: fullmap roadside anchors built in {sw.ElapsedMilliseconds} ms chains={_fmChains.Count} junctions={_fmJunctions.Count} lights={totalByKind[0]} poles={totalByKind[1]} signs={totalByKind[2]} delineators={totalByKind[3]} guardPosts={totalByKind[4]} trees={totalByKind[5]} cars={totalByKind[6]} sheds={totalByKind[7]}");
+            UnityEngine.Debug.Log($"TrackBuilder: fullmap roadside anchors built in {sw.ElapsedMilliseconds} ms chains={_fmChains.Count} junctions={_fmJunctions.Count} lights={totalByKind[0]} poles={totalByKind[1]} signs={totalByKind[2]} delineators={totalByKind[3]} railSegs={totalByKind[4]} railSpans={railSpans} railM={totalByKind[4] * railStep:0} trees={totalByKind[5]} cars={totalByKind[6]} sheds={totalByKind[7]}");
             _fmChains.Clear();
             _fmJunctions.Clear();
         }
@@ -774,22 +866,40 @@ namespace KareraSpec
                             new Vector3(fx, 0f, fz), cRed);
                         break;
                     }
-                    case 4: // guardrail post (+ beams to previous post on same chain)
+                    case 4: // railing segment / barrier
                     {
-                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY - 0.6f, a.z), new Vector3(0.15f, 3.2f, 0.15f), qYaw, cRailPost); // spans surfY-2.2 .. +1.0
+                        lenM = a.railLen;
+                        if (lod == 0 && a.railLen > 0.01f && _fmDressReady && RailingBarrierFactory.Ensure())
+                        {
+                            // Near LOD0: imported FBX barrier meshes are merged
+                            // into this cell's textured dressing batch; the
+                            // collision wall is built separately below.
+                            // Barriers sit at the lifted road-edge height; a
+                            // short concrete footing fills any embankment gap
+                            // down to the drawn terrain/skirt so they never float.
+                            float plinthTop = edgeLiftY - 0.04f;
+                            float plinthBot = Mathf.Min(terrY, surfY) - 0.45f;
+                            if (plinthTop - plinthBot > 0.22f)
+                            {
+                                FmAddBox(ov, onrm, oc, ot,
+                                    new Vector3(a.x, (plinthTop + plinthBot) * 0.5f, a.z),
+                                    new Vector3(0.26f, plinthTop - plinthBot, 0.22f), qYaw,
+                                    FmCol(0.13f, 0.13f, 0.125f));
+                            }
+                            placeBaseY = Mathf.Min(edgeLiftY, terrY) - 0.55f;
+                            break;
+                        }
+                        // LOD1 (and LOD0 fallback): procedural post + beam.
+                        FmAddBox(ov, onrm, oc, ot, new Vector3(a.x, surfY - 0.6f, a.z), new Vector3(0.15f, 3.2f, 0.15f), qYaw, cRailPost);
                         Vector3 topPt = new Vector3(a.x, edgeLiftY + 0.55f, a.z);
                         if (prevRailTop.TryGetValue(a.chainId, out var prevTop) && prevRailS.TryGetValue(a.chainId, out float prs) && a.sAlong - prs <= 7.5f)
                         {
-                            float dy = (a.sAlong - prs);
-                            lenM = dy;
+                            if (lenM < 0.01f) lenM = a.sAlong - prs;
+                            FmAddBeam(ov, onrm, oc, ot, prevTop, topPt, 0.05f, 0.30f, cRail);
                             if (lod == 0)
                             {
                                 FmAddBeam(ov, onrm, oc, ot, prevTop + new Vector3(0f, -0.19f, 0f), topPt + new Vector3(0f, -0.19f, 0f), 0.05f, 0.30f, cRail);
                                 FmAddBeam(ov, onrm, oc, ot, prevTop + new Vector3(0f, 0.17f, 0f), topPt + new Vector3(0f, 0.17f, 0f), 0.05f, 0.30f, cRail);
-                            }
-                            else
-                            {
-                                FmAddBeam(ov, onrm, oc, ot, prevTop, topPt, 0.05f, 0.30f, cRail);
                             }
                         }
                         prevRailTop[a.chainId] = topPt;

@@ -475,10 +475,16 @@ namespace KareraSpec
             }
             Color32 dark = FmCol(0.045f, 0.048f, 0.052f);
             Color32 glass = FmCol(0.055f, 0.075f, 0.10f);
+            // Per-vertex colour buffer sized to the whole model: the FBX part
+            // ranges do not necessarily cover every vertex (unused/split verts),
+            // and adding colours only per part left Mesh.SetColors short and
+            // aborted the FmObj mesh upload for every prop-bearing cell.
+            var vc = new Color32[mdl.V.Length];
+            for (int i = 0; i < vc.Length; i++) vc[i] = paint;
             for (int pi = 0; pi < mdl.PartVertStart.Length; pi++)
             {
-                int vs0 = mdl.PartVertStart[pi], ve0 = mdl.PartVertEnd[pi];
-                int ts0 = mdl.PartStart[pi], te0 = mdl.PartEnd[pi];
+                int vs0 = Mathf.Clamp(mdl.PartVertStart[pi], 0, vc.Length);
+                int ve0 = Mathf.Clamp(mdl.PartVertEnd[pi], vs0, vc.Length);
                 if (mode == 0)
                 {
                     float pMin = 1e9f, pMax = -1e9f;
@@ -487,9 +493,9 @@ namespace KareraSpec
                     for (int i = vs0; i < ve0; i++)
                     {
                         float t = mdl.V[i].y / H;
-                        if (wheelPart || t < 0.22f) col.Add(dark);
-                        else if (t > 0.62f) col.Add(glass);
-                        else col.Add(paint);
+                        if (wheelPart || t < 0.22f) vc[i] = dark;
+                        else if (t > 0.62f) vc[i] = glass;
+                        else vc[i] = paint;
                     }
                 }
                 else if (mode == 1)
@@ -497,12 +503,12 @@ namespace KareraSpec
                     for (int i = vs0; i < ve0; i++)
                     {
                         float t = mdl.V[i].y / H;
-                        if (t < 0.36f) col.Add(FmCol(0.24f, 0.16f, 0.09f));
+                        if (t < 0.36f) vc[i] = FmCol(0.24f, 0.16f, 0.09f);
                         else
                         {
                             uint hu = FmHash((uint)(i * 2654435761u ^ (int)(mdl.V[i].x * 97f) ^ (int)(mdl.V[i].z * 57f)));
                             float k = 0.82f + 0.36f * ((hu & 0xff) / 255f);
-                            col.Add(FmCol(paint.r / 255f * k, paint.g / 255f * k, paint.b / 255f * k));
+                            vc[i] = FmCol(paint.r / 255f * k, paint.g / 255f * k, paint.b / 255f * k);
                         }
                     }
                 }
@@ -514,7 +520,7 @@ namespace KareraSpec
                         float k = 0.78f + 0.40f * ((hu & 0xff) / 255f);
                         float moss = ((hu >> 8) & 0xff) / 255f;
                         float r = Mathf.Lerp(0.27f, 0.16f, moss) * k, g = Mathf.Lerp(0.265f, 0.19f, moss) * k, b = Mathf.Lerp(0.25f, 0.13f, moss) * k;
-                        col.Add(FmCol(r, g, b));
+                        vc[i] = FmCol(r, g, b);
                     }
                 }
                 else if (mode == 3)
@@ -522,7 +528,7 @@ namespace KareraSpec
                     for (int i = vs0; i < ve0; i++)
                     {
                         int stripe = Mathf.FloorToInt((mdl.V[i].x / Mathf.Max(mdl.Size.x, 0.001f) + 0.5f) * 5f);
-                        col.Add((stripe & 1) == 0 ? paint : paint2);
+                        vc[i] = (stripe & 1) == 0 ? paint : paint2;
                     }
                 }
                 else if (mode == 6)
@@ -530,7 +536,7 @@ namespace KareraSpec
                     for (int i = vs0; i < ve0; i++)
                     {
                         float t = mdl.V[i].y / H;
-                        col.Add(t > 0.42f && t < 0.74f ? paint2 : paint);
+                        vc[i] = t > 0.42f && t < 0.74f ? paint2 : paint;
                     }
                 }
                 else if (mode == 4)
@@ -538,11 +544,11 @@ namespace KareraSpec
                     for (int i = vs0; i < ve0; i++)
                     {
                         float t = mdl.V[i].y / H;
-                        col.Add(t < 0.50f ? FmCol(0.36f, 0.38f, 0.40f) : paint);
+                        vc[i] = t < 0.50f ? FmCol(0.36f, 0.38f, 0.40f) : paint;
                     }
                 }
-                else col.Add(paint);
             }
+            for (int i = 0; i < vc.Length; i++) col.Add(vc[i]);
             for (int i = 0; i < ids.Length; i++) tris.Add(baseIdx + ids[i]);
         }
 
@@ -890,7 +896,7 @@ namespace KareraSpec
 
             // TreesPack gradient trees: LOD1 is a strict prefix of the LOD0 stream.
             {
-                int target = Mathf.Clamp(Mathf.RoundToInt((lod0 ? 6f : 2.5f) * th.trees), 0, lod0 ? 14 : 6);
+                int target = Mathf.Clamp(Mathf.RoundToInt((lod0 ? 9f : 3.5f) * th.trees), 0, lod0 ? 18 : 8);
                 var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x2f1b7a11u)));
                 int placed = 0;
                 for (int att = 0; att < target * 6 && placed < target; att++)
@@ -929,7 +935,7 @@ namespace KareraSpec
 
             // Flower bushes (red/white) at LOD0, sparse prefix at LOD1.
             {
-                int target = Mathf.Clamp(Mathf.RoundToInt((lod0 ? 5f : 2f) * th.flowers), 0, lod0 ? 10 : 4);
+                int target = Mathf.Clamp(Mathf.RoundToInt((lod0 ? 8f : 3f) * th.flowers), 0, lod0 ? 15 : 6);
                 var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x51a8e3d7u)));
                 int placed = 0;
                 for (int att = 0; att < target * 6 && placed < target; att++)
@@ -950,7 +956,7 @@ namespace KareraSpec
             // GrassPack tufts (Lite wind): LOD1 strict prefix of LOD0.
             if (_fmmGrass != null && _fmmGrass.Length > 0)
             {
-                int target = Mathf.Clamp(Mathf.RoundToInt((lod0 ? 70f : 16f) * th.grass), 0, lod0 ? 110 : 26);
+                int target = Mathf.Clamp(Mathf.RoundToInt((lod0 ? 105f : 24f) * th.grass), 0, lod0 ? 160 : 36);
                 var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x7a3f11c5u)));
                 int placed = 0;
                 for (int att = 0; att < target * 4 && placed < target; att++)
@@ -979,7 +985,7 @@ namespace KareraSpec
                 // Mango trees (URP Lit alpha-cutout leaves + bark)
                 if (_fmmMangos != null && th.palms > 0f)
                 {
-                    int target = Mathf.Clamp(Mathf.RoundToInt(4f * th.palms), 0, 6);
+                    int target = Mathf.Clamp(Mathf.RoundToInt(5f * th.palms), 0, 8);
                     var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x3c6ef372u)));
                     int placed = 0;
                     for (int att = 0; att < target * 7 && placed < target; att++)
@@ -1001,7 +1007,7 @@ namespace KareraSpec
                 // Banana plants (URP Lit alpha-cutout)
                 if (_fmmBanana != null && th.palms > 0f)
                 {
-                    int target = Mathf.Clamp(Mathf.RoundToInt(3f * th.palms), 0, 5);
+                    int target = Mathf.Clamp(Mathf.RoundToInt(4f * th.palms), 0, 6);
                     var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x1b873593u)));
                     int placed = 0;
                     for (int att = 0; att < target * 7 && placed < target; att++)
@@ -1020,7 +1026,7 @@ namespace KareraSpec
                 if (_fmmPalm != null && th.palms > 0.35f && v.Count < 55000 && tris.Count < 150000)
                 {
                     uint hh = FmHash((uint)(d.id * 40503u + 0x70c0a7u));
-                    float pr = th.palms * 0.10f;
+                    float pr = th.palms * 0.13f;
                     if ((hh & 0xffff) / 65535f < pr)
                     {
                         var rng = new FmRng(hh | 1u);
@@ -1083,7 +1089,7 @@ namespace KareraSpec
                 // Stylized + rock-pack scatter
                 if (_fmmRocks != null && _fmmRocks.Length > 0 && th.rocks > 0f)
                 {
-                    int target = Mathf.Clamp(Mathf.RoundToInt(6f * th.rocks), 0, 10);
+                    int target = Mathf.Clamp(Mathf.RoundToInt(8f * th.rocks), 0, 12);
                     var rng = new FmRng(FmHash((uint)(d.id * 2654435761u + 0x1f83d9abu)));
                     int placed = 0;
                     for (int att = 0; att < target * 6 && placed < target; att++)
@@ -1102,6 +1108,76 @@ namespace KareraSpec
                             new Vector3(sc, sy, sc), 2, FmWhite(), FmWhite(), v, nrm, col, tris);
                         placed++;
                     }
+                }
+            }
+
+            // ---- 4. railing barriers (imported railings-fbx pack, LOD0) ----
+            // Placed only on hazardous/high road edges by BuildFmRoadAnchors
+            // (kind 4 anchors). Merged into this cell's textured batch so the
+            // grey metal and yellow warning textures render with one mesh GO.
+            if (lod0 && d.anchors != null && d.anchors.Count > 0 && RailingBarrierFactory.Ensure())
+            {
+                float RailEdgeY(FmAnchor a)
+                {
+                    Vector3 edgePt = new Vector3(a.edgeX, a.edgeY, a.edgeZ);
+                    return FmRoadLiftY(edgePt, gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                }
+                var railColV = new List<Vector3>();
+                var railColT = new List<int>();
+                var railDummyN = new List<Vector3>();
+                var railDummyC = new List<Color32>();
+                int prevChain = int.MinValue;
+                float prevS = -999f, prevY = 0f;
+                Vector3 prevP = Vector3.zero;
+                foreach (var a in d.anchors)
+                {
+                    if (a.kind != 4 || a.railLen <= 0.01f) continue;
+                    var rv = RailingBarrierFactory.Get(a.railVariant);
+                    if (rv == null || rv.Variant == null || rv.Variant.Parts == null) continue;
+                    float surfY = RailEdgeY(a);
+                    // GuardRail collision wall along the same chain: catches a
+                    // car that leaves the carriageway at these high/dangerous edges.
+                    if (prevChain == a.chainId && a.sAlong > prevS && a.sAlong - prevS <= 3.4f)
+                    {
+                        Vector3 a0 = prevP, a1 = new Vector3(a.x, surfY, a.z);
+                        Vector3 mid = (a0 + a1) * 0.5f;
+                        float sdx = a1.x - a0.x, sdz = a1.z - a0.z;
+                        float sdl = Mathf.Sqrt(sdx * sdx + sdz * sdz);
+                        if (sdl > 0.05f)
+                        {
+                            float cy = (prevY + surfY) * 0.5f + 0.28f;
+                            var qSeg = Quaternion.Euler(0f, Mathf.Atan2(sdx, sdz) * Mathf.Rad2Deg, 0f);
+                            FmAddBox(railColV, railDummyN, railDummyC, railColT,
+                                new Vector3(mid.x, cy, mid.z), new Vector3(0.24f, 1.34f, sdl + 0.06f), qSeg,
+                                new Color32(255, 255, 255, 255));
+                        }
+                    }
+                    prevChain = a.chainId; prevS = a.sAlong; prevY = surfY; prevP = new Vector3(a.x, surfY, a.z);
+                    float tx = a.dirX, tz = a.dirZ;
+                    float tl = Mathf.Sqrt(tx * tx + tz * tz);
+                    if (tl < 1e-4f) { tx = 1f; tz = 0f; } else { tx /= tl; tz /= tl; }
+                    // FBX barrier long axis is local +X; rotate it along the
+                    // chain tangent and stretch X to fill the 2.4 m station.
+                    float yaw = Mathf.Atan2(-tz, tx) * Mathf.Rad2Deg;
+                    float xscale = (a.railLen * 1.04f) / rv.Length;
+                    const float vy = 2.10f;
+                    Vector3 pos = new Vector3(a.x, surfY - 0.05f, a.z);
+                    var mtx = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f), new Vector3(xscale, vy, vy));
+                    for (int pi = 0; pi < rv.Variant.Parts.Length; pi++)
+                    {
+                        var part = rv.Variant.Parts[pi];
+                        if (part == null || part.Mesh == null) continue;
+                        FmTexAddMesh(batch, part.Mesh, mtx, part.Materials, texTint, false);
+                    }
+                }
+                if (railColV.Count >= 3)
+                {
+                    var rcm = new Mesh { name = $"FmRailCol_{d.ci}_{d.cz}" };
+                    rcm.indexFormat = railColV.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+                    rcm.SetVertices(railColV);
+                    rcm.SetTriangles(railColT, 0);
+                    rcm.RecalculateBounds();
+                    cell.railColMesh = rcm;
                 }
             }
 
