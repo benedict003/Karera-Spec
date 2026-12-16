@@ -63,13 +63,19 @@ namespace KareraSpec
             public float x0, z0, x1, z1;
             public readonly List<float> roadTop = new List<float>();
             public readonly List<float> roadSkirt = new List<float>();
+            // Decimated road/skirt soups for far LODs (BuildFmRoadLods):
+            // LOD1 ~1/4 density, LOD2/3 ~1/12. LOD0 always uses roadTop.
+            public readonly List<float> roadL1 = new List<float>();
+            public readonly List<float> roadL2 = new List<float>();
+            public readonly List<float> skirtL1 = new List<float>();
+            public readonly List<float> skirtL2 = new List<float>();
             public readonly List<float> water = new List<float>();
             public readonly List<float> parks = new List<float>();
             public readonly List<float> trails = new List<float>();
             public readonly List<FmBuilding> buildings = new List<FmBuilding>();
             // Bench-conformed terrain node heights per LOD (computed once at
             // load by ConformFullMapCellsToRoads): nodes near roads pulled
-            // toward roadY-0.30 so the drawn terrain meets the road instead
+            // toward roadY-0.08 so the drawn terrain meets the road instead
             // of falling away under it at coarse LOD spacings.
             public float[] lod0H, lod1H, lod2H, lod3H;
             // Roadside anchors precomputed at load (BuildFmRoadEdges):
@@ -406,10 +412,110 @@ namespace KareraSpec
                         }
                     }
                 }
-                if (_fmTiles != null && _fmCellData != null) { ConformFullMapCellsToRoads(); BuildFmRoadAnchors(); }
+                if (_fmTiles != null && _fmCellData != null) { BuildFmRoadLods(); ConformFullMapCellsToRoads(); BuildFmRoadAnchors(); }
                 _fmDataLoaded = true;
             }
             _fmCells = new FmCell[FM_COLS * FM_ROWS];
+        }
+
+        // Far-LOD road variants, precomputed once at load: global vertex
+        // clustering of the (subdivided) roadTop soup. Vertices quantize to
+        // a world XZ grid (16 m for LOD1, 36 m for LOD2/3) and collapse to
+        // the cluster's average position; degenerate triangles drop out.
+        // One global representative table per grid size means neighbouring
+        // cells snap shared border vertices identically (no seam cracks),
+        // and LOD0 keeps the full high-poly surface around the player.
+        void BuildFmRoadLods()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            BuildFmLodVariant(16f, true);
+            BuildFmLodVariant(36f, false);
+            long t0 = 0, t1 = 0, t2 = 0;
+            foreach (var d in _fmCellData) { if (d == null) continue; t0 += d.roadTop.Count / 9; t1 += d.roadL1.Count / 9; t2 += d.roadL2.Count / 9; }
+            UnityEngine.Debug.Log($"TrackBuilder: fullmap road LOD variants built in {sw.ElapsedMilliseconds} ms roadTris L0={t0} L1={t1} L2={t2}");
+        }
+
+        void BuildFmLodVariant(float grid, bool l1)
+        {
+            static long ClusterKey(float x, float z, float g)
+            {
+                long gx = (long)Mathf.FloorToInt(x / g) + 10000L;
+                long gz = (long)Mathf.FloorToInt(z / g) + 10000L;
+                return (gx << 32) | (uint)gz;
+            }
+            // Global representatives from roadTop verts only (skirt tops are
+            // the same positions, so they share representatives exactly;
+            // skirt outer verts not in the table keep their own position).
+            var idByKey = new Dictionary<long, int>();
+            var sums = new List<float>(); // x,y,z sums per cluster
+            var cnts = new List<int>();
+            foreach (var d in _fmCellData)
+            {
+                if (d == null) continue;
+                var src = d.roadTop;
+                for (int i = 0; i + 2 < src.Count; i += 3)
+                {
+                    long k = ClusterKey(src[i], src[i + 2], grid);
+                    if (!idByKey.TryGetValue(k, out int id))
+                    {
+                        id = cnts.Count; idByKey[k] = id; cnts.Add(0); sums.Add(0f); sums.Add(0f); sums.Add(0f);
+                    }
+                    cnts[id]++; sums[id * 3] += src[i]; sums[id * 3 + 1] += src[i + 1]; sums[id * 3 + 2] += src[i + 2];
+                }
+            }
+            var reps = new float[cnts.Count * 3];
+            for (int i = 0; i < cnts.Count; i++)
+            {
+                float inv = 1f / Mathf.Max(cnts[i], 1);
+                reps[i * 3] = sums[i * 3] * inv; reps[i * 3 + 1] = sums[i * 3 + 1] * inv; reps[i * 3 + 2] = sums[i * 3 + 2] * inv;
+            }
+            foreach (var d in _fmCellData)
+            {
+                if (d == null) continue;
+                DecimateFmSoup(d.roadTop, l1 ? d.roadL1 : d.roadL2, idByKey, reps, grid);
+                DecimateFmSoup(d.roadSkirt, l1 ? d.skirtL1 : d.skirtL2, idByKey, reps, grid);
+            }
+        }
+
+        static void DecimateFmSoup(List<float> src, List<float> dst, Dictionary<long, int> idByKey, float[] reps, float grid)
+        {
+            // Local fallback reps for verts absent from the road table
+            // (skirt outer feet): keyed by quantized XZ, position = the
+            // vert itself (identical across cells for spill duplicates).
+            var localId = new Dictionary<long, int>();
+            var localPos = new List<float>();
+            int IdOf(float x, float y, float z, out float rx, out float ry, out float rz)
+            {
+                long gx = (long)Mathf.FloorToInt(x / grid) + 10000L;
+                long gz = (long)Mathf.FloorToInt(z / grid) + 10000L;
+                long k = (gx << 32) | (uint)gz;
+                if (idByKey.TryGetValue(k, out int id))
+                {
+                    rx = reps[id * 3]; ry = reps[id * 3 + 1]; rz = reps[id * 3 + 2];
+                    return id;
+                }
+                if (!localId.TryGetValue(k, out int lid))
+                {
+                    lid = localPos.Count / 3; localId[k] = lid;
+                    localPos.Add(x); localPos.Add(y); localPos.Add(z);
+                }
+                rx = localPos[lid * 3]; ry = localPos[lid * 3 + 1]; rz = localPos[lid * 3 + 2];
+                return 10000000 + lid;
+            }
+            for (int i = 0; i + 8 < src.Count; i += 9)
+            {
+                int a = IdOf(src[i], src[i + 1], src[i + 2], out float ax, out float ay, out float az);
+                int b = IdOf(src[i + 3], src[i + 4], src[i + 5], out float bx, out float by, out float bz);
+                int c = IdOf(src[i + 6], src[i + 7], src[i + 8], out float cx, out float cy, out float cz);
+                if (a == b || b == c || a == c) continue;
+                float e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+                float e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+                float nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+                if (nx * nx + ny * ny + nz * nz < 1.0f) continue; // degenerate sliver
+                dst.Add(ax); dst.Add(ay); dst.Add(az);
+                dst.Add(bx); dst.Add(by); dst.Add(bz);
+                dst.Add(cx); dst.Add(cy); dst.Add(cz);
+            }
         }
 
         // Bench-conform terrain nodes toward the road network, once at load.
@@ -1154,8 +1260,13 @@ namespace KareraSpec
             var objT = new List<int>();
             if (lod <= 1)
             {
-                AddFmOverlay(d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, roadColV, roadColT, lod == 0);
-                AddFmOverlay(d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                // Player-view LODs: LOD0 full high-poly roads, LOD1 the
+                // 16 m-cluster decimated variant (fallback to full soup for
+                // cells whose slice decimates to nothing).
+                var roadSrc = lod == 0 ? d.roadTop : (d.roadL1.Count > 0 ? d.roadL1 : d.roadTop);
+                var skirtSrc = lod == 0 ? d.roadSkirt : (d.skirtL1.Count > 0 ? d.skirtL1 : d.roadSkirt);
+                AddFmOverlay(roadSrc, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, roadColV, roadColT, lod == 0);
+                AddFmOverlay(skirtSrc, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.parks, 2, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.trails, 3, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
@@ -1170,14 +1281,21 @@ namespace KareraSpec
                 // visible out to 2.8 km so nothing pops out inside the fog.
                 // Skirts included: without them LOD2 roads floated as bare
                 // ribbons above the coarse grid on hillsides.
-                AddFmOverlay(d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
                 AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, false);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, null, null, 2);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, 2);
             }
-            // LOD3 (> 2.8 km): terrain-only horizon silhouette.
+            // LOD3 (> 2.8 km): terrain silhouette + low-poly road ribbon
+            // (36 m-cluster variant) so far roads fade into the fog instead
+            // of popping out at 2.8 km. No colliders/props at this range.
+            else
+            {
+                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+            }
 
             // ---- upload combined visual mesh ----
             var mesh = new Mesh { name = $"FmCell_{d.ci}_{d.cz}_L{lod}" };
