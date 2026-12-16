@@ -142,9 +142,13 @@ namespace KareraSpec.Editor
                 float rotDelta = Quaternion.Angle(r1, camGo.transform.rotation);
                 Vector3 expected = targetGo.transform.position + new Vector3(0f, cam.orbitHeight, cam.orbitRadius);
                 float posErr = Vector3.Distance(camGo.transform.position, expected);
+                // Image-2 hero framing: close, low front three-quarter shot.
+                bool framingOk = cam.orbitRadius >= 4.8f && cam.orbitRadius <= 6.4f
+                                 && cam.orbitHeight >= 1.2f && cam.orbitHeight <= 1.8f;
 
-                bool ok = posDelta < 1e-5f && rotDelta < 0.001f && posErr < 1e-4f;
-                Check("D.menu_static", ok, $"posDelta={N(posDelta)} rotDelta={N(rotDelta)} posErr={N(posErr)}");
+                bool ok = posDelta < 1e-5f && rotDelta < 0.001f && posErr < 1e-4f && framingOk;
+                Check("D.menu_static", ok,
+                    $"posDelta={N(posDelta)} rotDelta={N(rotDelta)} posErr={N(posErr)} radius={N(cam.orbitRadius)} height={N(cam.orbitHeight)}");
             }
             finally { Object.DestroyImmediate(targetGo); Object.DestroyImmediate(camGo); }
         }

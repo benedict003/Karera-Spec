@@ -269,8 +269,8 @@ MonoBehaviour:
   positionDamp: 6
   lookDamp: 10
   mode: 0
-  orbitRadius: 8
-  orbitHeight: 1.7
+  orbitRadius: 5.6
+  orbitHeight: 1.45
   orbitSpeedDeg: 10
 --- !u!81 &117886224
 AudioListener:

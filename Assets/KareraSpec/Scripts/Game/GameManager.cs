@@ -227,56 +227,258 @@ namespace KareraSpec
             if (_cam != null) _cam.backgroundColor = skyColor;
         }
 
+        // Camera-parented sky dome shared by race and menu (URP 17.x does not
+        // reliably draw custom skybox passes from RenderSettings.skybox).
+        void ApplySkyDomeMaterial(Material skyMat)
+        {
+            if (skyMat == null) return;
+            RenderSettings.skybox = skyMat;
+            if (_skyDome == null)
+            {
+                _skyDome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                _skyDome.name = "SkyDome";
+                var scol = _skyDome.GetComponent<Collider>();
+                if (scol != null) Destroy(scol);
+                var srend = _skyDome.GetComponent<MeshRenderer>();
+                srend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                srend.receiveShadows = false;
+                srend.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                srend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                if (_skyDome.GetComponent<SkyDomeAligner>() == null) _skyDome.AddComponent<SkyDomeAligner>();
+            }
+            _skyDome.GetComponent<MeshRenderer>().sharedMaterial = skyMat;
+            var camNow = _cam != null ? _cam : Camera.main;
+            if (camNow != null)
+            {
+                _skyDome.transform.SetParent(camNow.transform, false);
+                _skyDome.transform.localPosition = Vector3.zero;
+                _skyDome.transform.localRotation = Quaternion.identity;
+                _skyDome.transform.localScale = Vector3.one * 400f;
+                _skyDome.SetActive(true);
+            }
+        }
+
+        // Bright tropical daylight sky + gentle distance haze for the lobby
+        // diorama (menu/garage), mirroring the reference's blue sky/clouds.
+        void ConfigureMenuAtmosphere()
+        {
+            SetSky(new Color(0.12f, 0.38f, 0.72f));
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = new Color(0.61f, 0.82f, 0.95f);
+            RenderSettings.fogStartDistance = 22f;
+            RenderSettings.fogEndDistance = 150f;
+
+            var skyShader = Shader.Find("Karera/SkyClouds");
+            if (skyShader == null) return;
+            if (_skyMat == null) _skyMat = new Material(skyShader);
+            var skyMat = _skyMat;
+            skyMat.SetColor("_Zenith", new Color(0.07f, 0.34f, 0.78f));
+            skyMat.SetColor("_Horizon", new Color(0.58f, 0.82f, 0.96f));
+            var sun = _sunLight != null ? _sunLight : FindAnyObjectByType<Light>();
+            Vector3 sunDir = sun != null && sun.type == LightType.Directional
+                ? -sun.transform.forward
+                : new Vector3(0.4f, 0.6f, 0.3f);
+            skyMat.SetVector("_SunDir", sunDir.normalized);
+            skyMat.SetFloat("_Coverage", 0.44f);
+            skyMat.SetFloat("_CloudScale", 0.80f);
+            skyMat.SetColor("_HazeColor", new Color(0.68f, 0.86f, 0.96f));
+            skyMat.SetFloat("_HazeStrength", 0.32f);
+            ApplySkyDomeMaterial(skyMat);
+        }
+
         void BuildPodium()
         {
             _podiumGroup = new GameObject("Podium");
-            var groundMat = MatUtil.Create(new Color(0.16f, 0.17f, 0.16f));
-            var platMat = MatUtil.Create(new Color(0.23f, 0.24f, 0.27f), 0.1f, 0.4f);
-            var trimMat = MatUtil.Create(new Color(0.95f, 0.45f, 0.14f), 0.1f, 0.5f);
-            var poleMat = MatUtil.Create(new Color(0.3f, 0.31f, 0.34f), 0.6f, 0.4f);
-            var lampMat = MatUtil.Create(new Color(0.95f, 0.9f, 0.7f));
+            var root = _podiumGroup.transform;
 
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "PodiumGround";
-            ground.transform.SetParent(_podiumGroup.transform, false);
-            ground.transform.position = PodiumPos + new Vector3(0f, -0.02f, 0f);
-            ground.transform.localScale = new Vector3(22f, 1f, 22f);
-            ground.GetComponent<MeshRenderer>().sharedMaterial = groundMat;
+            // Tropical plaza diorama: checker-tile promenade, grass skirt,
+            // palms/bushes framing the car and hazy hills on the horizon.
+            // The UI lobby cards sit over the edges; the centre stays open.
+            var grass = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            grass.name = "IslandGrass";
+            Destroy(grass.GetComponent<Collider>());
+            grass.transform.SetParent(root, false);
+            grass.transform.position = PodiumPos + new Vector3(0f, 0.70f, 0f);
+            grass.transform.localScale = new Vector3(28f, 1f, 28f);
+            grass.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(new Color(0.17f, 0.32f, 0.15f), 0f, 0.08f);
 
-            var platform = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            platform.name = "Platform";
-            platform.transform.SetParent(_podiumGroup.transform, false);
-            platform.transform.position = PodiumPos + new Vector3(0f, 0.40f, 0f);
-            platform.transform.localScale = new Vector3(17f, 0.40f, 17f);
-            platform.GetComponent<MeshRenderer>().sharedMaterial = platMat;
+            var planter = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            planter.name = "PlazaPlanter";
+            Destroy(planter.GetComponent<Collider>());
+            planter.transform.SetParent(root, false);
+            planter.transform.position = PodiumPos + new Vector3(0f, 0.715f, 0f);
+            planter.transform.localScale = new Vector3(1.08f, 1f, 1.08f);
+            planter.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(new Color(0.16f, 0.13f, 0.09f), 0f, 0.05f);
 
-            // Orange trim band tucked just below the platform top (protrudes sideways,
-            // never coplanar with the top face -> no z-fighting wedges).
-            var trim = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            trim.name = "PlatformTrim";
-            trim.transform.SetParent(_podiumGroup.transform, false);
-            trim.transform.position = PodiumPos + new Vector3(0f, 0.72f, 0f);
-            trim.transform.localScale = new Vector3(17.35f, 0.06f, 17.35f);
-            trim.GetComponent<MeshRenderer>().sharedMaterial = trimMat;
+            var basePlane = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            basePlane.name = "PlazaGrout";
+            Destroy(basePlane.GetComponent<Collider>());
+            basePlane.transform.SetParent(root, false);
+            basePlane.transform.position = PodiumPos + new Vector3(0f, 0.785f, 0f);
+            basePlane.transform.localScale = new Vector3(0.94f, 1f, 0.94f);
+            basePlane.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(new Color(0.12f, 0.13f, 0.15f), 0f, 0.15f);
 
-            foreach (var (dx, dz) in new[] { (-9f, -9f), (9f, -9f), (-9f, 9f), (9f, 9f) })
+            const int tileN = 8;
+            const float tileSize = 1.1f;
+            const float tileGap = 0.05f;
+            float half = tileN * tileSize * 0.5f;
+            void AddTiles(string name, bool lightTiles, Material mat)
             {
-                var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                pole.name = "FloodPole";
-                pole.transform.SetParent(_podiumGroup.transform, false);
-                pole.transform.position = PodiumPos + new Vector3(dx, 3f, dz);
-                pole.transform.localScale = new Vector3(0.28f, 3f, 0.28f);
-                pole.GetComponent<MeshRenderer>().sharedMaterial = poleMat;
-                var head = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                head.name = "FloodHead";
-                head.transform.SetParent(_podiumGroup.transform, false);
-                head.transform.position = PodiumPos + new Vector3(dx, 6.1f, dz);
-                head.transform.localScale = new Vector3(1.4f, 0.5f, 0.5f);
-                head.transform.LookAt(PodiumPos + new Vector3(0f, 6.1f, 0f));
-                head.GetComponent<MeshRenderer>().sharedMaterial = lampMat;
-                var hc = head.GetComponent<Collider>(); if (hc != null) Destroy(hc);
-                var pc = pole.GetComponent<Collider>(); if (pc != null) Destroy(pc);
+                var verts = new List<Vector3>();
+                var norms = new List<Vector3>();
+                var uvs = new List<Vector2>();
+                var tris = new List<int>();
+                for (int ix = 0; ix < tileN; ix++)
+                {
+                    for (int iz = 0; iz < tileN; iz++)
+                    {
+                        if ((((ix + iz) & 1) == 0) != lightTiles) continue;
+                        float x0 = -half + ix * tileSize + tileGap * 0.5f;
+                        float x1 = x0 + tileSize - tileGap;
+                        float z0 = -half + iz * tileSize + tileGap * 0.5f;
+                        float z1 = z0 + tileSize - tileGap;
+                        int b = verts.Count;
+                        verts.Add(new Vector3(x0, 0f, z0)); verts.Add(new Vector3(x0, 0f, z1));
+                        verts.Add(new Vector3(x1, 0f, z1)); verts.Add(new Vector3(x1, 0f, z0));
+                        norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
+                        uvs.Add(new Vector2(0f, 0f)); uvs.Add(new Vector2(0f, 1f));
+                        uvs.Add(new Vector2(1f, 1f)); uvs.Add(new Vector2(1f, 0f));
+                        tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
+                        tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
+                    }
+                }
+                var mesh = new Mesh { name = name };
+                mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs);
+                mesh.SetTriangles(tris, 0); mesh.RecalculateBounds();
+                var go = new GameObject(name);
+                go.transform.SetParent(root, false);
+                go.transform.position = PodiumPos + new Vector3(0f, PodiumTopY, 0f);
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = true;
             }
+            AddTiles("PlazaLight", true, MatUtil.Create(new Color(0.74f, 0.70f, 0.62f), 0f, 0.18f));
+            AddTiles("PlazaDark", false, MatUtil.Create(new Color(0.33f, 0.35f, 0.40f), 0f, 0.18f));
+
+            // Misty distant hills to give the horizon depth behind the plaza.
+            void AddHill(string name, Vector3 offset, Vector3 scale, Color col)
+            {
+                var h = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                h.name = name;
+                Destroy(h.GetComponent<Collider>());
+                h.transform.SetParent(root, false);
+                h.transform.position = PodiumPos + offset;
+                h.transform.localScale = scale;
+                h.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(col, 0f, 0.05f);
+            }
+            AddHill("HillL", new Vector3(-46f, 5f, -128f), new Vector3(66f, 19f, 34f), new Color(0.42f, 0.58f, 0.58f));
+            AddHill("HillC", new Vector3(4f, 4f, -158f), new Vector3(82f, 22f, 36f), new Color(0.52f, 0.68f, 0.70f));
+            AddHill("HillR", new Vector3(50f, 5f, -122f), new Vector3(62f, 20f, 34f), new Color(0.40f, 0.56f, 0.54f));
+
+            // Palms frame the car from the sides/back, leaving open blue sky
+            // in the middle of the frame (reference composition).
+            var palm = TreePackFactory.GetPalm();
+            SpawnMenuVariant(palm, "PalmL1", root, PodiumPos + new Vector3(-5.6f, 0.70f, -8.8f), 25f, 0.60f, MenuFoliageMat());
+            SpawnMenuVariant(palm, "PalmR1", root, PodiumPos + new Vector3(5.4f, 0.70f, -9.2f), 155f, 0.64f, MenuFoliageMat());
+            SpawnMenuVariant(palm, "PalmL2", root, PodiumPos + new Vector3(-11.0f, 0.70f, -16f), 75f, 0.78f, MenuFoliageMat());
+            SpawnMenuVariant(palm, "PalmR2", root, PodiumPos + new Vector3(10.8f, 0.70f, -17f), 220f, 0.85f, MenuFoliageMat());
+            SpawnMenuVariant(palm, "PalmL3", root, PodiumPos + new Vector3(-15f, 0.70f, -8f), 300f, 0.70f, MenuFoliageMat());
+            SpawnMenuVariant(palm, "PalmR3", root, PodiumPos + new Vector3(15.5f, 0.70f, -9f), 120f, 0.72f, MenuFoliageMat());
+
+            SpawnMenuNature("broadleaf", root, PodiumPos + new Vector3(-21f, 0.70f, -34f), 30f, 0.62f);
+            SpawnMenuNature("broadleaf", root, PodiumPos + new Vector3(21f, 0.70f, -36f), 140f, 0.68f);
+
+            // Bush_average is ~4 m tall natively; keep these as knee-high border
+            // shrubs rather than letting them swallow the plaza.
+            var bush = TreePackFactory.Get("Bush_average");
+            var flowerRed = TreePackFactory.Get("Flower_bush_red");
+            var flowerWhite = TreePackFactory.Get("Flower_bush_white");
+            SpawnMenuVariant(bush, "BushL1", root, PodiumPos + new Vector3(-6.1f, 0.70f, -2.4f), 10f, 0.40f);
+            SpawnMenuVariant(bush, "BushR1", root, PodiumPos + new Vector3(6.2f, 0.70f, -2.7f), 70f, 0.44f);
+            SpawnMenuVariant(flowerRed, "FlowerL1", root, PodiumPos + new Vector3(-5.9f, 0.72f, -5.2f), 130f, 1.6f);
+            SpawnMenuVariant(flowerWhite, "FlowerR1", root, PodiumPos + new Vector3(5.9f, 0.72f, -5.4f), 200f, 1.7f);
+            SpawnMenuVariant(flowerRed, "FlowerL2", root, PodiumPos + new Vector3(-5.7f, 0.72f, 1.1f), 40f, 1.45f);
+            SpawnMenuVariant(flowerWhite, "FlowerR2", root, PodiumPos + new Vector3(5.7f, 0.72f, 1.2f), 260f, 1.5f);
+            // Back-border garden bed behind the plaza (hides the tile/grass seam).
+            SpawnMenuVariant(flowerWhite, "FlowerBk1", root, PodiumPos + new Vector3(-4.4f, 0.72f, -5.25f), 15f, 1.55f);
+            SpawnMenuVariant(flowerRed, "FlowerBk2", root, PodiumPos + new Vector3(-2.1f, 0.72f, -5.35f), 120f, 1.65f);
+            SpawnMenuVariant(flowerWhite, "FlowerBk3", root, PodiumPos + new Vector3(2.1f, 0.72f, -5.4f), 240f, 1.6f);
+            SpawnMenuVariant(flowerRed, "FlowerBk4", root, PodiumPos + new Vector3(4.4f, 0.72f, -5.25f), 300f, 1.7f);
+            SpawnMenuVariant(bush, "BushBkL", root, PodiumPos + new Vector3(-6.9f, 0.72f, -5.6f), 45f, 0.30f);
+            SpawnMenuVariant(bush, "BushBkR", root, PodiumPos + new Vector3(6.9f, 0.72f, -5.6f), 210f, 0.32f);
+
+            SpawnMenuNature("stone1", root, PodiumPos + new Vector3(-7.0f, 0.70f, -4.4f), 20f, 0.55f);
+            SpawnMenuNature("stone2", root, PodiumPos + new Vector3(7.1f, 0.70f, -4.2f), 110f, 0.62f);
+            SpawnMenuNature("stone3", root, PodiumPos + new Vector3(-7.3f, 0.70f, 1.2f), 200f, 0.5f);
+            SpawnMenuNature("stone1", root, PodiumPos + new Vector3(7.6f, 0.70f, -8.4f), 300f, 0.8f);
+
+            // Low ground-cover tufts stay tiny: the nature-pack "grasstuft"
+            // reads as a large agave when scaled up, so keep them ~0.3x.
+            for (int i = 0; i < 12; i++)
+            {
+                float ang = i * (Mathf.PI * 2f / 12f) + 0.35f;
+                float rad = (i % 2 == 0) ? 5.15f : 5.45f;
+                float x = Mathf.Cos(ang) * rad, z = Mathf.Sin(ang) * rad;
+                if (z > 2.8f) continue; // keep the foreground clear of the camera
+                SpawnMenuNature("grasstuft", root, PodiumPos + new Vector3(x, 0.70f, z), i * 37f, 0.30f + (i % 3) * 0.04f);
+            }
+        }
+
+        static Material _menuFoliageMat;
+        static Material MenuFoliageMat()
+        {
+            if (_menuFoliageMat != null) return _menuFoliageMat;
+            _menuFoliageMat = MatUtil.CreateLite(new Color(1.32f, 1.42f, 1.12f));
+            _menuFoliageMat.name = "MenuFoliage";
+            if (_menuFoliageMat.HasProperty("_Cull"))
+                _menuFoliageMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            return _menuFoliageMat;
+        }
+
+        static GameObject SpawnMenuVariant(PineVariant v, string name, Transform parent, Vector3 pos,
+            float yaw, float scale, Material overrideMat = null)
+        {
+            var root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+            root.transform.position = pos;
+            root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            root.transform.localScale = Vector3.one * scale;
+            if (v == null || v.Parts == null) return root;
+            foreach (var part in v.Parts)
+            {
+                if (part.Mesh == null) continue;
+                var pgo = new GameObject("Part");
+                pgo.transform.SetParent(root.transform, false);
+                pgo.AddComponent<MeshFilter>().sharedMesh = part.Mesh;
+                var mr = pgo.AddComponent<MeshRenderer>();
+                if (overrideMat != null) mr.sharedMaterials = new[] { overrideMat };
+                else mr.sharedMaterials = part.Materials != null && part.Materials.Length > 0
+                    ? part.Materials : new[] { NaturePackFactory.Mat() };
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                mr.receiveShadows = true;
+            }
+            return root;
+        }
+
+        static GameObject SpawnMenuNature(string key, Transform parent, Vector3 pos, float yaw, float scale)
+        {
+            var sp = NaturePackFactory.Get(key);
+            if (sp == null || sp.Detail == null) return null;
+            var go = new GameObject("Nature_" + key);
+            go.transform.SetParent(parent, false);
+            go.transform.position = pos;
+            go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            go.transform.localScale = Vector3.one * scale;
+            go.AddComponent<MeshFilter>().sharedMesh = sp.Detail;
+            var mr = go.AddComponent<MeshRenderer>();
+            bool stone = key.StartsWith("stone");
+            mr.sharedMaterial = stone ? NaturePackFactory.Mat() : MenuFoliageMat();
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            mr.receiveShadows = true;
+            return go;
         }
 
         // ---------- player car ----------
@@ -287,7 +489,10 @@ namespace KareraSpec
             var tuning = Profile.TuningFor(def.id);
             _playerBuilt = CarVisualFactory.Build(def, tuning.paint, true, tuning);
             _playerBuilt.Root.transform.position = PodiumPos + new Vector3(0f, PodiumTopY, 0f);
-            _playerBuilt.Root.transform.rotation = Quaternion.Euler(0f, 35f, 0f);
+            // Hero pose from the image-2 sketch: front view, angled. With the
+            // static camera on +Z, -32 deg turns the nose toward screen-right
+            // and exposes the front + right flank (previously +35 / nose-left).
+            _playerBuilt.Root.transform.rotation = Quaternion.Euler(0f, -32f, 0f);
             if (_playerBuilt.Controller != null)
             {
                 _playerBuilt.Controller.ControlsEnabled = false;
@@ -366,12 +571,9 @@ namespace KareraSpec
             LeaveRaceWorld();
             ApplyMenuFrameBudget();
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
-            RenderSettings.fog = false;
             KareraLighting.ApplyMenuAmbient(AmbientIntensity);
-            if (_skyDome != null) _skyDome.SetActive(false);
-            RenderSettings.skybox = null;
             KareraLighting.ApplySun(_sunLight, null, SunIntensity, SunWarmth);
-            SetSky(new Color(0.32f, 0.45f, 0.58f));
+            ConfigureMenuAtmosphere();
             _ui.ShowPause(false);
             _ui.HideResults();
             _ui.SetCountdown("");
@@ -388,12 +590,9 @@ namespace KareraSpec
             LeaveRaceWorld();
             ApplyMenuFrameBudget();
             if (_podiumGroup != null) _podiumGroup.SetActive(true);
-            RenderSettings.fog = false;
             KareraLighting.ApplyMenuAmbient(AmbientIntensity);
-            if (_skyDome != null) _skyDome.SetActive(false);
-            RenderSettings.skybox = null;
             KareraLighting.ApplySun(_sunLight, null, SunIntensity, SunWarmth);
-            SetSky(new Color(0.32f, 0.45f, 0.58f));
+            ConfigureMenuAtmosphere();
             _ui.ShowPause(false);
             _ui.HideResults();
             _ui.SetCountdown("");
@@ -618,33 +817,7 @@ namespace KareraSpec
                     skyMat.SetColor("_HazeColor", pal.Fog());
                     string theme = def.theme ?? "";
                     skyMat.SetFloat("_HazeStrength", theme == "canyon" ? 0.5f : theme == "coast" ? 0.35f : theme == "peaks" ? 0.3f : 0.4f);
-                    RenderSettings.skybox = skyMat;
-                    // Sky dome mesh parented to the camera (URP 17.x does not reliably
-                    // draw custom skybox passes from RenderSettings.skybox; a forward
-                    // dome with z=w depth always works and costs one draw call).
-                    if (_skyDome == null)
-                    {
-                        _skyDome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                        _skyDome.name = "SkyDome";
-                        var scol = _skyDome.GetComponent<Collider>();
-                        if (scol != null) Destroy(scol);
-                        var srend = _skyDome.GetComponent<MeshRenderer>();
-                        srend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                        srend.receiveShadows = false;
-                        srend.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
-                        srend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
-                        if (_skyDome.GetComponent<SkyDomeAligner>() == null) _skyDome.AddComponent<SkyDomeAligner>();
-                    }
-                    _skyDome.GetComponent<MeshRenderer>().sharedMaterial = skyMat;
-                    var camNow = _cam != null ? _cam : Camera.main;
-                    if (camNow != null)
-                    {
-                        _skyDome.transform.SetParent(camNow.transform, false);
-                        _skyDome.transform.localPosition = Vector3.zero;
-                        _skyDome.transform.localRotation = Quaternion.identity;
-                        _skyDome.transform.localScale = Vector3.one * 400f;
-                        _skyDome.SetActive(true);
-                    }
+                    ApplySkyDomeMaterial(skyMat);
                 }
                 else Debug.LogWarning("Skybox: Karera/SkyClouds shader NOT FOUND");
                 // Reflection cubemaps render once per race, after sky/fog/

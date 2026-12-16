@@ -26,8 +26,11 @@ namespace KareraSpec
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
-        public float orbitRadius = 8f;    // menu showcase pull-back (was 5.25)
-        public float orbitHeight = 1.7f;  // menu showcase height (was 1.68)
+        // Menu hero framing (image-2 sketch: front view, angled): a closer,
+        // lower front three-quarter shot. The car is yawed -32 deg at the
+        // podium so its nose points screen-right toward the camera side.
+        public float orbitRadius = 5.6f;   // menu showcase distance (was 8)
+        public float orbitHeight = 1.45f;  // menu showcase height (was 1.7)
         public float orbitSpeedDeg = 10f; // legacy field: menu view no longer orbits
         // Wide Forza-style chase FOV. Quoted horizontally (the way players ask
         // for it) and converted to Unity's vertical field of view for the
@@ -37,8 +40,8 @@ namespace KareraSpec
         // pitches the view down gently so the car occupies the lower part of
         // the frame and the road ahead stays clear.
         const float LookHeight = 0.95f;      // hatchback roof at the 0.64 scale
-        const float MenuLookHeight = 0.56f;  // 0.7 × former 0.8 m podium look height
-        const float MenuFovDeg = 50f; // static menu showcase keeps its tighter look
+        const float MenuLookHeight = 0.58f; // aim at the car's body centre, not its roof
+        const float MenuFovDeg = 46f;       // tighter hero lens for the lobby showcase
         // Follow delay: exponential rate (1/s) of the camera's orbit yaw around
         // the car. ~0.3 s time constant - enough lag to read a drift angle.
         const float YawFollowRate = 3.5f;
@@ -169,6 +172,8 @@ namespace KareraSpec
         Vector3 PodiumViewPos()
         {
             // Static front three-quarter showcase shot - no orbit, no easing.
+            // Camera sits on world +Z; the car is yawed so we see its front
+            // and right flank with the nose toward screen-right.
             // (orbitSpeedDeg is kept only for scene field compatibility.)
             return target.position + new Vector3(0f, orbitHeight, orbitRadius);
         }

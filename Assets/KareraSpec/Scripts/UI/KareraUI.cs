@@ -23,6 +23,19 @@ namespace KareraSpec
         static readonly Color Txt = Color.white;
         static readonly Color TxtDim = new Color(0.65f, 0.7f, 0.8f);
 
+        // Lobby palette: dark glass cards over a bright 3D scene, with a
+        // saturated accent per panel (reference: stacked game-lobby cards).
+        static readonly Color LobbyGlass = new Color(0.025f, 0.035f, 0.055f, 0.86f);
+        static readonly Color LobbySolid = new Color(0.045f, 0.055f, 0.08f, 1f);
+        static readonly Color LobbyBlue = new Color(0.055f, 0.27f, 0.54f, 0.92f);
+        static readonly Color LobbyViolet = new Color(0.29f, 0.13f, 0.58f, 0.92f);
+        static readonly Color LobbyCoral = new Color(0.52f, 0.16f, 0.075f, 0.92f);
+        static readonly Color LobbyTeal = new Color(0.045f, 0.34f, 0.39f, 0.92f);
+        static readonly Color LobbyGold = new Color(0.55f, 0.34f, 0.035f, 0.92f);
+        static readonly Color LobbyCyan = new Color(0.10f, 0.56f, 0.95f, 1f);
+        static readonly Color LobbyGoldTxt = new Color(1f, 0.82f, 0.28f, 1f);
+        static readonly Color LobbyMint = new Color(0.22f, 0.82f, 0.58f, 1f);
+
         static readonly (string hex, string label)[] Paints =
         {
             ("", "Factory"), ("#f2f2f2", "White"), ("#c8102e", "Red"), ("#2456a8", "Blue"),
@@ -45,8 +58,12 @@ namespace KareraSpec
             return bold && _fontBold != null ? _fontBold : _fontRegular;
         }
 
-        GameObject _menuPanel, _garagePanel, _hudPanel, _pausePanel, _resultsPanel, _helpPanel;
+        GameObject _menuPanel, _garagePanel, _hudPanel, _pausePanel, _resultsPanel, _helpPanel, _settingsPanel;
         Text _menuProfile, _menuCar, _garageTitle, _garageStats, _garageMsg, _notifyText, _countdownText;
+        Text _menuAvatar, _menuName, _menuRank, _menuLevel, _menuCredits, _menuFleet, _menuGarageSub, _menuFreeSub;
+        Text _menuCarSpec, _menuRoute, _menuRouteSpec, _menuEventSpec, _menuWeekly, _menuStartSub, _menuOwnedBadge;
+        readonly Text[] _menuFeed = new Text[3];
+        static Sprite _menuCardSprite, _menuCircleSprite, _menuFadeTopSprite, _menuFadeBottomSprite;
         Text _hudInfo, _hudTime, _hudSpeed, _hudGear, _hudAssists, _hudNitroText;
         Text _resultsText, _resetButtonLabel;
         Button _garagePrimaryButton, _resetButton;
@@ -237,56 +254,338 @@ namespace KareraSpec
             if (img != null) img.color = c;
         }
 
+        // 32x32 rounded-rect sprite with a 10 px 9-slice border (crisp cards at
+        // any size). White with alpha so Image.color tints it per panel.
+        static Sprite MenuCardSprite()
+        {
+            if (_menuCardSprite != null) return _menuCardSprite;
+            const int s = 32;
+            const float r = 8f;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false)
+            { name = "MenuCard", wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[s * s];
+            float half = (s - 1) * 0.5f, inner = half - r;
+            var clear = new Color32(255, 255, 255, 0);
+            for (int y = 0; y < s; y++)
+            {
+                for (int x = 0; x < s; x++)
+                {
+                    float qx = Mathf.Abs(x - half) - inner;
+                    float qy = Mathf.Abs(y - half) - inner;
+                    float ox = Mathf.Max(qx, 0f), oy = Mathf.Max(qy, 0f);
+                    float dist = Mathf.Sqrt(ox * ox + oy * oy) + Mathf.Min(Mathf.Max(qx, qy), 0f) - r;
+                    float a = Mathf.Clamp01(0.5f - dist);
+                    px[y * s + x] = a > 0f ? new Color32(255, 255, 255, (byte)(a * 255f)) : clear;
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false);
+            _menuCardSprite = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f),
+                100f, 0, SpriteMeshType.FullRect, new Vector4(10, 10, 10, 10));
+            return _menuCardSprite;
+        }
+
+        static Sprite MenuCircleSprite()
+        {
+            if (_menuCircleSprite == null)
+                _menuCircleSprite = MakeRoundedRectSprite(64, 31.5f, false, 0f, "MenuCircle");
+            return _menuCircleSprite;
+        }
+
+        static Sprite MenuFadeSprite(bool top)
+        {
+            if (top && _menuFadeTopSprite != null) return _menuFadeTopSprite;
+            if (!top && _menuFadeBottomSprite != null) return _menuFadeBottomSprite;
+            const int w = 2, h = 64;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            { name = top ? "MenuFadeTop" : "MenuFadeBottom", wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float t = y / (float)(h - 1);
+                float a = top ? Mathf.SmoothStep(0f, 1f, t) : 1f - Mathf.SmoothStep(0f, 1f, t);
+                for (int x = 0; x < w; x++)
+                    px[y * w + x] = new Color32(4, 8, 14, (byte)(Mathf.Clamp01(a * 0.62f) * 255f));
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false);
+            var sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f));
+            if (top) _menuFadeTopSprite = sp; else _menuFadeBottomSprite = sp;
+            return sp;
+        }
+
+        // Rounded glass card.
+        RectTransform Card(Transform parent, string name, Vector2 anchor, Vector2 pivot, Vector2 pos,
+            Vector2 size, Color color, bool raycast = false)
+        {
+            var rt = At(parent, name, anchor, pivot, pos, size);
+            var img = rt.gameObject.AddComponent<Image>();
+            img.sprite = MenuCardSprite();
+            img.type = Image.Type.Sliced;
+            img.color = color;
+            img.raycastTarget = raycast;
+            return rt;
+        }
+
+        RectTransform Circle(Transform parent, string name, Vector2 anchor, Vector2 pivot, Vector2 pos,
+            Vector2 size, Color color, bool raycast = false)
+        {
+            var rt = At(parent, name, anchor, pivot, pos, size);
+            var img = rt.gameObject.AddComponent<Image>();
+            img.sprite = MenuCircleSprite();
+            img.color = color;
+            img.raycastTarget = raycast;
+            return rt;
+        }
+
+        Button AddButton(RectTransform rt, Action onClick)
+        {
+            if (rt == null) return null;
+            var img = rt.GetComponent<Image>();
+            if (img != null) img.raycastTarget = true;
+            var b = rt.gameObject.AddComponent<Button>();
+            b.targetGraphic = img;
+            if (onClick != null) b.onClick.AddListener(() => onClick());
+            return b;
+        }
+
+        Button CardButton(Transform parent, string label, Action onClick, Vector2 anchor, Vector2 pivot,
+            Vector2 pos, Vector2 size, Color bg, int fontSize = 20, TextAnchor align = TextAnchor.MiddleCenter)
+        {
+            var rt = Card(parent, "Btn_" + label, anchor, pivot, pos, size, bg, true);
+            var b = AddButton(rt, onClick);
+            TxtAt(rt, label, fontSize, align, Txt, C, Vector2.zero, size, true);
+            return b;
+        }
+
+        void FadeBand(Transform parent, bool top, float height)
+        {
+            var go = new GameObject(top ? "TopFade" : "BottomFade", typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, top ? 1f : 0f);
+            rt.anchorMax = new Vector2(1f, top ? 1f : 0f);
+            rt.pivot = new Vector2(0.5f, top ? 1f : 0f);
+            rt.sizeDelta = new Vector2(0f, height);
+            rt.anchoredPosition = Vector2.zero;
+            var img = go.AddComponent<Image>();
+            img.sprite = MenuFadeSprite(top);
+            img.color = Color.white;
+            img.raycastTarget = false;
+        }
+
         // ---------- panels ----------
 
         GameObject BuildMenu(Transform canvas)
         {
-            var root = Fill(canvas, "MenuPanel", Vector2.zero, Vector2.zero, new Color(0.04f, 0.05f, 0.07f, 0.38f)).gameObject;
-            var side = Fill(root.transform, "Side", new Vector2(-600, 0), Vector2.zero, PanelDark);
-            // anchor the side panel to the right edge explicitly:
-            side.anchorMin = new Vector2(1, 0); side.anchorMax = Vector2.one;
-            side.offsetMin = new Vector2(-600, 0); side.offsetMax = Vector2.zero;
-
-            TxtAt(side, "KARERA SPEC", 54, TextAnchor.MiddleLeft, Txt, TL, new Vector2(36, -34), new Vector2(540, 82), true);
-            TxtAt(side, "Clay-circuit arcade racing — now in Unity", 18, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -122), new Vector2(540, 34));
-            _menuProfile = TxtAt(side, "", 20, TextAnchor.MiddleLeft, Txt, TL, new Vector2(38, -168), new Vector2(540, 48));
-            _menuCar = TxtAt(side, "", 20, TextAnchor.MiddleLeft, Accent, TL, new Vector2(38, -222), new Vector2(540, 40));
-
-            TxtAt(side, "TRACK", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -282), new Vector2(300, 24), true);
+            var root = Fill(canvas, "MenuPanel", Vector2.zero, Vector2.zero).gameObject;
             if (Manager != null) GameData.Load();
-            int trackCount = GameData.Tracks.Length;
-            for (int i = 0; i < _trackButtons.Length; i++)
+
+            // Soft top/bottom vignette so edge cards read over the bright 3D
+            // plaza without washing out the car or the sky.
+            FadeBand(root.transform, true, 154f);
+            FadeBand(root.transform, false, 190f);
+
+            // ---------------- top-left: driver profile ----------------
+            var pcard = Card(root.transform, "ProfileCard", TL, TL, new Vector2(20, -16), new Vector2(312, 104), LobbyGlass);
+            var avatar = Card(pcard, "AvatarRing", TL, TL, new Vector2(14, -12), new Vector2(82, 82), Accent);
+            var avBg = Card(avatar, "AvatarBg", C, C, Vector2.zero, new Vector2(76, 76), new Color(0.055f, 0.20f, 0.38f, 1f));
+            _menuAvatar = TxtAt(avatar, "DR", 29, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(76, 76), true);
+            var lvChip = Card(pcard, "LevelChip", BL, BL, new Vector2(10, 8), new Vector2(90, 24), new Color(0.02f, 0.03f, 0.05f, 0.96f));
+            _menuLevel = TxtAt(lvChip, "LV 1", 14, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(90, 24), true);
+            _menuName = TxtAt(pcard, "", 24, TextAnchor.MiddleLeft, Txt, TL, new Vector2(106, -10), new Vector2(196, 30), true);
+            _menuRank = TxtAt(pcard, "ROOKIE DRIVER", 12, TextAnchor.MiddleLeft, LobbyGoldTxt, TL, new Vector2(106, -40), new Vector2(196, 20), true);
+            _menuProfile = TxtAt(pcard, "", 14, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(106, -64), new Vector2(196, 22));
+
+            // ---------------- top strip: feature banners ----------------
+            void Banner(int idx, string tag, string title, string sub, Color bg, Color accent, Action onClick)
             {
-                int idx = i;
-                Action trackAction = null;
-                if (idx < trackCount) trackAction = () => Manager?.SelectTrack(idx);
-                _trackButtons[i] = BtnAt(side, "", trackAction, TL, new Vector2(38, -(312 + i * 48)), new Vector2(524, 42), PanelMid, 17);
-                _trackLabels[i] = _trackButtons[i].GetComponentInChildren<Text>();
-                if (idx >= trackCount) _trackButtons[i].gameObject.SetActive(false);
+                float x = 348f + idx * 206f;
+                var c = Card(root.transform, "Banner" + idx, TL, TL, new Vector2(x, -14), new Vector2(198, 78), bg, true);
+                AddButton(c, onClick);
+                At(c, "Stripe", TL, TL, new Vector2(10, -10), new Vector2(4, 58), accent);
+                TxtAt(c, tag, 11, TextAnchor.MiddleLeft, accent, TL, new Vector2(22, -9), new Vector2(166, 18), true);
+                TxtAt(c, title, 18, TextAnchor.MiddleLeft, Txt, TL, new Vector2(22, -27), new Vector2(170, 28), true);
+                TxtAt(c, sub, 12, TextAnchor.MiddleLeft, new Color(0.86f, 0.9f, 0.95f, 0.9f), TL, new Vector2(22, -54), new Vector2(170, 18));
+            }
+            Banner(0, "ROAD TRIP", "QUIRINO TOUR", "47.2 km · 24 tiles", LobbyBlue, new Color(0.32f, 0.8f, 1f), () => Manager?.SelectMode(true));
+            Banner(1, "EVENT", "SPRINT SERIES", "Race · 5 rivals", LobbyCoral, new Color(1f, 0.62f, 0.36f), () => Manager?.SelectMode(true));
+            Banner(2, "EXPLORE", "FREE ROAM", "Open world · no timer", LobbyViolet, new Color(0.82f, 0.68f, 1f), () => Manager?.SelectMode(false));
+            Banner(3, "GARAGE", "OFFSEASON", "Tune · paint · buy", LobbyGold, LobbyGoldTxt, () => Manager?.GoGarage());
+
+            // ---------------- top-right: fleet, credits, help, settings ----------------
+            var fleet = Card(root.transform, "FleetChip", TR, TR, new Vector2(-338, -32), new Vector2(150, 50), LobbyBlue);
+            TxtAt(fleet, "FLEET", 10, TextAnchor.MiddleLeft, new Color(0.72f, 0.88f, 1f), TL, new Vector2(12, -6), new Vector2(126, 14), true);
+            _menuFleet = TxtAt(fleet, "1/7 CARS", 18, TextAnchor.MiddleLeft, Txt, TL, new Vector2(12, -20), new Vector2(126, 26), true);
+
+            var credits = Card(root.transform, "CreditChip", TR, TR, new Vector2(-20, -32), new Vector2(304, 50), LobbyGlass);
+            var coin = Circle(credits, "Coin", TL, TL, new Vector2(10, -9), new Vector2(32, 32), LobbyGoldTxt);
+            var coinIn = Circle(coin, "CoinIn", C, C, Vector2.zero, new Vector2(23, 23), new Color(0.72f, 0.42f, 0.05f));
+            TxtAt(coin, "C", 16, TextAnchor.MiddleCenter, new Color(0.22f, 0.11f, 0.01f), C, Vector2.zero, new Vector2(32, 32), true);
+            _menuCredits = TxtAt(credits, "0", 25, TextAnchor.MiddleLeft, Txt, TL, new Vector2(50, -8), new Vector2(240, 32), true);
+
+            CardButton(root.transform, "?", ToggleHelp, TR, TR, new Vector2(-74, -90), new Vector2(46, 42), LobbyGlass, 21);
+            var setBtn = Card(root.transform, "SettingsBtn", TR, TR, new Vector2(-20, -90), new Vector2(46, 42), LobbyGlass, true);
+            AddButton(setBtn, ToggleSettings);
+            for (int i = 0; i < 3; i++)
+                At(setBtn, "Bar" + i, C, C, new Vector2(0f, 9f - i * 9f), new Vector2(21f, 2.5f), Txt);
+
+            _settingsPanel = Card(root.transform, "SettingsPanel", TR, TR, new Vector2(-20, -140),
+                new Vector2(300, 232), LobbySolid).gameObject;
+            TxtAt(_settingsPanel.transform, "SETTINGS", 17, TextAnchor.MiddleLeft, Txt, TL,
+                new Vector2(16, -10), new Vector2(268, 26), true);
+            CardButton(_settingsPanel.transform, "HOW TO PLAY", ToggleHelp, TL, TL,
+                new Vector2(16, -46), new Vector2(268, 38), PanelMid, 15);
+            var resetRt = Card(_settingsPanel.transform, "ResetBtn", TL, TL, new Vector2(16, -90),
+                new Vector2(268, 38), LobbyBlue, true);
+            _resetButton = AddButton(resetRt, ResetSaveClicked);
+            _resetButtonLabel = TxtAt(resetRt, "RESET SAVE", 15, TextAnchor.MiddleCenter, Txt, C,
+                Vector2.zero, new Vector2(268, 38), true);
+            CardButton(_settingsPanel.transform, "DEV: +500,000 cr & ALL CARS", () => Manager?.DebugGrant(),
+                TL, TL, new Vector2(16, -134), new Vector2(268, 38), LobbyGold, 12);
+            CardButton(_settingsPanel.transform, "QUIT TO DESKTOP", () => Application.Quit(),
+                TL, TL, new Vector2(16, -178), new Vector2(268, 38), LobbyCoral, 15);
+            _settingsPanel.SetActive(false);
+
+            // ---------------- left column: navigation ----------------
+            var gar = Card(root.transform, "NavGarage", TL, TL, new Vector2(20, -142), new Vector2(270, 80), LobbyBlue, true);
+            AddButton(gar, () => Manager?.GoGarage());
+            At(gar, "Stripe", TL, TL, new Vector2(0, -10), new Vector2(5, 60), Accent);
+            TxtAt(gar, "GARAGE", 23, TextAnchor.MiddleLeft, Txt, TL, new Vector2(18, -8), new Vector2(190, 30), true);
+            _menuGarageSub = TxtAt(gar, "", 13, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(18, -42), new Vector2(196, 22));
+            var gIcon = Card(gar, "Icon", TR, TR, new Vector2(-12, -18), new Vector2(44, 44), new Color(1f, 1f, 1f, 0.13f));
+            TxtAt(gIcon, "G", 24, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(44, 44), true);
+
+            var free = Card(root.transform, "NavFree", TL, TL, new Vector2(20, -232), new Vector2(270, 92), LobbyViolet, true);
+            AddButton(free, () => Manager?.SelectMode(false));
+            At(free, "Stripe", TL, TL, new Vector2(0, -10), new Vector2(5, 72), LobbyGoldTxt);
+            TxtAt(free, "ROAD TRIP", 11, TextAnchor.MiddleLeft, LobbyGoldTxt, TL, new Vector2(18, -8), new Vector2(190, 18), true);
+            TxtAt(free, "FREE DRIVE", 22, TextAnchor.MiddleLeft, Txt, TL, new Vector2(18, -25), new Vector2(190, 30), true);
+            _menuFreeSub = TxtAt(free, "", 13, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(18, -57), new Vector2(196, 22));
+            var fIcon = Card(free, "Icon", TR, TR, new Vector2(-12, -24), new Vector2(44, 44), new Color(1f, 1f, 1f, 0.13f));
+            TxtAt(fIcon, "▶", 20, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(44, 44), true);
+
+            var helpCard = Card(root.transform, "NavHelp", TL, TL, new Vector2(20, -334), new Vector2(270, 64), LobbyGlass, true);
+            AddButton(helpCard, ToggleHelp);
+            TxtAt(helpCard, "HOW TO PLAY", 18, TextAnchor.MiddleLeft, Txt, TL, new Vector2(18, -8), new Vector2(200, 26), true);
+            TxtAt(helpCard, "Controls · tips · goals", 12, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(18, -34), new Vector2(200, 20));
+            var hIcon = Card(helpCard, "Icon", TR, TR, new Vector2(-12, -14), new Vector2(36, 36), new Color(1f, 1f, 1f, 0.10f));
+            TxtAt(hIcon, "?", 20, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(36, 36), true);
+
+            var setCard = Card(root.transform, "NavSettings", TL, TL, new Vector2(20, -408), new Vector2(270, 64), LobbyGlass, true);
+            AddButton(setCard, ToggleSettings);
+            TxtAt(setCard, "SETTINGS", 18, TextAnchor.MiddleLeft, Txt, TL, new Vector2(18, -8), new Vector2(200, 26), true);
+            TxtAt(setCard, "Reset save · dev · quit", 12, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(18, -34), new Vector2(206, 20));
+            var sIcon = Card(setCard, "Icon", TR, TR, new Vector2(-12, -14), new Vector2(36, 36), new Color(1f, 1f, 1f, 0.10f));
+            TxtAt(sIcon, "≡", 20, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(36, 36), true);
+
+            // ---------------- right column: live showcase cards ----------------
+            var ride = Card(root.transform, "NavRide", TR, TR, new Vector2(-20, -122), new Vector2(300, 120), LobbyCoral, true);
+            AddButton(ride, () => Manager?.GoGarage());
+            At(ride, "Stripe", TL, TL, new Vector2(0, -10), new Vector2(5, 100), Accent);
+            TxtAt(ride, "CURRENT RIDE", 11, TextAnchor.MiddleLeft, LobbyGoldTxt, TL, new Vector2(16, -8), new Vector2(268, 18), true);
+            _menuCar = TxtAt(ride, "", 21, TextAnchor.MiddleLeft, Txt, TL, new Vector2(16, -26), new Vector2(270, 30), true);
+            _menuCarSpec = TxtAt(ride, "", 13, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(16, -58), new Vector2(272, 22));
+            TxtAt(ride, "OPEN GARAGE  ▶", 12, TextAnchor.MiddleLeft, Accent, TL, new Vector2(16, -88), new Vector2(268, 20), true);
+
+            var route = Card(root.transform, "NavRoute", TR, TR, new Vector2(-20, -250), new Vector2(300, 98), LobbyTeal, true);
+            AddButton(route, () => Manager?.SelectMode(true));
+            At(route, "Stripe", TL, TL, new Vector2(0, -10), new Vector2(5, 78), new Color(0.32f, 0.8f, 1f));
+            TxtAt(route, "ROAD TRIP", 11, TextAnchor.MiddleLeft, new Color(0.55f, 0.9f, 1f), TL, new Vector2(16, -8), new Vector2(268, 18), true);
+            _menuRoute = TxtAt(route, "", 17, TextAnchor.MiddleLeft, Txt, TL, new Vector2(16, -27), new Vector2(270, 28), true);
+            _menuRouteSpec = TxtAt(route, "", 13, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(16, -56), new Vector2(272, 22));
+
+            var evt = Card(root.transform, "NavEvent", TR, TR, new Vector2(-20, -356), new Vector2(300, 78), LobbyGold, true);
+            AddButton(evt, () => Manager?.SelectMode(true));
+            At(evt, "Stripe", TL, TL, new Vector2(0, -10), new Vector2(5, 58), LobbyGoldTxt);
+            TxtAt(evt, "SPRINT SERIES", 18, TextAnchor.MiddleLeft, Txt, TL, new Vector2(16, -9), new Vector2(268, 26), true);
+            _menuEventSpec = TxtAt(evt, "", 13, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(16, -38), new Vector2(272, 22));
+
+            var holiday = Card(root.transform, "HolidayBadge", BR, BR, new Vector2(-20, 196), new Vector2(300, 66), LobbySolid);
+            At(holiday, "Stripe", TL, TL, new Vector2(0, -10), new Vector2(5, 46), LobbyGoldTxt);
+            TxtAt(holiday, "ISLAND HOLIDAY", 18, TextAnchor.MiddleLeft, LobbyGoldTxt, TL, new Vector2(16, -8), new Vector2(268, 26), true);
+            TxtAt(holiday, "Quirino coast · 47.2 km · 24 tiles", 13, TextAnchor.MiddleLeft, TxtDim, TL,
+                new Vector2(16, -36), new Vector2(272, 22));
+
+            // ---------------- bottom-left: round quick buttons ----------------
+            void Round(string name, string glyph, string label, float x, Action act, bool badge)
+            {
+                var ring = Circle(root.transform, name + "Btn", BL, BL, new Vector2(x, 38),
+                    new Vector2(76, 76), new Color(0.035f, 0.05f, 0.075f, 0.88f), true);
+                AddButton(ring, act);
+                var inner = Circle(ring, "Inner", C, C, Vector2.zero, new Vector2(68, 68),
+                    new Color(0.10f, 0.15f, 0.22f, 0.96f));
+                TxtAt(inner, glyph, glyph.Length > 2 ? 14 : 29, TextAnchor.MiddleCenter, Txt, C,
+                    Vector2.zero, new Vector2(68, 68), true);
+                TxtAt(root.transform, label, 12, TextAnchor.MiddleCenter, Txt, BL,
+                    new Vector2(x - 10, 14), new Vector2(96, 18), true);
+                if (badge)
+                {
+                    var b = Circle(ring, "Badge", TR, TR, new Vector2(3, -3), new Vector2(24, 24), LobbyMint);
+                    _menuOwnedBadge = TxtAt(b, "1", 12, TextAnchor.MiddleCenter, new Color(0.02f, 0.09f, 0.05f),
+                        C, Vector2.zero, new Vector2(24, 24), true);
+                }
+            }
+            Round("Garage", "G", "GARAGE", 24f, () => Manager?.GoGarage(), true);
+            Round("Help", "?", "HELP", 116f, ToggleHelp, false);
+            Round("Menu", "MENU", "MENU", 208f, ToggleSettings, false);
+
+            // ---------------- bottom-center: live road feed ----------------
+            var feedRoot = At(root.transform, "LobbyFeed", BC, BC, new Vector2(0, 22), new Vector2(660, 84));
+            string[] feedTags = { "ROUTE", "MODE", "TIP" };
+            Color[] feedCols = { LobbyBlue, LobbyCoral, LobbyViolet };
+            for (int i = 0; i < 3; i++)
+            {
+                var row = Card(feedRoot, "FeedRow" + i, BL, BL, new Vector2(0, 58 - i * 28),
+                    new Vector2(660, 24), new Color(0.02f, 0.03f, 0.05f, 0.64f));
+                var tag = Card(row, "Tag", BL, BL, Vector2.zero, new Vector2(72, 24), feedCols[i]);
+                TxtAt(tag, feedTags[i], 11, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(72, 24), true);
+                _menuFeed[i] = TxtAt(row, "", 13, TextAnchor.MiddleLeft, new Color(0.88f, 0.92f, 0.97f, 0.96f),
+                    BL, new Vector2(82, 0), new Vector2(570, 24));
             }
 
-            TxtAt(side, "MODE", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -522), new Vector2(300, 24), true);
-            _modeRaceButton = BtnAt(side, "RACE (3 LAPS)", () => Manager?.SelectMode(true), TL, new Vector2(38, -552), new Vector2(256, 44), PanelMid, 18);
-            _modeFreeButton = BtnAt(side, "FREE DRIVE", () => Manager?.SelectMode(false), TL, new Vector2(306, -552), new Vector2(256, 44), PanelMid, 18);
+            // ---------------- bottom-right: mode cards + START ----------------
+            var br = At(root.transform, "LobbyStart", BR, BR, new Vector2(-20, 20), new Vector2(500, 156));
+            var raceRt = Card(br, "ModeRace", BL, BL, new Vector2(0, 82), new Vector2(170, 74), LobbyCyan, true);
+            _modeRaceButton = AddButton(raceRt, () => Manager?.SelectMode(true));
+            TxtAt(raceRt, "RACE · SPRINT", 18, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(170, 74), true);
+            var freeRt = Card(br, "ModeFree", BL, BL, new Vector2(0, 0), new Vector2(170, 74), LobbyGlass, true);
+            _modeFreeButton = AddButton(freeRt, () => Manager?.SelectMode(false));
+            TxtAt(freeRt, "FREE DRIVE", 18, TextAnchor.MiddleCenter, Txt, C, Vector2.zero, new Vector2(170, 74), true);
 
-            BtnAt(side, "START RACE", () => Manager?.StartRaceFromUI(), TL, new Vector2(38, -616), new Vector2(524, 64), Accent, 28);
-            BtnAt(side, "GARAGE & SHOP", () => Manager?.GoGarage(), TL, new Vector2(38, -696), new Vector2(524, 52), PanelMid, 22);
-            BtnAt(side, "HOW TO PLAY", ToggleHelp, TL, new Vector2(38, -764), new Vector2(256, 48), PanelMid, 19);
-            _resetButton = BtnAt(side, "RESET SAVE", ResetSaveClicked, TL, new Vector2(306, -764), new Vector2(256, 48), PanelMid, 19);
-            _resetButtonLabel = _resetButton.GetComponentInChildren<Text>();
-            BtnAt(side, "DEV: +500,000 cr & ALL CARS", () => Manager?.DebugGrant(), TL, new Vector2(38, -828), new Vector2(524, 38), PanelMid, 16);
-            TxtAt(side, "W/Space/A/D drive · Esc pause · M full map · N mute", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(38, -878), new Vector2(524, 28));
+            var weekly = Card(br, "Weekly", BL, BL, new Vector2(180, 126), new Vector2(320, 30), LobbyGoldTxt);
+            _menuWeekly = TxtAt(weekly, "WEEKLY ROAD TRIP · 47.2 KM", 14, TextAnchor.MiddleCenter,
+                new Color(0.13f, 0.09f, 0.02f), C, Vector2.zero, new Vector2(320, 30), true);
+            var startRt = Card(br, "StartBtn", BL, BL, new Vector2(180, 0), new Vector2(320, 118), LobbyCyan, true);
+            AddButton(startRt, () => Manager?.StartRaceFromUI());
+            TxtAt(startRt, "START", 42, TextAnchor.MiddleCenter, Txt, C, new Vector2(0, 12), new Vector2(320, 58), true);
+            _menuStartSub = TxtAt(startRt, "SPRINT · 5 RIVALS", 14, TextAnchor.MiddleCenter,
+                new Color(0.86f, 0.95f, 1f), C, new Vector2(0, -34), new Vector2(300, 24), true);
 
+            // ---------------- help panel (centered modal) ----------------
             _helpPanel = At(root.transform, "HelpPanel", C, C, Vector2.zero, new Vector2(700, 470), PanelDark).gameObject;
             TxtAt(_helpPanel.transform,
-                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — handbrake (rear tyres slide)\nA / D — steer\nShift — nitro\nH — handbrake (also)\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — full map    N — mute\n\nRace: 3 laps, 5 rivals.\nGarage: buy cars and upgrades with race credits.",
+                "CONTROLS\n\nW — throttle\nS — front brake (hold at a standstill = reverse)\nSpace — handbrake (rear tyres slide)\nA / D — steer\nShift — nitro\nH — handbrake (also)\nE / Q — manual gears (T toggles auto/manual)\nB — ABS    C — traction control    V — stability\nR — restart race    F — reset to track centre\nEsc / P — pause    M — full map    N — mute\n\nRace: 47.2 km road-trip sprint, 5 rivals.\nGarage: buy cars and upgrades with race credits.",
                 19, TextAnchor.UpperLeft, Txt, TL, new Vector2(28, -18), new Vector2(644, 350));
             BtnAt(_helpPanel.transform, "CLOSE", ToggleHelp, BL, new Vector2(230, 18), new Vector2(240, 44), Accent, 20);
             _helpPanel.SetActive(false);
+            // Modals must sit above every lobby card regardless of build order.
+            _settingsPanel.transform.SetAsLastSibling();
+            _helpPanel.transform.SetAsLastSibling();
             return root;
         }
 
-        void ToggleHelp() { if (_helpPanel != null) _helpPanel.SetActive(!_helpPanel.activeSelf); }
+        void ToggleHelp()
+        {
+            if (_helpPanel != null) _helpPanel.SetActive(!_helpPanel.activeSelf);
+            if (_settingsPanel != null) _settingsPanel.SetActive(false);
+        }
+
+        void ToggleSettings()
+        {
+            if (_settingsPanel != null) _settingsPanel.SetActive(!_settingsPanel.activeSelf);
+            if (_helpPanel != null) _helpPanel.SetActive(false);
+        }
 
         void ResetSaveClicked()
         {
@@ -566,6 +865,8 @@ namespace KareraSpec
         {
             EnsureBuilt();
             SetFullMapOpen(false);
+            if (_settingsPanel != null) _settingsPanel.SetActive(false);
+            if (_helpPanel != null) _helpPanel.SetActive(false);
             _menuPanel.SetActive(true);
             _garagePanel.SetActive(false);
             _hudPanel.SetActive(false);
@@ -578,6 +879,8 @@ namespace KareraSpec
         {
             EnsureBuilt();
             SetFullMapOpen(false);
+            if (_settingsPanel != null) _settingsPanel.SetActive(false);
+            if (_helpPanel != null) _helpPanel.SetActive(false);
             _menuPanel.SetActive(false);
             _garagePanel.SetActive(true);
             _hudPanel.SetActive(false);
@@ -619,32 +922,72 @@ namespace KareraSpec
         public void RefreshMenu(GameManager m)
         {
             if (m == null || m.Profile == null) return;
-            if (_menuProfile != null)
-                _menuProfile.text = $"{m.Profile.Name}   ·   {Economy.FormatCredits(m.Profile.Money)} cr   ·   {m.Profile.Races} races · {m.Profile.Wins} wins";
-            var cur = m.Profile.CurrentDef();
-            if (_menuCar != null)
-                _menuCar.text = $"Current car: {cur.name} ({cur.rarity}) · {Mathf.RoundToInt(cur.topSpeed * 3.6f)} km/h";
+            var p = m.Profile;
+            string name = string.IsNullOrEmpty(p.Name) ? "Driver" : p.Name.Trim();
+            string initials = name.Length >= 2 ? name.Substring(0, 2).ToUpperInvariant() : name.ToUpperInvariant();
+            if (_menuAvatar != null) _menuAvatar.text = initials;
+            if (_menuName != null) _menuName.text = name.ToUpperInvariant();
+            if (_menuLevel != null) _menuLevel.text = $"LV {1 + p.Races / 3}";
+            if (_menuRank != null)
+                _menuRank.text = p.Wins >= 10 ? "RALLY ACE" : p.Wins >= 3 ? "ROAD RACER" : p.Races > 0 ? "RISING DRIVER" : "ROOKIE DRIVER";
+            if (_menuProfile != null) _menuProfile.text = $"{p.Races} races · {p.Wins} wins";
+            if (_menuCredits != null) _menuCredits.text = Economy.FormatCredits(p.Money);
+
             GameData.Load();
-            for (int i = 0; i < _trackButtons.Length; i++)
+            int owned = p.Owned != null ? p.Owned.Count : 1;
+            int totalCars = GameData.Cars.Length;
+            if (_menuFleet != null) _menuFleet.text = $"{owned}/{totalCars} CARS";
+            if (_menuOwnedBadge != null) _menuOwnedBadge.text = owned.ToString();
+            if (_menuGarageSub != null) _menuGarageSub.text = $"{owned}/{totalCars} cars · Tune, paint, buy";
+            if (_menuFreeSub != null) _menuFreeSub.text = "Open world · no timer";
+
+            var cur = p.CurrentDef();
+            var tuning = p.TuningFor(cur.id);
+            if (_menuCar != null) _menuCar.text = cur.name;
+            if (_menuCarSpec != null)
+                _menuCarSpec.text = $"{cur.rarity} · {DriveLabel(cur.drive)} · {Mathf.RoundToInt(cur.topSpeed * tuning.TopSpeedMult * 3.6f)} km/h";
+
+            var sel = GameData.Tracks != null && GameData.Tracks.Length > 0
+                ? GameData.Tracks[Mathf.Clamp(m.SelectedTrackIndex, 0, GameData.Tracks.Length - 1)]
+                : null;
+            float routeM = sel != null ? m.TrackLengthOf(sel.id) : m.RouteLengthM;
+            float routeKm = routeM / 1000f;
+            if (_menuRoute != null) _menuRoute.text = sel != null ? sel.name : "Full Map - Quirino";
+            if (_menuRouteSpec != null)
+                _menuRouteSpec.text = $"{routeKm:0.0} km · 24 tiles · diff {(sel != null ? sel.difficulty : 3)}";
+            if (_menuEventSpec != null)
+                _menuEventSpec.text = (sel != null && sel.sprint) ? "Race · 5 rivals · 1 lap sprint" : "Race · 5 rivals";
+
+            bool sprint = sel != null && sel.sprint;
+            if (_modeRaceButton != null)
             {
-                if (_trackLabels[i] == null) continue;
-                if (i < GameData.Tracks.Length)
-                {
-                    var t = GameData.Tracks[i];
-                    float tlen = m.TrackLengthOf(t.id);
-                    string tlenTxt = tlen >= 10000f ? $"{tlen / 1000f:0.0} km" : $"{Mathf.RoundToInt(tlen)} m";
-                    _trackLabels[i].text = $"{t.name}  ·  {tlenTxt}  ·  diff {t.difficulty}";
-                    SetButtonColor(_trackButtons[i], i == m.SelectedTrackIndex ? Accent : PanelMid);
-                }
+                var lbl = _modeRaceButton.GetComponentInChildren<Text>();
+                if (lbl != null) lbl.text = sprint ? "RACE · SPRINT" : "RACE · 3 LAPS";
+                SetButtonColor(_modeRaceButton, m.IsRaceMode ? LobbyCyan : LobbyGlass);
             }
-            if (_modeRaceButton != null && _modeRaceButton.GetComponentInChildren<Text>() != null)
+            if (_modeFreeButton != null)
             {
-                var sel = GameData.Tracks[Mathf.Clamp(m.SelectedTrackIndex, 0, GameData.Tracks.Length - 1)];
-                _modeRaceButton.GetComponentInChildren<Text>().text = (sel != null && sel.sprint) ? "RACE (SPRINT)" : "RACE (3 LAPS)";
+                var lbl = _modeFreeButton.GetComponentInChildren<Text>();
+                if (lbl != null) lbl.text = "FREE DRIVE";
+                SetButtonColor(_modeFreeButton, !m.IsRaceMode ? Accent : LobbyGlass);
             }
-            SetButtonColor(_modeRaceButton, m.IsRaceMode ? Accent : PanelMid);
-            SetButtonColor(_modeFreeButton, !m.IsRaceMode ? Accent : PanelMid);
+            if (_menuStartSub != null)
+                _menuStartSub.text = m.IsRaceMode
+                    ? (sprint ? "SPRINT · 5 RIVALS" : $"{TotalLapsOrDefault(sel)} LAPS · 5 RIVALS")
+                    : "OPEN WORLD · NO TIMER";
+            if (_menuWeekly != null)
+                _menuWeekly.text = p.BestLapSec > 0.01f
+                    ? $"BEST LAP  {FormatTime(p.BestLapSec)}"
+                    : $"WEEKLY ROAD TRIP · {routeKm:0.0} KM";
+            if (_menuFeed[0] != null)
+                _menuFeed[0].text = sel != null ? $"{sel.name} · {routeKm:0.0} km · 24 tiles" : $"Full Map · {routeKm:0.0} km";
+            if (_menuFeed[1] != null)
+                _menuFeed[1].text = m.IsRaceMode ? "Race · 5 rivals · road-trip sprint" : "Free Drive · open world · no timer";
+            if (_menuFeed[2] != null)
+                _menuFeed[2].text = "Press M for the full map · N mutes audio · R returns to the road";
         }
+
+        static int TotalLapsOrDefault(TrackDef t) => t != null && t.laps > 0 ? t.laps : 3;
 
         public void RefreshGarage(GameManager m)
         {

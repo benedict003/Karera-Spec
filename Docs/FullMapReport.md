@@ -166,7 +166,8 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 
 ## Verification
 
-- `VerifyAll.RunRelevant` (2026-12-16, FullMap-only): **30/30 pass**
+- `VerifyAll.RunRelevant` (2026-12-16, FullMap-only; re-run after the lobby
+  pass): **30/30 pass**
   (RoadGroundAudit fullmap 2, Horizon 4 incl. the far-collar mesh/material,
   Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
   the classic quirino/malico RoadGround tests are retired with those tracks and
@@ -193,6 +194,17 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   bumper distance the 1.15 m body spans ~18% of the screen width (was ~38% at
   the old 2.8 m / 0.7× rig), so the road and landscape dominate. `CameraVerify`
   gates the offsets against code and all three scenes.
+- **Main menu lobby (2026-12-16)**: reference-inspired full-bleed game lobby
+  over a tropical 3D diorama (checker-tile plaza, palm trees, flower-bed
+  border, stylised rocks, hazy hills, cloud sky). Edge-anchored cards: driver
+  profile/level, event banners, fleet/credits, garage/free-drive/help/settings
+  navigation, live current-ride/route/event cards, circular quick buttons,
+  road feed, mode toggle, best-lap strip and a large START button. The garage
+  shares the same diorama. Menu showcase camera is now a closer, lower front
+  three-quarter: `orbitRadius 5.6 m`, `orbitHeight 1.45 m`, look height 0.58 m,
+  vertical FOV 46°; the car is yawed **-32°** so its nose points screen-right
+  toward the camera side (matching the image-2 sketch). `CameraVerify` gates
+  the menu framing and all three scenes carry the serialized values.
 ## FullMap dressing + recovery (2026-12-15)
 
 - FullMap now consumes the downloaded object packs via the per-tile theme
