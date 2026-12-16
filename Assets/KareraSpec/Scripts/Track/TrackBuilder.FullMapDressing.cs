@@ -93,6 +93,14 @@ namespace KareraSpec
         long _fmCityHullCount;
         int _fmCityPrefabCount;
         bool _fmCityBldLogged;
+        // Brand signage diagnostics: per-cell sign counts + atlas state.
+        readonly Dictionary<int, int> _fmSignsByCell = new Dictionary<int, int>();
+        readonly Dictionary<int, int> _fmPrefabsByCell = new Dictionary<int, int>();
+        bool _fmSignLogged;
+        int _fmBuildingsTagged, _fmBuildingsTotal;
+        // Scratch buffers reused per cell when planning brand signage.
+        readonly List<FmBldPlan> _fmSignPlans = new List<FmBldPlan>();
+        readonly List<bool> _fmSignDone = new List<bool>();
         FmModel[] _fmmCars;
         FmModel _fmmCone, _fmmConeRt, _fmmConeRtBand, _fmmBarrier, _fmmFence, _fmmSideBarrier;
         FmModel[] _fmmSigns;
@@ -190,6 +198,8 @@ namespace KareraSpec
                 _fmmCityLow = CityBuildingFactory.LowRiseVariants();
                 _fmmCityLowTris = CityBuildingFactory.LowRiseTris();
                 _fmmCityLowMeta = CityBuildingFactory.LowRiseMeta();
+                BrandSignAtlas.EnsureLoaded();
+                Debug.Log($"TrackBuilder: brand sign atlas rects={BrandSignAtlas.RectCount} brands={BrandSignAtlas.BrandCount}");
 
                 _fmmCars = new[]
                 {
@@ -698,6 +708,48 @@ namespace KareraSpec
             lx /= ll; lz /= ll;
         }
 
+        // Picks the urban building variant whose real-metre proportions best
+        // fit this hull's footprint and real target height (uniform scale,
+        // footprint <= ~1.08x hull area, height capped at the real target).
+        static int FmPickFittingPrefab(PineVariant[] arr, int[] tris, CityBuildingFactory.Entry[] meta,
+            bool useLow, float area, float realH, uint hash, float budgetLeft, bool allowAny, out float outSc)
+        {
+            outSc = 1f;
+            if (arr == null || arr.Length == 0) return -1;
+            int best = -1;
+            float bestScore = float.MaxValue, bestSc = 1f;
+            float areaFac = useLow ? 1.08f : 1.05f;
+            float hCap = Mathf.Min(realH * 1.08f, 16.5f);
+            for (int i = 0; i < arr.Length; i++)
+            {
+                var v = arr[i];
+                if (v == null) continue;
+                int vt = tris != null && i < tris.Length ? tris[i] : 0;
+                if (vt <= 0) continue;
+                if (!allowAny && vt > budgetLeft) continue;
+                float rws = 1f;
+                if (useLow && meta != null && i < meta.Length && meta[i] != null)
+                    rws = Mathf.Clamp(meta[i].realWorldScale, 1f, 8f);
+                float nw = Mathf.Max(v.Size.x * rws, 0.1f);
+                float nd = Mathf.Max(v.Size.z * rws, 0.1f);
+                float fit = Mathf.Sqrt(Mathf.Max(area, 12f) * areaFac) / Mathf.Max(Mathf.Sqrt(nw * nd), 0.1f);
+                float sc = useLow ? rws * Mathf.Clamp(fit, 0.16f, 1.02f)
+                                  : Mathf.Clamp(fit, 0.10f, 0.72f);
+                float h = v.Size.y * sc;
+                if (h > hCap) { float k = hCap / Mathf.Max(h, 0.01f); sc *= k; h = hCap; }
+                if (sc < 0.06f) continue;
+                float fp = Mathf.Max(v.Size.x * sc * v.Size.z * sc, 1f);
+                float score = Mathf.Abs(Mathf.Log(fp / Mathf.Max(area, 4f))) * 1.6f
+                            + Mathf.Abs(h - realH) / Mathf.Max(realH, 1f) * 1.1f
+                            + (h < 2.6f ? 0.45f : 0f);
+                uint j = ((hash >> 8) ^ (uint)(i * 2654435761u));
+                score += (j & 0xff) / 255f * 0.32f;
+                if (score < bestScore) { bestScore = score; best = i; bestSc = sc; }
+            }
+            outSc = bestSc;
+            return best;
+        }
+
         FmBldPlan FmPlanBuilding(FmCellData d, FmTileTheme th, FmBldBudget bud, int bi, FmBuilding b,
             float[] gh, int n, float x0, float z0, float invX, float invZ, int lod)
         {
@@ -719,6 +771,9 @@ namespace KareraSpec
             float r2 = ((h >> 16) & 0xffff) / 65535f;
             float r3 = ((h >> 8) & 0xffff) / 65535f;
             float yaw = Mathf.Atan2(-lz, lx) * Mathf.Rad2Deg;
+            // True-metre target roof height for this hull (OSM levels/height
+            // when matched, otherwise the Quirino low-rise footprint model).
+            float realH = FullMapBuildingRules.HeightFor(area, h, b.levels, b.heightM);
 
             // Urban city buildings from the attached building sets: every
             // urban cell (>=5 OSM hulls) gets at least one new city/lowrise
@@ -739,47 +794,22 @@ namespace KareraSpec
                 bool anchor = bi == bud.anchorBi;
                 if (anchor || (bud.city < maxCity && r2 < 0.90f))
                 {
+                    // Prefer the true-scale low-rise kit (city2) for realistic
+                    // 1-5 storey Quirino town buildings; the high-rise
+                    // Buildings.obj set only appears on large footprints.
                     bool useLow = _fmmCityLow != null && _fmmCityLow.Length > 0
-                                  && (area < 105f || r1 < 0.48f);
+                                  && (area < 140f || r1 < 0.78f);
                     var arr = useLow ? _fmmCityLow : _fmmCityBld;
                     var tris = useLow ? _fmmCityLowTris : _fmmCityBldTris;
                     var meta = useLow ? _fmmCityLowMeta : _fmmCityBldMeta;
                     if (arr.Length > 0)
                     {
-                        uint mix = (uint)(h >> 12) ^ (useLow ? 0x9e3779b9u : 0u);
-                        int vi = (int)(mix % (uint)arr.Length);
-                        var v = arr[vi];
-                        int vt = tris[vi];
-                        if (v != null && vt > 0 && (bud.cityTris + vt <= cap || bud.city == 0))
+                        int vi = FmPickFittingPrefab(arr, tris, meta, useLow, area, realH, h,
+                            cap - bud.cityTris, bud.city == 0, out float sc);
+                        if (vi >= 0)
                         {
-                            // Low-rise kit is exported at the diorama's semi-miniature
-                            // scale; normalise by its metadata realWorldScale so
-                            // streets/prefabs match true metres, then fit the hull.
-                            float rws = 1f;
-                            if (useLow && meta != null && vi < meta.Length && meta[vi] != null)
-                                rws = Mathf.Clamp(meta[vi].realWorldScale, 1f, 8f);
-                            float nw = Mathf.Max(v.Size.x * rws, 0.1f);
-                            float nd = Mathf.Max(v.Size.z * rws, 0.1f);
-                            float sc;
-                            if (useLow)
-                            {
-                                float fit = Mathf.Sqrt(Mathf.Max(area, 12f) * 1.5f)
-                                            / Mathf.Max(Mathf.Sqrt(nw * nd), 0.1f);
-                                sc = rws * Mathf.Clamp(fit, 0.32f, 1.0f);
-                            }
-                            else
-                            {
-                                float maxDim = Mathf.Max(v.Size.x, v.Size.z);
-                                float targetLong = Mathf.Clamp(longest * 1.05f, 7.0f, 30f);
-                                sc = targetLong / Mathf.Max(maxDim, 0.1f);
-                                sc = Mathf.Clamp(sc, 0.22f, 0.85f);
-                                float fit = Mathf.Sqrt(Mathf.Max(area, 12f) * 1.15f)
-                                            / Mathf.Max(Mathf.Sqrt(nw * nd), 0.1f);
-                                sc = Mathf.Min(sc, fit * 1.05f);
-                                sc = Mathf.Max(sc, 0.14f);
-                            }
-                            float maxH = bcount >= 80 ? 44f : bcount >= 40 ? 34f : bcount >= 20 ? 26f : 20f;
-                            if (v.Size.y * sc > maxH) sc = maxH / Mathf.Max(v.Size.y, 0.1f);
+                            var v = arr[vi];
+                            int vt = tris[vi];
                             plan.kind = FmBldKind.City;
                             plan.variant = vi;
                             plan.lowRise = useLow;
@@ -790,7 +820,6 @@ namespace KareraSpec
                             plan.w = v.Size.x * sc; plan.d = v.Size.z * sc; plan.h = v.Size.y * sc;
                             plan.footprint = area;
                             bud.city++; bud.cityTris += vt;
-                            _ = meta;
                             return plan;
                         }
                     }
@@ -822,10 +851,11 @@ namespace KareraSpec
                     int vt = _fmmBldTris[vi];
                     if (v != null && vt > 0 && bud.lmTris + vt <= 9000f)
                     {
-                        float targetDim = Mathf.Clamp(Mathf.Sqrt(area) * 1.35f, 10f, 24f);
+                        float targetDim = Mathf.Clamp(Mathf.Sqrt(area) * 1.15f, 9f, 22f);
                         float sc = targetDim / Mathf.Max(v.Size.x, v.Size.z);
-                        if (v.Size.y * sc > 16f) sc = 16f / v.Size.y;
-                        sc = Mathf.Clamp(sc, 0.45f, 1.25f);
+                        float lmCap = Mathf.Min(realH * 1.15f, 15f);
+                        if (v.Size.y * sc > lmCap) sc = lmCap / Mathf.Max(v.Size.y, 0.1f);
+                        sc = Mathf.Clamp(sc, 0.35f, 1.15f);
                         plan.kind = FmBldKind.Landmark;
                         plan.variant = vi;
                         plan.pos = new Vector3(cx, minH - 0.45f, cz);
@@ -850,10 +880,12 @@ namespace KareraSpec
                 int vt = _fmmHouseTris[vi];
                 if (v != null && vt > 0 && r3 < th.houses && bud.houseTris + vt <= 12000f)
                 {
-                    float targetW = Mathf.Min(longest, Mathf.Sqrt(area) * 1.25f);
+                    float targetW = Mathf.Min(longest, Mathf.Sqrt(area) * 1.12f);
                     float targetD = Mathf.Max(area / Mathf.Max(targetW, 1f), 4.0f);
                     float sc = Mathf.Min(targetW / Mathf.Max(v.Size.x, 0.1f), targetD / Mathf.Max(v.Size.z, 0.1f));
-                    sc = Mathf.Clamp(sc, 0.30f, 1.0f);
+                    float houseCap = Mathf.Clamp(realH * 1.20f, 4.2f, 9.0f);
+                    if (v.Size.y * sc > houseCap) sc = houseCap / Mathf.Max(v.Size.y, 0.1f);
+                    sc = Mathf.Clamp(sc, 0.24f, 1.0f);
                     plan.kind = FmBldKind.House;
                     plan.variant = vi;
                     plan.pos = new Vector3(cx, minH - 0.35f, cz);
@@ -898,8 +930,7 @@ namespace KareraSpec
             bool flip = area2 < 0f;
             uint hsh = FmHash((uint)(d.id * 73856093 ^ bi * 19349663 ^ (int)(cx * 13f) ^ (int)(cz * 17f)));
             float footprint = Mathf.Max(Mathf.Abs(area2) * 0.5f, 15f);
-            float jitter = ((hsh >> 16) % 100) / 100f * 1.1f - 0.3f;
-            float realH = Mathf.Clamp(3.2f + 1.25f * Mathf.Log(footprint / 55f) * 1.442695f + jitter, 2.6f, 9.0f);
+            float realH = FullMapBuildingRules.HeightFor(footprint, hsh, b.levels, b.heightM);
             float baseY = minH - 1.0f;
             float topY = minH + realH;
             var wallSlot = FmTexSlotFor(batch, CityBuildingFactory.FacadeMat());
@@ -963,6 +994,205 @@ namespace KareraSpec
                 roofSlot.Uv.Add(new Vector2(p1.x / roofTile, p1.z / roofTile)); roofSlot.C.Add(roofTint);
                 roofSlot.T.Add(rc); roofSlot.T.Add(rv + 1); roofSlot.T.Add(rv);
                 rv += 2;
+            }
+        }
+
+        // ---------------- brand signage (shared atlas, one submesh) ----------------
+
+        // Nearest road vertex to a point (checks the cell and its 8 neighbours
+        // so buildings on cell seams still face their street).
+        float FmNearestRoadXZ(FmCellData d, float x, float z, out float rx, out float rz)
+        {
+            rx = x; rz = z;
+            float best = float.MaxValue;
+            int ci0 = d.ci, cz0 = d.cz;
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                int ncz = cz0 + dz;
+                if (ncz < 0 || ncz >= FM_ROWS) continue;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int nci = ci0 + dx;
+                    if (nci < 0 || nci >= FM_COLS) continue;
+                    var nc = _fmCellData[ncz * FM_COLS + nci];
+                    if (nc == null || nc.roadTop == null || nc.roadTop.Count < 6) continue;
+                    var list = nc.roadTop;
+                    for (int i = 0; i + 2 < list.Count; i += 3)
+                    {
+                        float vx = list[i], vz = list[i + 2];
+                        float ddx = vx - x, ddz = vz - z;
+                        float dd = ddx * ddx + ddz * ddz;
+                        if (dd < best) { best = dd; rx = vx; rz = vz; }
+                    }
+                }
+            }
+            return best < 1e11f ? Mathf.Sqrt(best) : 9999f;
+        }
+
+        // Picks the hull edge whose outward normal best faces the street point.
+        bool FmPickHullSignEdge(FmBuilding b, float rx, float rz,
+            out Vector3 mid, out Vector3 outward, out float edgeLen)
+        {
+            mid = Vector3.zero; outward = Vector3.forward; edgeLen = 0f;
+            int hn = b.hull.Length / 2;
+            if (hn < 3) return false;
+            float area2 = 0f, cx = 0f, cz = 0f;
+            for (int k = 0; k < hn; k++)
+            {
+                int k2 = (k + 1) % hn;
+                float ax = b.hull[k * 2], az = b.hull[k * 2 + 1];
+                float bx = b.hull[k2 * 2], bz = b.hull[k2 * 2 + 1];
+                area2 += ax * bz - bx * az;
+                cx += ax; cz += az;
+            }
+            cx /= hn; cz /= hn;
+            bool flip = area2 < 0f;
+            float bestScore = -1e9f;
+            for (int k = 0; k < hn; k++)
+            {
+                int i0 = k, i1 = (k + 1) % hn;
+                if (flip) { int tmp = i0; i0 = i1; i1 = tmp; }
+                float ax = b.hull[i0 * 2], az = b.hull[i0 * 2 + 1];
+                float bx = b.hull[i1 * 2], bz = b.hull[i1 * 2 + 1];
+                float dx = bx - ax, dz = bz - az;
+                float len = Mathf.Sqrt(dx * dx + dz * dz);
+                if (len < 3.2f) continue;
+                Vector3 n = new Vector3(dz / len, 0f, -dx / len);
+                float mx = (ax + bx) * 0.5f, mz = (az + bz) * 0.5f;
+                float tx = rx - mx, tz = rz - mz;
+                float tl = Mathf.Sqrt(tx * tx + tz * tz);
+                if (tl < 0.01f) continue;
+                float dot = (n.x * tx + n.z * tz) / tl;
+                if (dot < 0.12f) continue;
+                float score = len * (0.25f + dot);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    mid = new Vector3(mx, 0f, mz);
+                    outward = n;
+                    edgeLen = len;
+                }
+            }
+            return bestScore > -1e8f;
+        }
+
+        // Picks the prefab box side (plan yaw aligns local X with the hull's
+        // longest edge) whose outward normal best faces the street point.
+        bool FmPickPrefabSignEdge(FmBldPlan plan, float rx, float rz,
+            out Vector3 mid, out Vector3 outward, out float edgeLen)
+        {
+            mid = Vector3.zero; outward = Vector3.forward; edgeLen = 0f;
+            float yaw = plan.yawDeg * Mathf.Deg2Rad;
+            Vector3 axX = new Vector3(Mathf.Cos(yaw), 0f, -Mathf.Sin(yaw));
+            Vector3 axZ = new Vector3(Mathf.Sin(yaw), 0f, Mathf.Cos(yaw));
+            Vector3 c = new Vector3(plan.pos.x, 0f, plan.pos.z);
+            float hw = plan.w * 0.5f, hd = plan.d * 0.5f;
+            Vector3 tx = new Vector3(rx - c.x, 0f, rz - c.z);
+            float tl = Mathf.Max(tx.magnitude, 0.01f);
+            Vector3 dir = tx / tl;
+            float bestScore = -1e9f;
+            Vector3 bestMid = Vector3.zero, bestOut = Vector3.forward;
+            float bestLen = 0f;
+            void TrySide(Vector3 center, Vector3 n, float len)
+            {
+                if (len < 3.0f) return;
+                float dot = Vector3.Dot(n, dir);
+                if (dot < 0.10f) return;
+                float score = len * (0.25f + dot);
+                if (score > bestScore) { bestScore = score; bestMid = center; bestOut = n; bestLen = len; }
+            }
+            TrySide(c + axX * hw, axX, plan.d);
+            TrySide(c - axX * hw, -axX, plan.d);
+            TrySide(c + axZ * hd, axZ, plan.w);
+            TrySide(c - axZ * hd, -axZ, plan.w);
+            if (bestScore <= -1e8f) return false;
+            mid = bestMid; outward = bestOut; edgeLen = bestLen;
+            return true;
+        }
+
+        // Emits one fascia sign quad (4:1 atlas cell) slightly off the wall.
+        bool FmEmitSignQuad(FmTexSlot slot, Vector3 mid, Vector3 outward,
+            float groundY, float bldH, float edgeLen, BrandSignAtlas.SignRect rect)
+        {
+            if (rect == null || edgeLen < 2.0f || bldH < 1.8f) return false;
+            float sw = Mathf.Min(edgeLen * 0.84f, 7.0f);
+            // Keep the exact aspect of the atlas rect (all cells are 4:1).
+            sw = Mathf.Min(sw, edgeLen * 0.94f);
+            float sh = sw * rect.h / Mathf.Max(rect.w, 1);
+            float maxH = Mathf.Max(0.45f, bldH - 0.65f);
+            if (sh > maxH) { sh = maxH; sw = sh * rect.w / Mathf.Max(rect.h, 1); }
+            if (sw < 1.6f || sh < 0.35f) return false;
+            float yc = groundY + Mathf.Min(bldH - sh * 0.5f - 0.12f, 2.35f + sh * 0.55f);
+            if (yc - sh * 0.5f < groundY + 1.4f) yc = groundY + Mathf.Min(bldH * 0.55f, 1.4f + sh * 0.5f);
+            if (yc + sh * 0.5f > groundY + bldH + 0.05f) yc = groundY + bldH - sh * 0.5f - 0.04f;
+            if (yc - sh * 0.5f < groundY + 0.35f) return false;
+            Vector3 up = Vector3.up;
+            Vector3 right = Vector3.Cross(outward, up).normalized; // viewer-right from outside
+            Vector3 c = new Vector3(mid.x, yc, mid.z) + outward * 0.12f;
+            Vector3 lt = c - right * (sw * 0.5f) + up * (sh * 0.5f);
+            Vector3 rt = c + right * (sw * 0.5f) + up * (sh * 0.5f);
+            Vector3 rb = c + right * (sw * 0.5f) - up * (sh * 0.5f);
+            Vector3 lb = c - right * (sw * 0.5f) - up * (sh * 0.5f);
+            float size = BrandSignAtlas.Size;
+            const float inset = 1.5f;
+            float u0 = (rect.x + inset) / size, u1 = (rect.x + rect.w - inset) / size;
+            float vTop = 1f - (rect.y + inset) / size, vBot = 1f - (rect.y + rect.h - inset) / size;
+            int b = slot.V.Count;
+            slot.V.Add(lt); slot.V.Add(rt); slot.V.Add(rb); slot.V.Add(lb);
+            for (int k = 0; k < 4; k++) { slot.N.Add(outward); slot.C.Add(new Color32(255, 255, 255, 255)); }
+            slot.Uv.Add(new Vector2(u0, vTop)); slot.Uv.Add(new Vector2(u1, vTop));
+            slot.Uv.Add(new Vector2(u1, vBot)); slot.Uv.Add(new Vector2(u0, vBot));
+            slot.T.Add(b); slot.T.Add(b + 1); slot.T.Add(b + 2);
+            slot.T.Add(b); slot.T.Add(b + 2); slot.T.Add(b + 3);
+            return true;
+        }
+
+        // Deterministic curated brand id for a building, drawn from the tile's
+        // preferred real-brand list (generated in brand_signs.json).
+        static string FmCuratedBrandId(FmCellData d, int bi, uint hsh)
+        {
+            string tile = FmTileNameAt((d.x0 + d.x1) * 0.5f, (d.z0 + d.z1) * 0.5f);
+            var ids = BrandSignAtlas.QuadrantBrandIds(tile);
+            if (ids != null && ids.Count > 0)
+                return ids[(int)((hsh ^ (uint)(bi * 2654435761u)) % (uint)ids.Count)];
+            var brands = BrandSignAtlas.Brands;
+            if (brands != null && brands.Count > 0)
+                return brands[(int)((hsh >> 5) % (uint)brands.Count)].id;
+            return null;
+        }
+
+        // Tries to emit a sign for one building (OSM-matched brand or curated).
+        bool FmTryEmitBuildingSign(FmTexSlot slot, FmCellData d, FmBuilding b, int bi,
+            FmBldPlan plan, bool forceCurated, uint hsh, float minH, float realH)
+        {
+            string id = null;
+            if (!string.IsNullOrEmpty(b.brand) && BrandSignAtlas.Get(b.brand) != null)
+                id = b.brand;
+            else if (forceCurated)
+                id = FmCuratedBrandId(d, bi, hsh);
+            if (string.IsNullOrEmpty(id)) return false;
+            var rect = BrandSignAtlas.Get(id);
+            if (rect == null) return false;
+            Vector3 mid, outward; float edgeLen;
+            float maxRoadDist = !string.IsNullOrEmpty(b.brand) ? 160f : 65f;
+            if (plan.kind == FmBldKind.Prism || plan.kind == FmBldKind.Landmark || plan.kind == FmBldKind.Gas)
+            {
+                int hn; float cx, cz, area, longest, lx, lz;
+                FmHullStats(b, out hn, out cx, out cz, out area, out longest, out lx, out lz);
+                float dist = FmNearestRoadXZ(d, cx, cz, out float rx, out float rz);
+                if (dist > maxRoadDist) return false;
+                if (!FmPickHullSignEdge(b, rx, rz, out mid, out outward, out edgeLen)) return false;
+                float gy = plan.kind == FmBldKind.Prism ? minH : plan.pos.y + 0.35f;
+                float bh = plan.kind == FmBldKind.Prism ? realH : plan.h + 0.35f;
+                return FmEmitSignQuad(slot, mid, outward, gy, bh, edgeLen, rect);
+            }
+            // Prefabs (city/lowrise/house): place on the actual box wall facing the street.
+            {
+                Vector3 c = plan.pos;
+                float dist = FmNearestRoadXZ(d, c.x, c.z, out float rx, out float rz);
+                if (dist > maxRoadDist) return false;
+                if (!FmPickPrefabSignEdge(plan, rx, rz, out mid, out outward, out edgeLen)) return false;
+                return FmEmitSignQuad(slot, mid, outward, c.y + 0.35f, plan.h + 0.35f, edgeLen, rect);
             }
         }
 
@@ -1327,10 +1557,21 @@ namespace KareraSpec
             if (d.buildings != null && d.buildings.Count > 0)
             {
                 var bud = new FmBldBudget();
+                _fmSignPlans.Clear(); _fmSignDone.Clear();
+                FmTexSlot signSlot = null;
+                int signsInCell = 0;
+                int bcount = d.buildings.Count;
+                bool urbanCell = bcount >= FmUrbanMinHulls;
+                bool haveAtlas = BrandSignAtlas.RectCount > 0;
+                int minSigns = bcount >= 80 ? 3 : bcount >= 40 ? 2 : bcount >= 5 ? 1 : 0;
+                float curatedProb = bcount >= 80 ? 0.055f : bcount >= 40 ? 0.050f
+                                  : bcount >= 20 ? 0.045f : bcount >= 10 ? 0.035f : bcount >= 5 ? 0.020f : 0f;
                 for (int bi = 0; bi < d.buildings.Count; bi++)
                 {
                     var b = d.buildings[bi];
                     var plan = FmPlanBuilding(d, th, bud, bi, b, gh, n, x0, z0, invX, invZ, lod);
+                    _fmSignPlans.Add(plan);
+                    _fmSignDone.Add(false);
                     var rot = Quaternion.Euler(0f, plan.yawDeg, 0f);
                     if (plan.kind == FmBldKind.Prism)
                     {
@@ -1339,9 +1580,8 @@ namespace KareraSpec
                             FmEmitUrbanHull(batch, d, b, bi, gh, n, x0, z0, invX, invZ, texTint);
                             cityHullsEmitted++;
                         }
-                        continue;
                     }
-                    if (plan.kind == FmBldKind.House)
+                    else if (plan.kind == FmBldKind.House)
                     {
                         var hv = _fmmHouses[plan.variant];
                         FmTexAddVariant(batch, hv, plan.pos, plan.yawDeg, new Vector3(plan.scale, plan.scale, plan.scale), texTint);
@@ -1381,7 +1621,83 @@ namespace KareraSpec
                                 new Vector3(plan.w * 0.55f, plan.h, plan.d * 0.55f), rot);
                         }
                     }
+
+                    // ---- 1b. brand / place-name fascia sign ----
+                    if (!haveAtlas) continue;
+                    bool osmBrand = !string.IsNullOrEmpty(b.brand) && BrandSignAtlas.Get(b.brand) != null;
+                    int hnS; float cxS, czS, areaS, longestS, lxS, lzS;
+                    FmHullStats(b, out hnS, out cxS, out czS, out areaS, out longestS, out lxS, out lzS);
+                    uint hshS = FmHash((uint)(d.id * 73856093 ^ bi * 19349663 ^ (int)(cxS * 13f) ^ (int)(czS * 17f)));
+                    float rBrand = ((hshS >> 4) & 0xffff) / 65535f;
+                    bool curated = !osmBrand && urbanCell && areaS >= 22f && hnS >= 3
+                                   && rBrand < curatedProb;
+                    if (!osmBrand && !curated) continue;
+                    float minHS = float.MaxValue;
+                    for (int k = 0; k < hnS; k++)
+                    {
+                        float hy = FmGridHeight(gh, n, (b.hull[k * 2] - x0) * invX, (b.hull[k * 2 + 1] - z0) * invZ);
+                        if (hy < minHS) minHS = hy;
+                    }
+                    if (minHS > 1e8f) minHS = b.baseY;
+                    float realHS = FullMapBuildingRules.HeightFor(areaS, hshS, b.levels, b.heightM);
+                    if (signSlot == null) signSlot = FmTexSlotFor(batch, BrandSignAtlas.Mat());
+                    if (FmTryEmitBuildingSign(signSlot, d, b, bi, plan, curated, hshS, minHS, realHS))
+                    {
+                        _fmSignDone[bi] = true;
+                        signsInCell++;
+                        if (!_fmSignLogged)
+                        {
+                            _fmSignLogged = true;
+                            UnityEngine.Debug.Log($"TrackBuilder: brand sign placed in cell {d.ci},{d.cz} brand={b.brand} signs={signsInCell}");
+                        }
+                    }
+                    else if (signSlot.V.Count == 0)
+                    {
+                        batch.Remove(signSlot);
+                        signSlot = null;
+                    }
                 }
+                // Guarantee a minimum signage presence in urban cells: promote
+                // the best-footprint unsigned hulls deterministically.
+                if (haveAtlas && signsInCell < minSigns)
+                {
+                    for (int pass = 0; pass < minSigns && signsInCell < minSigns; pass++)
+                    {
+                        int bestBi = -1; float bestScore = -1f;
+                        for (int bi = 0; bi < d.buildings.Count; bi++)
+                        {
+                            if (_fmSignDone[bi]) continue;
+                            var b = d.buildings[bi];
+                            int hn2; float cx2, cz2, area2, longest2, lx2, lz2;
+                            FmHullStats(b, out hn2, out cx2, out cz2, out area2, out longest2, out lx2, out lz2);
+                            if (hn2 < 3 || area2 < 18f) continue;
+                            uint hs = FmHash((uint)(d.id * 73856093 ^ bi * 19349663 ^ (int)(cx2 * 13f) ^ (int)(cz2 * 17f)));
+                            float score = area2 * (0.35f + ((hs >> 16) & 0xff) / 255f);
+                            if (score > bestScore) { bestScore = score; bestBi = bi; }
+                        }
+                        if (bestBi < 0) break;
+                        _fmSignDone[bestBi] = true;
+                        var bb = d.buildings[bestBi];
+                        var bp = _fmSignPlans[bestBi];
+                        int hnB; float cxB, czB, areaB, longestB, lxB, lzB;
+                        FmHullStats(bb, out hnB, out cxB, out czB, out areaB, out longestB, out lxB, out lzB);
+                        uint hshB = FmHash((uint)(d.id * 73856093 ^ bestBi * 19349663 ^ (int)(cxB * 13f) ^ (int)(czB * 17f)));
+                        float minHB = float.MaxValue;
+                        for (int k = 0; k < hnB; k++)
+                        {
+                            float hy = FmGridHeight(gh, n, (bb.hull[k * 2] - x0) * invX, (bb.hull[k * 2 + 1] - z0) * invZ);
+                            if (hy < minHB) minHB = hy;
+                        }
+                        if (minHB > 1e8f) minHB = bb.baseY;
+                        float realHB = FullMapBuildingRules.HeightFor(areaB, hshB, bb.levels, bb.heightM);
+                        if (signSlot == null) signSlot = FmTexSlotFor(batch, BrandSignAtlas.Mat());
+                        bool ok = FmTryEmitBuildingSign(signSlot, d, bb, bestBi, bp, true, hshB, minHB, realHB);
+                        if (ok) signsInCell++;
+                        else if (signSlot.V.Count == 0) { batch.Remove(signSlot); signSlot = null; }
+                    }
+                }
+                _fmSignsByCell[d.id] = signsInCell;
+                _fmPrefabsByCell[d.id] = cityPrefabsEmitted;
             }
             if (cityHullsEmitted > 0)
             {

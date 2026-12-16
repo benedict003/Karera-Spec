@@ -62,10 +62,22 @@ Unity batchmode (Windows):
   `city_roof.jpg`, Karera/Lite, per-building vertex tint) at LOD0/1; LOD2 keeps
   cheap vertex prisms. `CityBuildingFactory` loads `CityBuildings` (15 buildings
   from Buildings.obj, single 2048² atlas, decimated >6k tris) and `CityLowRise`
-  (6 city2 buildings, metadata `realWorldScale`); `FmPlanBuilding` budgets
-  prefabs per urban cell (density-scaled, anchored largest hull; LOD0 cap
-  9–22k tris, LOD1 9k) — 2,157 prefabs across all 853 urban cells, box
-  colliders on hull footprints. Audit log: `TILEAUDIT CITYBLD`.
+  (6 city2 buildings, metadata `realWorldScale`). **Real size:** heights use
+  `FullMapBuildingRules.HeightFor` — real OSM `building:levels`/`height` when
+  matched (1,293 OSM tag entries, 196 named/branded hulls matched via
+  `fullmap_building_tags.json`, 25 m centroid radius), otherwise a real
+  Philippine low-rise footprint model (houses 1–2 storeys 3–6 m, shophouses 2–3,
+  institutions 3–5; clamp 2.8–18 m). Prefabs (`FmPlanBuilding` +
+  `FmPickFittingPrefab`) pick the variant whose uniform real-metre scale best
+  matches hull footprint (≤~1.08× area) AND target real height (no 40–54 m
+  towers) — 2,222 prefabs, box colliders. **Brands:** `BrandSignAtlas` +
+  `brand_signs.json` (one 2048² 64-cell atlas, 36 real PH brands + local
+  storefronts/civic signs) emits fascia quads in `FmTex_*` on OSM named/branded
+  buildings and density-scaled curated streetfronts (min 1–3 signs per urban
+  cell); 2,510 signs in 681 cells, 24/24 quadrants. Audit logs:
+  `TILEAUDIT CITYBLD`, `TILEAUDIT <tile> BLD ...` (per quadrant, fails if
+  buildings==0 / signs==0 / height>18 m), `TILEAUDIT BRAND`; per-tile table
+  `Docs/FullMapBuildingsPerTile.md`, data audit `node Tools/verify_fullmap_buildings.js`.
 - Road-edge shoulders: `AddSkirtEdge` stores a flat 2.6 m apron per road
   boundary edge; `AddFmShoulders` emits it at road-edge grade with an outer drop
   to terrain into the cell mesh (LOD0/1, visual-only, no collider), urban

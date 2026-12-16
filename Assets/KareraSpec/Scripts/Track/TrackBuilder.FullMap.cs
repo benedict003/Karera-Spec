@@ -60,6 +60,15 @@ namespace KareraSpec
         {
             public float baseY, topY;
             public float[] hull; // world XZ pairs
+            public float cx, cz;  // hull centroid (world XZ)
+            // Real-world metadata matched from OSM tags (fullmap_building_tags):
+            // levels/height override the footprint height model; brand/name
+            // drive facade signage on branded buildings.
+            public int levels;
+            public float heightM;
+            public string brand;   // brand/sign text ("" = none)
+            public string tagKind; // osm category (amenity/shop/office/...)
+            public bool tagMatched;
         }
         class FmCellData
         {
@@ -449,10 +458,116 @@ namespace KareraSpec
                     BuildFmRoadLods();
                     ConformFullMapCellsToRoads();
                     BuildFmRoadAnchors();
+                    LoadFullMapBuildingTags();
                 }
                 _fmDataLoaded = true;
             }
             _fmCells = new FmCell[FM_COLS * FM_ROWS];
+        }
+
+        [Serializable]
+        class FmOsmBuildingTag
+        {
+            public float wx, wz;
+            public string name, brand, sign, kind;
+            public int levels;
+            public float height;
+        }
+
+        [Serializable]
+        class FmOsmBuildingTagFile
+        {
+            public List<FmOsmBuildingTag> buildings;
+        }
+
+        // Matches real OSM building tags (name/brand/building:levels/height)
+        // to the nearest FullMap hull centroid so heights reflect real
+        // storeys and branded buildings carry their real signage text.
+        void LoadFullMapBuildingTags()
+        {
+            if (_fmCellData == null) return;
+            int hullCount = 0;
+            for (int ci = 0; ci < _fmCellData.Length; ci++)
+            {
+                var d = _fmCellData[ci];
+                if (d == null || d.buildings == null) continue;
+                for (int bi = 0; bi < d.buildings.Count; bi++)
+                {
+                    var b = d.buildings[bi];
+                    int hn = b.hull != null ? b.hull.Length / 2 : 0;
+                    if (hn < 1) continue;
+                    float sx = 0f, sz = 0f;
+                    for (int k = 0; k < hn; k++) { sx += b.hull[k * 2]; sz += b.hull[k * 2 + 1]; }
+                    b.cx = sx / hn; b.cz = sz / hn;
+                    hullCount++;
+                }
+            }
+            _fmBuildingsTotal = hullCount;
+            var ta = Resources.Load<TextAsset>("Data/fullmap_building_tags");
+            if (ta == null)
+            {
+                UnityEngine.Debug.Log("TrackBuilder: fullmap_building_tags.json missing (OSM heights/brands not applied)");
+                return;
+            }
+            FmOsmBuildingTagFile file = null;
+            try { file = JsonUtility.FromJson<FmOsmBuildingTagFile>(ta.text); }
+            catch (Exception e) { UnityEngine.Debug.LogWarning($"TrackBuilder: building tags parse failed: {e.Message}"); }
+            if (file == null || file.buildings == null) return;
+            // Branded/named entries claim hulls first so generic level tags merge.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int ei = 0; ei < file.buildings.Count; ei++)
+                {
+                    var e = file.buildings[ei];
+                    if (e == null) continue;
+                    bool named = !string.IsNullOrEmpty(e.sign) || !string.IsNullOrEmpty(e.name) || !string.IsNullOrEmpty(e.brand);
+                    if ((pass == 0) != named) continue;
+                    int cid = FmCellIndex(e.wx, e.wz);
+                    int ci0 = cid % FM_COLS, cz0 = cid / FM_COLS;
+                    FmBuilding best = null;
+                    float bestD2 = 25f * 25f;
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        int ncz = cz0 + dz; if (ncz < 0 || ncz >= FM_ROWS) continue;
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int nci = ci0 + dx; if (nci < 0 || nci >= FM_COLS) continue;
+                            var d = _fmCellData[ncz * FM_COLS + nci];
+                            if (d == null || d.buildings == null) continue;
+                            for (int bi = 0; bi < d.buildings.Count; bi++)
+                            {
+                                var b = d.buildings[bi];
+                                float ddx = b.cx - e.wx, ddz = b.cz - e.wz;
+                                float dd = ddx * ddx + ddz * ddz;
+                                if (dd >= bestD2) continue;
+                                if (named && b.tagMatched && pass == 0 && b.brand != null && !string.IsNullOrEmpty(b.brand)) continue;
+                                if (pass == 0 && b.tagMatched) continue; // keep first named entry
+                                if (pass == 1 && b.tagMatched) continue; // named entry already merged
+                                bestD2 = dd; best = b;
+                            }
+                        }
+                    }
+                    if (best == null) continue;
+                    if (pass == 0)
+                    {
+                        best.tagMatched = true;
+                        best.levels = e.levels;
+                        best.heightM = e.height;
+                        best.tagKind = e.kind;
+                        string sign = !string.IsNullOrEmpty(e.sign) ? e.sign
+                                    : !string.IsNullOrEmpty(e.brand) ? e.brand
+                                    : e.name;
+                        best.brand = sign;
+                        _fmBuildingsTagged++;
+                    }
+                    else
+                    {
+                        if (e.levels > 0) { best.levels = e.levels; best.tagMatched = true; }
+                        if (e.height > 0) { best.heightM = e.height; best.tagMatched = true; }
+                    }
+                }
+            }
+            UnityEngine.Debug.Log($"TrackBuilder: building tags applied hulls={hullCount} matched={_fmBuildingsTagged} entries={file.buildings.Count}");
         }
 
         // Far-LOD road variants, precomputed once at load: global vertex
@@ -1557,6 +1672,72 @@ namespace KareraSpec
             prefabCells = _fmCityPrefabCells.Count;
             prefabQuadrants = FmQuadrantsOf(_fmCityPrefabCells);
             prefabCount = _fmCityPrefabCount;
+        }
+
+        // Brand signage coverage across the map (all quadrants check).
+        public void FullMapBrandCoverage(out int cells, out int quadrants, out long signs, out int namedHulls)
+        {
+            var set = new HashSet<int>();
+            signs = 0;
+            foreach (var kv in _fmSignsByCell)
+            {
+                if (kv.Value <= 0) continue;
+                set.Add(kv.Key);
+                signs += kv.Value;
+            }
+            cells = set.Count;
+            quadrants = FmQuadrantsOf(set);
+            namedHulls = _fmBuildingsTagged;
+        }
+
+        // Per-quadrant building stats for the 24-tile audit: real-scale
+        // height distribution (2-story cities etc.), prefab/sign coverage.
+        public void FullMapBuildingTileStats(string tileId,
+            out int buildings, out int cells, out int urbanCells, out int namedHulls,
+            out int prefabs, out int signs, out float hMin, out float hMed, out float hMax, out int overMax)
+        {
+            buildings = cells = urbanCells = namedHulls = prefabs = signs = overMax = 0;
+            hMin = float.MaxValue; hMed = hMax = 0f;
+            if (!FmTileBoundsOf(tileId, out float tx0, out float tx1, out float tz0, out float tz1)
+                || _fmCellData == null) { hMin = 0f; return; }
+            var heights = new List<float>();
+            for (int ci = 0; ci < _fmCellData.Length; ci++)
+            {
+                var d = _fmCellData[ci];
+                if (d == null) continue;
+                float ccx = (d.x0 + d.x1) * 0.5f, ccz = (d.z0 + d.z1) * 0.5f;
+                if (ccx < tx0 || ccx >= tx1 || ccz < tz0 || ccz >= tz1) continue;
+                cells++;
+                int n = d.buildings != null ? d.buildings.Count : 0;
+                buildings += n;
+                if (n >= FmUrbanMinHulls) urbanCells++;
+                if (_fmPrefabsByCell.TryGetValue(d.id, out int pc)) prefabs += pc;
+                if (_fmSignsByCell.TryGetValue(d.id, out int sc)) signs += sc;
+                if (d.buildings == null) continue;
+                for (int bi = 0; bi < n; bi++)
+                {
+                    var b = d.buildings[bi];
+                    if (!string.IsNullOrEmpty(b.brand)) namedHulls++;
+                    int hn = b.hull != null ? b.hull.Length / 2 : 0;
+                    if (hn < 3) continue;
+                    float area2 = 0f;
+                    for (int k = 0; k < hn; k++)
+                    {
+                        int k2 = (k + 1) % hn;
+                        area2 += b.hull[k * 2] * b.hull[k2 * 2 + 1] - b.hull[k2 * 2] * b.hull[k * 2 + 1];
+                    }
+                    float area = Mathf.Max(Mathf.Abs(area2) * 0.5f, 15f);
+                    uint hsh = FmHash((uint)(d.id * 73856093 ^ bi * 19349663 ^ (int)(b.cx * 13f) ^ (int)(b.cz * 17f)));
+                    float rh = FullMapBuildingRules.HeightFor(area, hsh, b.levels, b.heightM);
+                    heights.Add(rh);
+                    if (rh < hMin) hMin = rh;
+                    if (rh > hMax) hMax = rh;
+                    if (rh > FullMapBuildingRules.MaxHeight + 0.01f) overMax++;
+                }
+            }
+            if (heights.Count == 0) { hMin = 0f; return; }
+            heights.Sort();
+            hMed = heights[heights.Count / 2];
         }
 
         // ------------------------------------------------------------------
@@ -2709,8 +2890,7 @@ namespace KareraSpec
                 // deterministic hash jitter (two-storey houses share
                 // footprints with one-storey ones).
                 float footprint = Mathf.Max(Mathf.Abs(area2) * 0.5f, 15f);
-                float jitter = ((hsh >> 16) % 100) / 100f * 1.1f - 0.3f;
-                float realH = Mathf.Clamp(3.2f + 1.25f * Mathf.Log(footprint / 55f) * 1.442695f + jitter, 2.6f, 9.0f);
+                float realH = FullMapBuildingRules.HeightFor(footprint, hsh, b.levels, b.heightM);
                 float baseY = minH - 1.0f;
                 float topY = minH + realH;
                 Color32 wall = FmWallCols[hsh % FmWallCols.Length];

@@ -214,6 +214,35 @@ placement philosophy, then anchor every object to its real-world location:
   colours (10,18,7)/(12,23,9), so ROADGAP/SKIRT/SEAM audits are unchanged.
 - Audit log: `TILEAUDIT CITYBLD hullCells=... hullQuadrants=.../24 hulls=...
   prefabCells=... prefabQuadrants=.../24 prefabs=...`.
+- **Real-life building sizes**: `Assets/KareraSpec/Scripts/Track/FullMapBuildingRules.cs`
+  (`HeightFor`) gives true-metre roof heights: OSM `building:levels` →
+  `levels*3.05 + 0.55 m` clamped 2.8–18 m (e.g. Capitol Plaza Hotel 5F =
+  15.8 m), OSM `height` metres override, otherwise footprint-area model
+  (houses 1–2F 3–6 m, shophouses 2–3F, commercial/institutional 2–4F, large
+  campus/civic 3–5F). `TrackBuilder.LoadFullMapBuildingTags` matches
+  `Resources/Data/fullmap_building_tags.json` entries to nearest hull centroid
+  (25 m) and stores levels/height/brand on `FmBuilding`. Prefab scaling
+  (`FmPickFittingPrefab`) evaluates all kit variants per hull, normalises
+  lowrise by metadata `realWorldScale`, fits footprint to ≤1.08× hull area,
+  caps height at real target ×1.08, and picks the best footprint+height match.
+  No 20–44 m towers remain; per-tile medians are 3.4–6.2 m, max 15.8 m.
+- **Brand-name signage**: `Tools/brand_signs_defs.json` + `Tools/gen_brand_signs.ps1`
+  generate `Resources/Textures/BrandSigns/brand_signs.jpg` (2048², 4×16 cells
+  of 512×128) and `Resources/Data/brand_signs.json` (rects + `quadrants`
+  preferred lists for all 24 tiles). `BrandSignAtlas` loads one shared
+  Karera/Lite material (`_Cull 0`, `_FillLight 0.55`). `AddFmDressing` places
+  fascia quads on: (a) OSM-matched named/branded hulls (brands like Jollibee,
+  BPI, Landbank, Metrobank, PNB, PSBank, Mercury Drug, Petron, Total, Max's,
+  Mitsubishi, plus civic places like Quirino Provincial Capitol, Capitol Plaza
+  Hotel, Santiago City Hall, Aglipay Municipal Hall, Saint Mark Parish Church),
+  and (b) deterministic curated brands from the tile's quadrant list on
+  street-facing urban hulls (min 1/2/3 signs for 5+/40+/80+ hull cells). Signs
+  sit 0.12 m off the street-facing facade/box side above the ground-floor
+  fascia, clamped inside the building height; prefab signs use the actual box
+  wall. Diagnostics: `TILEAUDIT <tile> BLD buildings=... signs=... heightMin/Med/Max`,
+  `TILEAUDIT BRAND signCells=... signQuadrants=24/24 signs=... osmNamedHulls=...`;
+  `node Tools/verify_fullmap_buildings.js --md Docs/FullMapBuildingsPerTile.md`
+  checks footprints/tags/brands per quadrant (24/24 PASS).
 
 ### Brainstorm — next kit ideas for per-tile agents
 - Junction decals: kit63 zebra crosswalk strips and kit07 STOP bars from

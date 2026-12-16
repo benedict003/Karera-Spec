@@ -716,12 +716,29 @@ namespace KareraSpec.Editor
                     acc.ExpectedCells = expected;
                     ReportTile(tile, acc);
                 }
+                // Per-quadrant building audit: real-scale heights, prefab and
+                // brand-sign coverage. Full 24-tile sweep requires every tile
+                // to have buildings at realistic heights (<=18 m) and at least
+                // one brand/place sign.
+                bool fullSweep = onlyTiles == null;
+                foreach (var tile in reportTiles)
+                {
+                    tb.FullMapBuildingTileStats(tile, out int bBld, out int bCells, out int bUrban,
+                        out int bNamed, out int bPrefabs, out int bSigns,
+                        out float bHMin, out float bHMed, out float bHMax, out int bOver);
+                    bool bldOk = bBld > 0 && bOver == 0 && bHMax <= 18.01f && (!fullSweep || bSigns > 0);
+                    Debug.Log($"TILEAUDIT {tile} BLD buildings={bBld} cells={bCells} urbanCells={bUrban} named={bNamed} prefabs={bPrefabs} signs={bSigns} heightMin={N(bHMin)} heightMed={N(bHMed)} heightMax={N(bHMax)} over18={bOver}");
+                    if (fullSweep && !bldOk)
+                        Debug.Log($"TILEAUDIT {tile} FAIL BLD buildings={bBld} signs={bSigns} maxH={N(bHMax)} over18={bOver} (want buildings>0, signs>0, heights<=18 m)");
+                }
                 tb.FullMapCityKitCoverage(out int ckCells, out int ckTiles);
                 tb.FullMapCityKitRoadCoverage(out int ckRoadCells, out int ckRoadTiles, out long ckRoadTris);
                 Debug.Log($"TILEAUDIT CITYKIT cells={ckCells} quadrants={ckTiles}/24 (modular pavement plazas, road-cleared) | roadCells={ckRoadCells} roadQuadrants={ckRoadTiles}/24 roadOverlayTris={ckRoadTris} (kit road skin, all roads)");
                 tb.FullMapCityBuildingCoverage(out int cbHullCells, out int cbHullTiles, out long cbHullCount,
                     out int cbPrefabCells, out int cbPrefabTiles, out int cbPrefabCount);
                 Debug.Log($"TILEAUDIT CITYBLD hullCells={cbHullCells} hullQuadrants={cbHullTiles}/24 hulls={cbHullCount} (textured facade city buildings) | prefabCells={cbPrefabCells} prefabQuadrants={cbPrefabTiles}/24 prefabs={cbPrefabCount} (Buildings.obj/city lowrise)");
+                tb.FullMapBrandCoverage(out int brCells, out int brQuads, out long brSigns, out int brNamed);
+                Debug.Log($"TILEAUDIT BRAND signCells={brCells} signQuadrants={brQuads}/24 signs={brSigns} osmNamedHulls={brNamed} (real brand/place fascia signs)");
                 Debug.Log($"TILEAUDIT SUMMARY label={label} foci={foci.Count} cellsAudited={auditedCells.Count} elapsedMs={swAll.ElapsedMilliseconds}");
             }
             finally { Object.DestroyImmediate(go); }
