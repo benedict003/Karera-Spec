@@ -226,3 +226,38 @@ carriageway seated into the terrain.
   uses it for the FullMap in race and free drive; `UpdateRaceProgress`
   auto-returns a car >70 m from any road after 2.5 s (or immediately past
   90 m). Workflow notes: `AGENTS.md`, `Docs/AgentsCookbook.md`.
+
+## Player size for real-life immersion - web check & 1:1 restore (2026-12-16)
+
+Web-checked references:
+- **Cars (Wikipedia):** Toyota Sprinter Trueno AE86 — length 4,205-4,215 mm,
+  width 1,625 mm, height 1,335 mm, wheelbase 2,400 mm. Honda Civic Type R
+  (FK8) — length 4,557 mm, width 1,877 mm, height 1,434 mm, wheelbase
+  2,700 mm. Game targets match (AE86 4.21 m, Civic 4.56 m; procedural cars
+  3.96-4.78 m long x 1.68-1.92 m wide x 1.24-1.48 m high).
+- **Human scale (Wikipedia Human height):** modern adult averages sit around
+  1.6-1.8 m; real car roofs (1.24-1.48 m) land at chest/neck height, a 7 m
+  streetlight is ~4x a person, and 4.9-12.8 m OSM carriageways carry 2-4
+  lanes at 2.5-3.2 m per lane.
+- **Third-person immersion:** modern open-world racing/chase cameras
+  (GTA/Forza-class) sit about 2-2.5 m above ground and 4.5-5.5 m behind the
+  car with ~90-100 deg horizontal FOV, framing the car at ~20-26% of screen
+  width so road, terrain and props dominate while the car stays readable.
+
+Changes:
+- **CarScale restored to 1.0** in `CarVisualFactory` (was 0.64 after a later
+  visual-only shrink; a 4.21 m AE86 was effectively 2.7 m long and 1.04 m
+  wide against life-size roads and parked traffic). Visual rig, wheel rig,
+  body collider and WheelColliders all now match the real 1:1 dimensions.
+- **Chase camera** re-framed for 1:1 cars: offset `(0, 2.25, -5.4)` m,
+  look height 1.05 m (body/beltline), hFOV 100; `ChaseCamera.cs`, the saved
+  `Assets/Scenes/KareraSpec.unity` camera and `KareraSceneSetup.cs` are in
+  sync. `CameraVerify` framing bounds updated to the real-car range
+  (horizontal 4.6-6.0 m, height 1.8-2.7 m).
+- At this framing a 1.63-1.88 m wide car sits ~3.0-3.3 m from the lens and
+  covers ~22-26% of screen width - matching the web-checked convention.
+
+Verification: `VerifyAll.RunRelevant` 30/30 (CameraVerify 4/4,
+CarTuningVerify 3/3), `RoadGroundAudit.RunTiles` 24/24 PASS; live player
+screenshots confirm the 1:1 car sits naturally in the 3.35 m lane beside
+streetlights, houses and parked traffic.

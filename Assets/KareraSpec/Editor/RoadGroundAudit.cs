@@ -498,10 +498,10 @@ namespace KareraSpec.Editor
                 }
                 Debug.Log($"TILEAUDIT foci={foci.Count} label={label}");
 
-                // Skirt tris now carry a top-darkened gradient: tops (7,11,4),
-                // outers (14,24,9) in bytes (see EmitSkirtQuad).
-                var skirtTopCol = new Color(7f / 255f, 11f / 255f, 4f / 255f);
-                var skirtOutCol = new Color(14f / 255f, 24f / 255f, 9f / 255f);
+                // Skirt tris carry a forest-matched top/outer gradient:
+                // tops (10,18,7), outers (12,23,9) in bytes (see EmitSkirtQuad).
+                var skirtTopCol = new Color(10f / 255f, 18f / 255f, 7f / 255f);
+                var skirtOutCol = new Color(12f / 255f, 23f / 255f, 9f / 255f);
                 bool IsSkirtCol(Color c) =>
                     (Mathf.Abs(c.r - skirtTopCol.r) < 0.01f && Mathf.Abs(c.g - skirtTopCol.g) < 0.01f && Mathf.Abs(c.b - skirtTopCol.b) < 0.01f) ||
                     (Mathf.Abs(c.r - skirtOutCol.r) < 0.01f && Mathf.Abs(c.g - skirtOutCol.g) < 0.01f && Mathf.Abs(c.b - skirtOutCol.b) < 0.01f);

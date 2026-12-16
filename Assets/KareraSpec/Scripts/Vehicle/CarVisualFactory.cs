@@ -93,14 +93,14 @@ namespace KareraSpec
             if (prefab != null) BuildFromModel(visualRoot, prefab, def, paint, built);
             else BuildProcedural(visualRoot, def, paint, built);
 
-            // Cars are built at true 1:1 real-world size (the previous global
-            // 0.85x shrink made every car 15% too small against real-size
-            // roads, houses and parked traffic). CarScale is kept as the
-            // single alignment hook for visual rig / wheel rig / collider.
-            // 0.64 (was 0.7): another visible size cut after the chase-camera
-            // pull-back; the body is ~2.85 m long, still wider than one lane
-            // line and clearly readable next to the real-size parked cars.
-            const float CarScale = 0.64f;
+            // True 1:1 real-world scale (web-checked, Docs/ScaleAudit.md):
+            // AE86 4.21 x 1.63 x 1.34 m, Civic FK8 4.56 x 1.88 x 1.43 m,
+            // procedural cars 3.96-4.78 m long / 1.68-1.92 m wide. The old
+            // 0.64x shrink made every player car ~2.7 m long against real
+            // 4.9-12.8 m roads and life-size parked traffic, breaking
+            // immersion. CarScale stays as the single alignment hook for
+            // visual rig / wheel rig / collider.
+            const float CarScale = 1.0f;
             visualRoot.transform.localScale *= CarScale;
             if (built.WheelPositions != null)
                 for (int i = 0; i < built.WheelPositions.Length; i++) built.WheelPositions[i] *= CarScale;

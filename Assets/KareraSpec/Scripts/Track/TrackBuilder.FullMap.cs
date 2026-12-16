@@ -46,6 +46,10 @@ namespace KareraSpec
             public int nx, ny;
             public float x0, z0, dx, dz, yMin, yRange;
             public float[] h;
+            // Per-tile hill shaping (ShapeFullMapTerrain): raw elevation range,
+            // slope-weighted hillside band and monotone shaping LUT.
+            public float hillLo, hillHi, hillCenter, hillSteep, hillWide, hillRock;
+            public float[] hillLut;
         }
         class FmMesh
         {
@@ -254,6 +258,7 @@ namespace KareraSpec
             }
             _fmCellData = null;
             _fmTiles = null;
+            _fmRoadDist = null;
             _fmDataLoaded = false;
             if (_fmMarkerMesh != null) { DestroyFmObj(_fmMarkerMesh, false); _fmMarkerMesh = null; }
             if (_fmRoadLinesMesh != null) { DestroyFmObj(_fmRoadLinesMesh, false); _fmRoadLinesMesh = null; }
@@ -428,7 +433,20 @@ namespace KareraSpec
                         }
                     }
                 }
-                if (_fmTiles != null && _fmCellData != null) { BuildFmRoadLods(); ConformFullMapCellsToRoads(); BuildFmRoadAnchors(); }
+                if (_fmTiles != null && _fmCellData != null)
+                {
+                    // Shape the hills AFTER roads/skirts are bucketed from the
+                    // raw DEM, with a road-corridor mask (zero shaping within
+                    // 120 m of any road, full beyond 360 m) so road bench
+                    // conform, skirts, props and road audits behave exactly
+                    // like the raw DEM near every carriageway.
+                    if (_fmThemes == null) LoadFmThemes();
+                    BuildFmRoadDistanceField();
+                    ShapeFullMapTerrain();
+                    BuildFmRoadLods();
+                    ConformFullMapCellsToRoads();
+                    BuildFmRoadAnchors();
+                }
                 _fmDataLoaded = true;
             }
             _fmCells = new FmCell[FM_COLS * FM_ROWS];
@@ -545,7 +563,7 @@ namespace KareraSpec
         void ConformFullMapCellsToRoads()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var cfgs = new[] { (n: 20, full: 23f, fade: 37f), (n: 10, full: 30f, fade: 60f), (n: 8, full: 55f, fade: 85f), (n: 4, full: 55f, fade: 105f) };
+            var cfgs = new[] { (n: 24, full: 23f, fade: 37f), (n: 16, full: 30f, fade: 60f), (n: 12, full: 55f, fade: 85f), (n: 8, full: 55f, fade: 105f) };
             const float PullCap = 24f;
             long totalSamples = 0;
             var samples = new List<Vector3>();
@@ -1128,6 +1146,316 @@ namespace KareraSpec
         }
 
         // ------------------------------------------------------------------
+        // Per-tile hill shaping (real DEM contrast + high-ground widening)
+        // ------------------------------------------------------------------
+        const int FmHillLutN = 512;
+        const float FmHillMaxDevFrac = 0.08f; // accuracy cap: |dh| <= 8% of tile relief
+        const float FmHillBlendBand = 140f;   // border feather so neighbouring tiles meet seamlessly
+        const float FmRoadMaskInner = 120f;   // no hill warp within 120 m of any road
+        const float FmRoadMaskOuter = 360f;   // full hill warp beyond 360 m
+        const float FmRoadDistCell = 30f;
+        int _fmRoadDistW, _fmRoadDistH;
+        float[] _fmRoadDist;
+        readonly float[] _fmTileRockArr = new float[24];
+
+        // Coarse 30 m distance-to-road field over the world rect, built from
+        // the bucketed roadTop soup (vertices + edge midpoints) and a two-pass
+        // chamfer transform. Used to fade the hill shaping out toward roads.
+        void BuildFmRoadDistanceField()
+        {
+            int gw = Mathf.CeilToInt((FM_MAX_X - FM_MIN_X) / FmRoadDistCell) + 1;
+            int gh = Mathf.CeilToInt((FM_MAX_Z - FM_MIN_Z) / FmRoadDistCell) + 1;
+            _fmRoadDistW = gw; _fmRoadDistH = gh;
+            var d = new float[gw * gh];
+            const float INF = 1e9f;
+            for (int i = 0; i < d.Length; i++) d[i] = INF;
+            void Mark(float x, float z)
+            {
+                int ix = Mathf.Clamp(Mathf.FloorToInt((x - FM_MIN_X) / FmRoadDistCell), 0, gw - 1);
+                int iz = Mathf.Clamp(Mathf.FloorToInt((z - FM_MIN_Z) / FmRoadDistCell), 0, gh - 1);
+                d[iz * gw + ix] = 0f;
+            }
+            for (int ci = 0; ci < _fmCellData.Length; ci++)
+            {
+                var data = _fmCellData[ci];
+                if (data == null || data.roadTop.Count < 9) continue;
+                var list = data.roadTop;
+                for (int i = 0; i + 8 < list.Count; i += 9)
+                {
+                    float ax = list[i], az = list[i + 2];
+                    float bx = list[i + 3], bz = list[i + 5];
+                    float cx = list[i + 6], cz = list[i + 8];
+                    Mark(ax, az); Mark(bx, bz); Mark(cx, cz);
+                    Mark((ax + bx) * 0.5f, (az + bz) * 0.5f);
+                    Mark((bx + cx) * 0.5f, (bz + cz) * 0.5f);
+                    Mark((cx + ax) * 0.5f, (cz + az) * 0.5f);
+                    Mark((ax + bx + cx) / 3f, (az + bz + cz) / 3f);
+                }
+            }
+            float w1 = FmRoadDistCell, w2 = FmRoadDistCell * 1.41421356f;
+            for (int z = 0; z < gh; z++)
+            {
+                int row = z * gw;
+                for (int x = 0; x < gw; x++)
+                {
+                    int idx = row + x;
+                    float v = d[idx];
+                    if (x > 0) v = Mathf.Min(v, d[idx - 1] + w1);
+                    if (z > 0)
+                    {
+                        int up = idx - gw;
+                        v = Mathf.Min(v, d[up] + w1);
+                        if (x > 0) v = Mathf.Min(v, d[up - 1] + w2);
+                        if (x < gw - 1) v = Mathf.Min(v, d[up + 1] + w2);
+                    }
+                    d[idx] = v;
+                }
+            }
+            for (int z = gh - 1; z >= 0; z--)
+            {
+                int row = z * gw;
+                for (int x = gw - 1; x >= 0; x--)
+                {
+                    int idx = row + x;
+                    float v = d[idx];
+                    if (x < gw - 1) v = Mathf.Min(v, d[idx + 1] + w1);
+                    if (z < gh - 1)
+                    {
+                        int dn = idx + gw;
+                        v = Mathf.Min(v, d[dn] + w1);
+                        if (x > 0) v = Mathf.Min(v, d[dn - 1] + w2);
+                        if (x < gw - 1) v = Mathf.Min(v, d[dn + 1] + w2);
+                    }
+                    d[idx] = v;
+                }
+            }
+            _fmRoadDist = d;
+        }
+
+        float FmRoadDistAt(float wx, float wz)
+        {
+            if (_fmRoadDist == null) return 1e6f;
+            float fx = Mathf.Clamp((wx - FM_MIN_X) / FmRoadDistCell, 0f, _fmRoadDistW - 1.001f);
+            float fz = Mathf.Clamp((wz - FM_MIN_Z) / FmRoadDistCell, 0f, _fmRoadDistH - 1.001f);
+            int ix = (int)fx, iz = (int)fz;
+            float tx = fx - ix, tz = fz - iz;
+            int a = iz * _fmRoadDistW + ix;
+            float v00 = _fmRoadDist[a], v10 = _fmRoadDist[a + 1];
+            float v01 = _fmRoadDist[a + _fmRoadDistW], v11 = _fmRoadDist[a + _fmRoadDistW + 1];
+            return Mathf.Lerp(Mathf.Lerp(v00, v10, tx), Mathf.Lerp(v01, v11, tx), tz);
+        }
+        static readonly float[] FmColCenterX = { -7800f, -2600f, 2600f, 7800f };
+        static readonly float[] FmRowCenterZ = { 10400f, 5200f, 0f, -5200f, -10400f, -14117.48f };
+
+        // Continuous per-tile knob lookup (bilinear over tile centres) used by
+        // the terrain palette so rock exposure fades across tile borders.
+        float FmTileKnobBilinear(float x, float z, float[] vals)
+        {
+            if (vals == null) return 0f;
+            int c0 = 0, c1 = 0; float tx = 0f;
+            if (x <= FmColCenterX[0]) { c0 = c1 = 0; tx = 0f; }
+            else if (x >= FmColCenterX[3]) { c0 = c1 = 3; tx = 0f; }
+            else
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    if (x <= FmColCenterX[c + 1])
+                    {
+                        c0 = c; c1 = c + 1;
+                        tx = (x - FmColCenterX[c]) / (FmColCenterX[c + 1] - FmColCenterX[c]);
+                        break;
+                    }
+                }
+            }
+            int r0 = 0, r1 = 0; float tz = 0f;
+            // FmRowCenterZ descends with z; blend the two nearest row centres.
+            if (z >= FmRowCenterZ[0]) { r0 = r1 = 0; tz = 0f; }
+            else if (z <= FmRowCenterZ[5]) { r0 = r1 = 5; tz = 0f; }
+            else
+            {
+                for (int r = 0; r < 5; r++)
+                {
+                    if (z >= FmRowCenterZ[r + 1])
+                    {
+                        r0 = r; r1 = r + 1;
+                        tz = (FmRowCenterZ[r] - z) / (FmRowCenterZ[r] - FmRowCenterZ[r + 1]);
+                        break;
+                    }
+                }
+            }
+            float v00 = vals[r0 * 4 + c0], v10 = vals[r0 * 4 + c1];
+            float v01 = vals[r1 * 4 + c0], v11 = vals[r1 * 4 + c1];
+            return Mathf.Lerp(Mathf.Lerp(v00, v10, tx), Mathf.Lerp(v01, v11, tx), tz);
+        }
+
+        // Monotone per-tile DEM warp:
+        //   f'(t) = 1 + a*cos(2*pi*(t-c)) + w*pi*cos(pi*t),  f(0)=0, f(1)=1
+        // c is each tile's slope-weighted hillside elevation fraction, so the
+        // real hillsides steepen most; w lifts high ground outward (wider
+        // hills); peak/valley endpoints and monotonicity are preserved and the
+        // deviation from the true DEM is capped at 8% of the tile relief.
+        void BuildFmHillLut(FmTile t, float steep, float wide)
+        {
+            const int N = FmHillLutN;
+            var lut = new float[N + 1];
+            int nx = t.nx, ny = t.ny;
+            // Slope-weighted elevation fraction from the raw 30 m DEM.
+            double sw = 0, swt = 0;
+            float range = Mathf.Max(t.hillHi - t.hillLo, 0.01f);
+            for (int iz = 0; iz < ny - 1; iz++)
+            {
+                int ia = iz * nx;
+                for (int ix = 0; ix < nx - 1; ix++, ia++)
+                {
+                    float a0 = t.h[ia], b = t.h[ia + 1], c0 = t.h[ia + nx];
+                    float s = Mathf.Sqrt((b - a0) * (b - a0) / (t.dx * t.dx) + (c0 - a0) * (c0 - a0) / (t.dz * t.dz));
+                    if (s < 1e-4f) continue;
+                    float tm = ((a0 + b + c0) / 3f - t.hillLo) / range;
+                    sw += s; swt += s * tm;
+                }
+            }
+            float cc = sw > 1e-6 ? (float)(swt / sw) : 0.35f;
+            cc = Mathf.Clamp(cc, 0.08f, 0.92f);
+            t.hillCenter = cc;
+            double acc = 0;
+            lut[0] = 0f;
+            for (int i = 0; i < N; i++)
+            {
+                float u = (i + 0.5f) / N;
+                float g = 1f + steep * Mathf.Cos(2f * Mathf.PI * (u - cc)) + wide * Mathf.PI * Mathf.Cos(Mathf.PI * u);
+                if (g < 0.05f) g = 0.05f;
+                acc += g / N;
+                lut[i + 1] = (float)acc;
+            }
+            float inv = acc > 1e-6 ? 1f / (float)acc : 1f;
+            float maxDev = 0f;
+            for (int i = 0; i <= N; i++)
+            {
+                float u = (float)i / N;
+                lut[i] = Mathf.Clamp01(lut[i] * inv);
+                float d = Mathf.Abs(lut[i] - u);
+                if (d > maxDev) maxDev = d;
+            }
+            lut[0] = 0f; lut[N] = 1f;
+            float sc = maxDev > FmHillMaxDevFrac ? FmHillMaxDevFrac / maxDev : 1f;
+            if (sc < 1f)
+            {
+                for (int i = 1; i < N; i++)
+                {
+                    float u = (float)i / N;
+                    lut[i] = u + (lut[i] - u) * sc;
+                }
+            }
+            t.hillLut = lut;
+        }
+
+        float FmHillDelta(FmTile t, float rawH)
+        {
+            if (t == null || t.hillLut == null) return 0f;
+            float range = t.hillHi - t.hillLo;
+            if (range < 0.05f) return 0f;
+            float tt = Mathf.Clamp01((rawH - t.hillLo) / range) * FmHillLutN;
+            int i = Mathf.Min((int)tt, FmHillLutN - 1);
+            float fr = tt - i;
+            float f = Mathf.Lerp(t.hillLut[i], t.hillLut[i + 1], fr);
+            return t.hillLo + range * f - rawH;
+        }
+
+        void ShapeFullMapTerrain()
+        {
+            if (_fmTiles == null) return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // Pass 1: raw tile range, slope-weighted hillside band, LUT.
+            for (int ti = 0; ti < 24; ti++)
+            {
+                var t = _fmTiles[ti];
+                if (t == null) continue;
+                int row = ti / 4, col = ti % 4;
+                string tn = ((char)('A' + row)).ToString() + (col + 1);
+                FmTileTheme th = null;
+                if (_fmThemes != null) _fmThemes.TryGetValue(tn, out th);
+                if (th == null) th = _fmThemeDefault;
+                float steep = Mathf.Clamp(th != null ? th.hillSteep : 0.30f, 0f, 0.70f);
+                float wide = Mathf.Clamp(th != null ? th.hillWide : 0.012f, 0f, 0.04f);
+                float rock = Mathf.Clamp01(th != null ? th.hillRock : 0.5f);
+                float lo = float.MaxValue, hi = float.MinValue;
+                var h = t.h;
+                for (int i = 0; i < h.Length; i++) { if (h[i] < lo) lo = h[i]; if (h[i] > hi) hi = h[i]; }
+                t.hillLo = lo; t.hillHi = hi; t.hillSteep = steep; t.hillWide = wide; t.hillRock = rock;
+                BuildFmHillLut(t, steep, wide);
+                _fmTileRockArr[ti] = rock;
+            }
+            // Pass 2: apply shaped height (blending neighbouring tile warps
+            // over a 140 m border feather so tile edges stay watertight).
+            for (int ti = 0; ti < 24; ti++)
+            {
+                var t = _fmTiles[ti];
+                if (t == null) continue;
+                int row = ti / 4, col = ti % 4;
+                float x0 = -10400f + col * 5200f, x1 = x0 + 5200f;
+                float zTop = 13000f - row * 5200f;
+                float zBot = row == 5 ? FM_MIN_Z : zTop - 5200f;
+                int nx = t.nx, ny = t.ny;
+                var h = t.h;
+                for (int iz = 0; iz < ny; iz++)
+                {
+                    float z = t.z0 + iz * t.dz;
+                    float dB = z - zBot, dT = zTop - z;
+                    float tB = 0f, tT = 0f;
+                    if (row < 5 && dB < FmHillBlendBand)
+                    { float e = Mathf.Clamp01(dB / FmHillBlendBand); tB = 0.5f * (1f - e * e * (3f - 2f * e)); }
+                    if (row > 0 && dT < FmHillBlendBand)
+                    { float e = Mathf.Clamp01(dT / FmHillBlendBand); tT = 0.5f * (1f - e * e * (3f - 2f * e)); }
+                    float remZ = 1f - tB - tT;
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        float x = t.x0 + ix * t.dx;
+                        float dL = x - x0, dR = x1 - x;
+                        float tL = 0f, tR = 0f;
+                        if (col > 0 && dL < FmHillBlendBand)
+                        { float e = Mathf.Clamp01(dL / FmHillBlendBand); tL = 0.5f * (1f - e * e * (3f - 2f * e)); }
+                        if (col < 3 && dR < FmHillBlendBand)
+                        { float e = Mathf.Clamp01(dR / FmHillBlendBand); tR = 0.5f * (1f - e * e * (3f - 2f * e)); }
+                        float remX = 1f - tL - tR;
+                        float raw = h[iz * nx + ix];
+                        float delta = 0f;
+                        // Explicit weights: own row (remZ) and neighbour rows (tB/tT), each blended across x.
+                        if (remZ > 0f)
+                        {
+                            if (remX > 0f) delta += remX * remZ * FmHillDelta(_fmTiles[row * 4 + col], raw);
+                            if (tL > 0f) delta += tL * remZ * FmHillDelta(_fmTiles[row * 4 + col - 1], raw);
+                            if (tR > 0f) delta += tR * remZ * FmHillDelta(_fmTiles[row * 4 + col + 1], raw);
+                        }
+                        if (tB > 0f)
+                        {
+                            int rn = row + 1;
+                            if (remX > 0f) delta += remX * tB * FmHillDelta(_fmTiles[rn * 4 + col], raw);
+                            if (tL > 0f) delta += tL * tB * FmHillDelta(_fmTiles[rn * 4 + col - 1], raw);
+                            if (tR > 0f) delta += tR * tB * FmHillDelta(_fmTiles[rn * 4 + col + 1], raw);
+                        }
+                        if (tT > 0f)
+                        {
+                            int rp = row - 1;
+                            if (remX > 0f) delta += remX * tT * FmHillDelta(_fmTiles[rp * 4 + col], raw);
+                            if (tL > 0f) delta += tL * tT * FmHillDelta(_fmTiles[rp * 4 + col - 1], raw);
+                            if (tR > 0f) delta += tR * tT * FmHillDelta(_fmTiles[rp * 4 + col + 1], raw);
+                        }
+                        if (delta != 0f)
+                        {
+                            float rd = FmRoadDistAt(x, z);
+                            float me = Mathf.Clamp01((rd - FmRoadMaskInner) / (FmRoadMaskOuter - FmRoadMaskInner));
+                            delta *= me * me * (3f - 2f * me);
+                        }
+                        h[iz * nx + ix] = raw + delta;
+                    }
+                }
+            }
+            sw.Stop();
+            var c1 = _fmTiles[8];
+            UnityEngine.Debug.Log($"TrackBuilder: fullmap hill shaping done in {sw.ElapsedMilliseconds} ms (24 tiles, cap {FmHillMaxDevFrac * 100f:0}% relief; C1 steep={c1?.hillSteep:0.00} center={c1?.hillCenter:0.00})");
+        }
+
+        // ------------------------------------------------------------------
         // Terrain height sampling
         // ------------------------------------------------------------------
         public float FmHeightAt(float wx, float wz)
@@ -1421,7 +1749,7 @@ namespace KareraSpec
 
         // Shared terrain tint (cell terrain and the distant collar use this so
         // the low-LOD horizon reads as the same landscape, not a colour seam).
-        static Color32 FmTerrainColor(float x, float z, float h, Vector3 nrm)
+        Color32 FmTerrainColor(float x, float z, float h, Vector3 nrm)
         {
             float lowN = FmNoise(x * 0.0036f + 2.1f, z * 0.0036f - 4.7f);
             float midN = FmNoise(x * 0.021f + 13f, z * 0.021f + 7f);
@@ -1447,21 +1775,34 @@ namespace KareraSpec
             fieldCol = Color.Lerp(fieldCol, dryField, Mathf.SmoothStep(0.68f, 0.92f, fieldN2) * 0.55f);
             col = Color.Lerp(col, fieldCol, patch * 0.62f);
 
-            // Darker broadleaf forest-floor patches on the foothills.
-            float forest = Mathf.SmoothStep(0.56f, 0.76f, forestN)
-                         * Mathf.Lerp(0.35f, 1f, Mathf.SmoothStep(0.05f, 0.35f, elevT));
-            col = Color.Lerp(col, new Color(0.028f, 0.086f, 0.030f), forest * 0.42f);
+            // Darker broadleaf forest-floor patches on the foothills and
+            // slopes (forest belts read as volume on the widened hills).
+            float slopeFace = 1f - nrm.y;
+            float forest = Mathf.SmoothStep(0.48f, 0.70f, forestN)
+                         * Mathf.Lerp(0.40f, 1f, Mathf.SmoothStep(0.03f, 0.30f, elevT));
+            float hillBelt = Mathf.SmoothStep(170f, 360f, h) * (0.35f + 0.45f * slopeFace / 0.22f);
+            forest = Mathf.Clamp01(forest + slopeFace * (0.35f + 0.55f * forestN) * 1.05f + hillBelt);
+            col = Color.Lerp(col, new Color(0.016f, 0.055f, 0.021f), forest * 0.70f);
 
             // Highland pasture / forest tints above ~250 m.
-            Color high = Color.Lerp(new Color(0.038f, 0.112f, 0.030f), new Color(0.068f, 0.170f, 0.050f), midN);
+            Color high = Color.Lerp(new Color(0.026f, 0.082f, 0.024f), new Color(0.050f, 0.132f, 0.040f), midN);
             col = Color.Lerp(col, high, Mathf.Clamp01(elevT * 1.15f));
 
-            float steep = Mathf.SmoothStep(0.82f, 0.58f, nrm.y);
-            Color rock = Color.Lerp(new Color(0.175f, 0.160f, 0.135f), new Color(0.290f, 0.265f, 0.220f), midN);
-            float rk = Mathf.Clamp01(steep * 0.9f + Mathf.Max(0f, elevT - 0.62f) * 0.55f);
-            col = Color.Lerp(col, rock, rk);
+            // Exposed rock / cliff faces: per-tile hillRock boosts the steep
+            // band (starts ~20 deg, full cliff above ~40 deg) with strata
+            // banding so the steeper hills read as rugged verticals.
+            float rockK = FmTileKnobBilinear(x, z, _fmTileRockArr);
+            float steep = Mathf.SmoothStep(0.060f, 0.245f, slopeFace);
+            float strata = 0.5f + 0.5f * Mathf.Sin((h * 0.11f + midN * 3.4f) * Mathf.PI);
+            Color rockCol = Color.Lerp(new Color(0.180f, 0.165f, 0.142f), new Color(0.400f, 0.362f, 0.300f),
+                Mathf.Clamp01(midN * 0.50f + strata * 0.38f + rockK * 0.12f));
+            float rk = Mathf.Clamp01(steep * (0.50f + 0.55f * rockK) + Mathf.Max(0f, elevT - 0.50f) * (0.28f + 0.32f * rockK));
+            col = Color.Lerp(col, rockCol, rk);
 
-            float shade = 0.85f + 0.18f * midN + 0.06f * (microN - 0.5f);
+            // Gentle baked slope contrast (dark steep faces, open flat fields)
+            // on top of the live directional lighting.
+            float shade = 0.82f + 0.17f * midN + 0.05f * (microN - 0.5f) + 0.12f * (nrm.y - 0.72f) - 0.05f * rockK * steep;
+            shade = Mathf.Clamp(shade, 0.55f, 1.15f);
             return FmCol(col.r * shade, col.g * shade, col.b * shade);
         }
 
@@ -1506,7 +1847,7 @@ namespace KareraSpec
             if (cell.texGo != null) { DestroyFmObj(cell.texGo, false); cell.texGo = null; }
             if (cell.texMesh != null) { DestroyFmObj(cell.texMesh, false); cell.texMesh = null; }
 
-            int n = lod == 0 ? 20 : (lod == 1 ? 10 : (lod == 2 ? 8 : 4));
+            int n = lod == 0 ? 24 : (lod == 1 ? 16 : (lod == 2 ? 12 : 8));
             // Bench-conformed node heights (load-time, see
             // ConformFullMapCellsToRoads); fall back to bilinear DEM if absent.
             float[] lodH = lod == 0 ? d.lod0H : lod == 1 ? d.lod1H : lod == 2 ? d.lod2H : d.lod3H;
@@ -1771,7 +2112,7 @@ namespace KareraSpec
                 case 1: c = FmCol(0.045f, 0.160f, 0.360f); drape = true; break;
                 case 2: c = FmCol(0.090f, 0.220f, 0.055f); drape = true; break;
                 case 3: c = FmCol(0.160f, 0.100f, 0.050f); drape = true; break;
-                default: c = FmCol(0.050f, 0.082f, 0.036f); drape = false; break; // grassy embankment
+                default: c = FmCol(0.048f, 0.090f, 0.036f); drape = false; break; // grassy embankment (forest-matched)
             }
             float invX = n / spanX, invZ = n / spanZ;
             float splitLen = Mathf.Max(spanX / Mathf.Max(n, 1), spanZ / Mathf.Max(n, 1)) * 1.5f;
@@ -1868,8 +2209,8 @@ namespace KareraSpec
                 oA.y = Mathf.Min(oA.y, FmRawGridY(oA) - 0.40f);
                 float runB = Mathf.Sqrt((oB.x - tB.x) * (oB.x - tB.x) + (oB.z - tB.z) * (oB.z - tB.z));
                 float runA = Mathf.Sqrt((oA.x - tA.x) * (oA.x - tA.x) + (oA.z - tA.z) * (oA.z - tA.z));
-                float wantB = Mathf.Clamp((tB.y - FmRawGridY(oB)) * 1.3f + 0.5f, runB, 45f);
-                float wantA = Mathf.Clamp((tA.y - FmRawGridY(oA)) * 1.3f + 0.5f, runA, 45f);
+                float wantB = Mathf.Clamp((tB.y - FmRawGridY(oB)) * 1.05f + 0.5f, runB, 16f);
+                float wantA = Mathf.Clamp((tA.y - FmRawGridY(oA)) * 1.05f + 0.5f, runA, 16f);
                 if (wantB > runB + 0.05f && runB > 0.1f)
                 {
                     float k = wantB / runB;
@@ -1894,8 +2235,8 @@ namespace KareraSpec
                         return;
                     }
                 }
-                var topCol = new Color32((byte)(c.r * 0.55f), (byte)(c.g * 0.55f), (byte)(c.b * 0.55f), 255);
-                var outCol = new Color32((byte)Mathf.Min(255, c.r * 1.15f), (byte)Mathf.Min(255, c.g * 1.15f), (byte)Mathf.Min(255, c.b * 1.1f), 255);
+                var topCol = new Color32((byte)Mathf.RoundToInt(c.r * 0.80f), (byte)Mathf.RoundToInt(c.g * 0.80f), (byte)Mathf.RoundToInt(c.b * 0.80f), 255);
+                var outCol = new Color32((byte)Mathf.Min(255, Mathf.RoundToInt(c.r * 1.0f)), (byte)Mathf.Min(255, Mathf.RoundToInt(c.g * 1.0f)), (byte)Mathf.Min(255, Mathf.RoundToInt(c.b * 1.0f)), 255);
                 EmitTriC(tA, tB, oB, topCol, topCol, outCol);
                 EmitTriC(tA, oB, oA, topCol, outCol, outCol);
             }
@@ -1935,9 +2276,23 @@ namespace KareraSpec
                 }
                 else if (drape)
                 {
-                    p0.y = FmGridHeight(gh, n, (p0.x - x0) * invX, (p0.z - z0) * invZ) + 0.16f;
-                    p1.y = FmGridHeight(gh, n, (p1.x - x0) * invX, (p1.z - z0) * invZ) + 0.16f;
-                    p2.y = FmGridHeight(gh, n, (p2.x - x0) * invX, (p2.z - z0) * invZ) + 0.16f;
+                    float gy0 = FmGridHeight(gh, n, (p0.x - x0) * invX, (p0.z - z0) * invZ);
+                    float gy1 = FmGridHeight(gh, n, (p1.x - x0) * invX, (p1.z - z0) * invZ);
+                    float gy2 = FmGridHeight(gh, n, (p2.x - x0) * invX, (p2.z - z0) * invZ);
+                    float yMin = Mathf.Min(gy0, Mathf.Min(gy1, gy2));
+                    float yMax = Mathf.Max(gy0, Mathf.Max(gy1, gy2));
+                    if (yMax - yMin > 6f)
+                    {
+                        // Steep cliff face: hold the overlay at the lowest
+                        // vertex so parks/trails/water tuck under the rock
+                        // instead of hanging as vertical sheets.
+                        float holdY = yMin + 0.12f;
+                        p0.y = holdY; p1.y = holdY; p2.y = holdY;
+                    }
+                    else
+                    {
+                        p0.y = gy0 + 0.16f; p1.y = gy1 + 0.16f; p2.y = gy2 + 0.16f;
+                    }
                 }
                 EmitTri(p0, p1, p2);
             }
@@ -1957,14 +2312,18 @@ namespace KareraSpec
             var th = FmThemeOf(d);
             float treeMul = th != null ? th.trees : 1f;
             float underMul = th != null ? th.understory : 1f;
+            // Rugged hill tiles carry a denser forest belt (matching the
+            // heavily wooded Cordillera/Sierra foothills in Google Maps).
+            float hillSteep = th != null ? Mathf.Clamp01(th.hillSteep / 0.48f) : 0.5f;
+            treeMul *= 1f + 0.38f * hillSteep;
             string theme = th != null && th.theme != null ? th.theme : "valley";
             bool highland = theme == "highland" || theme == "ridge";
             uint s = FmHash((uint)(d.id * 2654435761u + 0x9e3779b9u));
             if (s == 0u) s = 1u;
             float Next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (s & 0xffffffu) / 16777216f; }
-            int target = lod == 0 ? Mathf.Clamp(Mathf.RoundToInt(52f * treeMul), 6, 88)
-                       : lod == 1 ? Mathf.Clamp(Mathf.RoundToInt(24f * treeMul), 2, 56)
-                       : Mathf.Clamp(Mathf.RoundToInt(15f * treeMul), 3, 26);
+            int target = lod == 0 ? Mathf.Clamp(Mathf.RoundToInt(52f * treeMul), 6, 116)
+                       : lod == 1 ? Mathf.Clamp(Mathf.RoundToInt(24f * treeMul), 2, 72)
+                       : Mathf.Clamp(Mathf.RoundToInt(15f * treeMul), 3, 34);
             int attemptsMax = target * (lod == 0 ? 4 : 3);
             int placed = 0;
             float invX = n / spanX, invZ = n / spanZ;
@@ -1984,7 +2343,7 @@ namespace KareraSpec
                 float hx1 = FmHeightAt(x + 4f, z), hx0 = FmHeightAt(x - 4f, z);
                 float hz1 = FmHeightAt(x, z + 4f), hz0 = FmHeightAt(x, z - 4f);
                 Vector3 tn = new Vector3(-(hx1 - hx0) / 8f, 1f, -(hz1 - hz0) / 8f).normalized;
-                if (tn.y < 0.80f) continue;
+                if (tn.y < 0.76f) continue; // forested slopes up to ~40 deg
                 byte blk = FmBlockAt(x, z);
                 if ((blk & 1) != 0 && FmNearTris(d.roadTop, x, z, 9f)) continue;
                 if ((blk & 2) != 0 && FmNearTris(d.water, x, z, 2.5f)) continue;

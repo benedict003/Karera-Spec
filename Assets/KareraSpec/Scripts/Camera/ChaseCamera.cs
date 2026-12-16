@@ -15,14 +15,14 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing: 1.95 m up and 4.1 m back. The rig deliberately does
-        // NOT scale with the car: at 2.8 m / 0.7x the hatchback's rear plane
-        // covered ~38% of the screen width at hFOV 100, which read as
-        // "everything is too big". At 4.1 m / 0.64x it covers ~17% (rear
-        // bumper 2.8 m away, 1.15 m body width, ~6.7 m visible width), so
-        // the road ahead and the landscape dominate. The scene assets store
-        // this same offset - keep the two in sync (see CameraVerify).
-        public Vector3 offset = new Vector3(0f, 1.95f, -4.1f);
+        // Chase framing at 1:1 car scale: 2.25 m up and 5.4 m back, so the
+        // rear bumper of a real 4.2-4.6 m car sits ~3.0-3.3 m from the lens
+        // and the body covers ~22-26% of the screen width at hFOV 100 -
+        // the open-world/racing third-person framing of GTA/Forza-class
+        // games (camera ~2-2.5 m up, 4.5-5.5 m behind, hFOV ~100). The
+        // scene assets store this same offset - keep the two in sync (see
+        // CameraVerify).
+        public Vector3 offset = new Vector3(0f, 2.25f, -5.4f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
@@ -39,7 +39,7 @@ namespace KareraSpec
         // Look target sits at the car's roofline; from the higher camera this
         // pitches the view down gently so the car occupies the lower part of
         // the frame and the road ahead stays clear.
-        const float LookHeight = 0.95f;      // hatchback roof at the 0.64 scale
+        const float LookHeight = 1.05f;      // real 1.3-1.5 m car body / beltline
         const float MenuLookHeight = 0.58f; // aim at the car's body centre, not its roof
         const float MenuFovDeg = 46f;       // tighter hero lens for the lobby showcase
         // Follow delay: exponential rate (1/s) of the camera's orbit yaw around

@@ -61,6 +61,15 @@ Unity batchmode (Windows):
   centre, 4-lane dashed centre) over the runtime road mesh in `FmTex_*` (+4.5
   to 15 mm); collision/OSM road geometry untouched. Cookbook notes + brainstorm:
   `Docs/AgentsCookbook.md`.
+- Hills per tile (real-DEM anchored): `fullmap_tiles.json` `hillSteep` /
+  `hillWide` / `hillRock` feed `ShapeFullMapTerrain` (monotone DEM contrast,
+  8% relief cap, 120-360 m road-distance mask); terrain LOD grids are
+  24/16/12/8; steep faces get forest/rock colour and denser tree belts.
+  Audit: `node Tools/verify_fullmap_hills.js` (24/24); per-tile table:
+  `Docs/FullMapHillsPerTile.md`.
+- Player scale: cars are true 1:1 real size (`CarVisualFactory` `CarScale=1`,
+  AE86 4.21 m / Civic FK8 4.56 m); chase camera `(0, 2.25, -5.4)` m,
+  look 1.05 m, hFOV 100 (`Docs/ScaleAudit.md` web research).
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into

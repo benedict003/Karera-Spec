@@ -170,17 +170,18 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 
 ## Verification
 
-- `VerifyAll.RunRelevant` (FullMap-only; final re-run after the city-kit road
-  skin pass): **30/30 pass**
+- `VerifyAll.RunRelevant` (FullMap-only; final re-run after the hills /
+  per-tile terrain / 1:1 player-scale pass): **30/30 pass**
   (RoadGroundAudit fullmap 2, Horizon 4 incl. the far-collar mesh/material,
   Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
   the classic quirino/malico RoadGround tests are retired with those tracks and
   log `SKIP`; the shipping tile sweep `RoadGroundAudit.RunTiles` is
-  **24/24 PASS**, 1,408 cells, **122.0 s** final run (all `OBJGROUND
+  **24/24 PASS**, 1,408 cells, **126.2 s** final run (all `OBJGROUND
   railPost` grounding gates pass), with **TILEAUDIT CITYKIT cells=386
   quadrants=24/24 | roadCells=1132 roadQuadrants=24/24
-  roadOverlayTris=2,366,724** confirming the modular pavement plazas and
-  kit road skin reach every tile.
+  roadOverlayTris=2,558,292** confirming the modular pavement plazas and
+  kit road skin reach every tile. `node Tools/verify_fullmap_hills.js` is
+  **24/24 PASS** (world elevation 66.5-822.0 m unchanged; mean slope +6.5%).
 - Player build succeeds with 0 compile errors (**171.0 MB**).
 - Live player checks on Intel UHD: **60 FPS** once the spawn stream settles
   (28 FPS briefly during the initial 23-cell preload), with the 4.2 km
@@ -378,5 +379,42 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   corners clear roads (>=4.8-8.5 m), water, trails and buildings.
 - Coverage / audit: `RoadGroundAudit.RunTiles` logs
   `TILEAUDIT CITYKIT cells=386 quadrants=24/24 | roadCells=1132
-  roadQuadrants=24/24 roadOverlayTris=2,366,724 (kit road skin, all roads)`
+  roadQuadrants=24/24 roadOverlayTris=2,558,292 (kit road skin, all roads)`
   in the final 24/24 PASS run.
+
+## Hills per tile, real-DEM contrast, player scale 1:1 (2026-12-16)
+
+### Hills — more vertical, wider, real-DEM anchored
+- `ShapeFullMapTerrain` warps the real 30 m DEM per tile with a monotone
+  curve (`hillSteep` slope-contrast around each tile's slope-weighted
+  hillside fraction, `hillWide` high-ground widening, `hillRock` cliff rock
+  exposure) capped at 8% of tile relief (max |dh| 53.9 m). Peaks/valleys keep
+  their exact XZ locations and endpoint heights; world elevation stays
+  66.5-822.0 m. A global 30 m road-distance field fades the warp to zero
+  within 120 m of any road and fully in beyond 360 m, so road benches,
+  skirts, props and audits retain raw-DEM behavior.
+- Terrain LOD grids refined from 20/10/8/4 to **24/16/12/8**; steep faces get
+  forest-darkening + rock/cliff strata; rugged tiles get denser tree belts
+  (slopes up to 40 deg); draped water/parks/trails tuck under cliffs.
+- All 24 tiles tuned one-by-one in `fullmap_tiles.json` and checked against
+  Google Maps terrain/satellite (flat Cagayan Valley centre-east vs forested
+  Cordillera/Caraballo ridges west/south). Per-tile table and audit:
+  `Docs/FullMapHillsPerTile.md`; `node Tools/verify_fullmap_hills.js`
+  **24/24 PASS**, mean slope 7.88 -> 8.39 deg (+6.5%), >30 deg steep area
+  C1 4.8 -> 11.5%, F1 4.1 -> 9.5%, high-ground footprint +20-70% in the
+  hill tiles.
+
+### Player size for real-life immersion (web research + 1:1 restore)
+- Web references: Toyota AE86 4,205-4,215 x 1,625 x 1,335 mm, wheelbase
+  2,400 mm; Honda Civic Type R FK8 4,557 x 1,877 x 1,434 mm, wheelbase
+  2,700 mm (Wikipedia); modern adult human height ~1.6-1.8 m makes a real
+  car roof (1.24-1.48 m) chest height; open-world racing chase framing sits
+  ~2-2.5 m up / 4.5-5.5 m back / hFOV 90-100 (GTA/Forza-class).
+- `CarVisualFactory` `CarScale` restored from 0.64 (where a 4.21 m AE86
+  rendered ~2.7 m long) to **1.0**; wheel rig, body collider and
+  WheelColliders are all real size. Chase camera re-framed to
+  `(0, 2.25, -5.4)` m, look height 1.05 m, hFOV 100 (code, saved
+  `KareraSpec.unity` and KareraSceneSetup synced; CameraVerify bounds
+  updated). The car now covers ~22-26% of screen width between lens and
+  rear bumper, reading naturally beside 7 m streetlights, 3.2-9 m buildings
+  and real 4.9-12.8 m carriageways. Details: `Docs/ScaleAudit.md`.

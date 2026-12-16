@@ -19,6 +19,12 @@ namespace KareraSpec
     //   rocks      stylized/rock-pack scatter density (0..1.5)
     //   roadWorks  chance per road-bearing cell of a construction-prop cluster
     //              (0..1)
+    //   hillSteep  per-tile DEM contrast strength: steepens the real hillsides
+    //              around each tile's slope-weighted elevation band (0..0.7;
+    //              the resulting height deviation is capped at 8% of the tile
+    //              relief and every min/max peak/valley stays exact)
+    //   hillWide   per-tile high-ground widening bias (0..0.04)
+    //   hillRock   per-tile exposed rock/cliff tint on steep faces (0..1)
     // theme: "highland" | "ridge" | "valley" | "forest" | "town" | "farmland"
     [Serializable]
     public class FmTileTheme
@@ -34,6 +40,9 @@ namespace KareraSpec
         public float palms;
         public float rocks;
         public float roadWorks;
+        public float hillSteep;
+        public float hillWide;
+        public float hillRock;
     }
 
     [Serializable]
@@ -106,6 +115,7 @@ namespace KareraSpec
             {
                 tile = "*", theme = "valley", houses = 0.35f, landmarks = 0.4f, trees = 1f,
                 grass = 1f, flowers = 0.5f, understory = 1f, palms = 0.5f, rocks = 0.5f, roadWorks = 0.15f,
+                hillSteep = 0.30f, hillWide = 0.012f, hillRock = 0.50f,
             };
             try
             {
@@ -138,7 +148,7 @@ namespace KareraSpec
             _fmDressReady = false;
             try
             {
-                LoadFmThemes();
+                if (_fmThemes == null) LoadFmThemes();
                 _fmmHouses = HousePackFactory.GetVariants();
                 _fmmHouseTris = new int[_fmmHouses != null ? _fmmHouses.Length : 0];
                 for (int i = 0; i < _fmmHouseTris.Length; i++) _fmmHouseTris[i] = FmVarTris(_fmmHouses[i]);

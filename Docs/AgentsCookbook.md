@@ -6,8 +6,9 @@ with the object packs and how per-tile agents are supposed to work.
 ## Architecture (short)
 - FullMap is a 650 m cell grid (32 x 44 = 1,408 cells) over
   x in [-10400, 12000], z in [-15234.96, 13000].
-- LODs: LOD0 < 400 m (grid 20), LOD1 < 900 m (grid 10), LOD2 < 2800 m
-  (grid 8), LOD3 > 2800 m (grid 4).
+- LODs: LOD0 < 400 m (grid 24), LOD1 < 900 m (grid 16), LOD2 < 2800 m
+  (grid 12), LOD3 > 2800 m (grid 8) - finer grids keep the real DEM ridges,
+  steep faces and hill widths instead of smoothing them into low mounds.
 - One merged cell mesh per LOD (`FmCell_{ci}_{cz}_L{lod}`), one shared
   `Karera/Lite` material for vertex-coloured geometry; LOD0-only
   shadow-casting roadside mesh (`FmObj_{ci}_{cz}`), LOD0/1 textured
@@ -26,45 +27,47 @@ All 24 tiles A1..F4 exist.
 File: `Assets/KareraSpec/Resources/Data/fullmap_tiles.json`.
 Each entry: `tile`, `theme`, and knobs:
 `houses`, `landmarks`, `trees`, `grass`, `flowers`, `understory`, `palms`,
-`rocks`, `roadWorks`.
+`rocks`, `roadWorks`, plus the per-tile hill character
+`hillSteep` (0..0.7), `hillWide` (0..0.04) and `hillRock` (0..1).
 Themes: `highland`, `ridge`, `valley`, `forest`, `town`, `farmland`.
 
 Example:
 ```json
 { "tile": "A1", "theme": "highland", "houses": 0.22, "landmarks": 0.35,
   "trees": 1.20, "grass": 0.75, "flowers": 0.35, "understory": 0.90,
-  "palms": 0.15, "rocks": 0.85, "roadWorks": 0.12 }
+  "palms": 0.15, "rocks": 0.85, "roadWorks": 0.12,
+  "hillSteep": 0.42, "hillWide": 0.020, "hillRock": 0.70 }
 ```
 
 Current per-tile settings (tile | theme | houses | landmarks | trees | grass |
-flowers | understory | palms | rocks | roadWorks):
+flowers | understory | palms | rocks | roadWorks | hillSteep | hillWide | hillRock):
 
-| Tile | Theme | Houses | Landmarks | Trees | Grass | Flowers | Understory | Palms | Rocks | RoadWorks |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| A1 | highland | 0.22 | 0.35 | 1.20 | 0.75 | 0.35 | 0.90 | 0.15 | 0.85 | 0.12 |
-| A2 | forest | 0.25 | 0.35 | 1.35 | 0.90 | 0.45 | 1.10 | 0.30 | 0.55 | 0.12 |
-| A3 | town | 0.72 | 0.85 | 0.75 | 1.05 | 0.80 | 0.85 | 0.85 | 0.25 | 0.22 |
-| A4 | farmland | 0.50 | 0.45 | 0.70 | 1.35 | 0.70 | 0.95 | 0.80 | 0.45 | 0.18 |
-| B1 | ridge | 0.18 | 0.30 | 1.05 | 0.70 | 0.30 | 0.80 | 0.15 | 0.90 | 0.10 |
-| B2 | forest | 0.25 | 0.35 | 1.30 | 0.90 | 0.45 | 1.10 | 0.30 | 0.60 | 0.12 |
-| B3 | valley | 0.45 | 0.55 | 0.95 | 1.10 | 0.65 | 1.05 | 0.70 | 0.40 | 0.16 |
-| B4 | farmland | 0.52 | 0.45 | 0.70 | 1.35 | 0.70 | 0.95 | 0.80 | 0.45 | 0.18 |
-| C1 | highland | 0.20 | 0.32 | 1.18 | 0.72 | 0.32 | 0.85 | 0.15 | 0.90 | 0.10 |
-| C2 | forest | 0.28 | 0.38 | 1.30 | 0.92 | 0.48 | 1.10 | 0.35 | 0.60 | 0.12 |
-| C3 | town | 0.75 | 0.90 | 0.72 | 1.05 | 0.85 | 0.85 | 0.88 | 0.25 | 0.24 |
-| C4 | farmland | 0.52 | 0.48 | 0.70 | 1.35 | 0.72 | 0.95 | 0.82 | 0.45 | 0.18 |
-| D1 | highland | 0.22 | 0.35 | 1.15 | 0.78 | 0.35 | 0.90 | 0.18 | 0.85 | 0.12 |
-| D2 | valley | 0.42 | 0.50 | 1.00 | 1.10 | 0.62 | 1.05 | 0.68 | 0.45 | 0.16 |
-| D3 | valley | 0.48 | 0.58 | 0.95 | 1.15 | 0.68 | 1.05 | 0.75 | 0.40 | 0.17 |
-| D4 | farmland | 0.55 | 0.50 | 0.70 | 1.38 | 0.75 | 0.95 | 0.85 | 0.45 | 0.18 |
-| E1 | highland | 0.18 | 0.30 | 1.12 | 0.70 | 0.30 | 0.82 | 0.15 | 0.92 | 0.10 |
-| E2 | ridge | 0.20 | 0.32 | 1.08 | 0.75 | 0.32 | 0.85 | 0.18 | 0.88 | 0.11 |
-| E3 | forest | 0.32 | 0.42 | 1.25 | 0.95 | 0.50 | 1.10 | 0.42 | 0.55 | 0.13 |
-| E4 | valley | 0.48 | 0.55 | 0.95 | 1.15 | 0.68 | 1.05 | 0.78 | 0.40 | 0.17 |
-| F1 | highland | 0.16 | 0.28 | 1.05 | 0.65 | 0.28 | 0.78 | 0.12 | 0.95 | 0.08 |
-| F2 | ridge | 0.18 | 0.28 | 1.02 | 0.68 | 0.28 | 0.80 | 0.15 | 0.90 | 0.09 |
-| F3 | forest | 0.28 | 0.38 | 1.20 | 0.88 | 0.45 | 1.05 | 0.35 | 0.60 | 0.10 |
-| F4 | valley | 0.45 | 0.52 | 0.95 | 1.10 | 0.65 | 1.00 | 0.72 | 0.42 | 0.16 |
+| Tile | Theme | Houses | Landmarks | Trees | Grass | Flowers | Understory | Palms | Rocks | RoadWorks | HillSteep | HillWide | HillRock |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A1 | highland | 0.22 | 0.35 | 1.20 | 0.75 | 0.35 | 0.90 | 0.15 | 0.85 | 0.12 | 0.42 | 0.020 | 0.70 |
+| A2 | forest | 0.25 | 0.35 | 1.35 | 0.90 | 0.45 | 1.10 | 0.30 | 0.55 | 0.12 | 0.24 | 0.006 | 0.35 |
+| A3 | town | 0.72 | 0.85 | 0.75 | 1.05 | 0.80 | 0.85 | 0.85 | 0.25 | 0.22 | 0.26 | 0.007 | 0.35 |
+| A4 | farmland | 0.50 | 0.45 | 0.70 | 1.35 | 0.70 | 0.95 | 0.80 | 0.45 | 0.18 | 0.20 | 0.005 | 0.30 |
+| B1 | ridge | 0.18 | 0.30 | 1.05 | 0.70 | 0.30 | 0.80 | 0.15 | 0.90 | 0.10 | 0.46 | 0.022 | 0.90 |
+| B2 | forest | 0.25 | 0.35 | 1.30 | 0.90 | 0.45 | 1.10 | 0.30 | 0.60 | 0.12 | 0.44 | 0.018 | 0.70 |
+| B3 | valley | 0.45 | 0.55 | 0.95 | 1.10 | 0.65 | 1.05 | 0.70 | 0.40 | 0.16 | 0.32 | 0.010 | 0.45 |
+| B4 | farmland | 0.52 | 0.45 | 0.70 | 1.35 | 0.70 | 0.95 | 0.80 | 0.45 | 0.18 | 0.20 | 0.005 | 0.30 |
+| C1 | highland | 0.20 | 0.32 | 1.18 | 0.72 | 0.32 | 0.85 | 0.15 | 0.90 | 0.10 | 0.48 | 0.024 | 0.95 |
+| C2 | forest | 0.28 | 0.38 | 1.30 | 0.92 | 0.48 | 1.10 | 0.35 | 0.60 | 0.12 | 0.46 | 0.020 | 0.80 |
+| C3 | town | 0.75 | 0.90 | 0.72 | 1.05 | 0.85 | 0.85 | 0.88 | 0.25 | 0.24 | 0.30 | 0.010 | 0.45 |
+| C4 | farmland | 0.52 | 0.48 | 0.70 | 1.35 | 0.72 | 0.95 | 0.82 | 0.45 | 0.18 | 0.20 | 0.005 | 0.30 |
+| D1 | highland | 0.22 | 0.35 | 1.15 | 0.78 | 0.35 | 0.90 | 0.18 | 0.85 | 0.12 | 0.44 | 0.020 | 0.80 |
+| D2 | valley | 0.42 | 0.50 | 1.00 | 1.10 | 0.62 | 1.05 | 0.68 | 0.45 | 0.16 | 0.42 | 0.018 | 0.65 |
+| D3 | valley | 0.48 | 0.58 | 0.95 | 1.15 | 0.68 | 1.05 | 0.75 | 0.40 | 0.17 | 0.34 | 0.012 | 0.50 |
+| D4 | farmland | 0.55 | 0.50 | 0.70 | 1.38 | 0.75 | 0.95 | 0.85 | 0.45 | 0.18 | 0.20 | 0.005 | 0.30 |
+| E1 | highland | 0.18 | 0.30 | 1.12 | 0.70 | 0.30 | 0.82 | 0.15 | 0.92 | 0.10 | 0.46 | 0.022 | 0.85 |
+| E2 | ridge | 0.20 | 0.32 | 1.08 | 0.75 | 0.32 | 0.85 | 0.18 | 0.88 | 0.11 | 0.46 | 0.022 | 0.85 |
+| E3 | forest | 0.32 | 0.42 | 1.25 | 0.95 | 0.50 | 1.10 | 0.42 | 0.55 | 0.13 | 0.42 | 0.018 | 0.65 |
+| E4 | valley | 0.48 | 0.55 | 0.95 | 1.15 | 0.68 | 1.05 | 0.78 | 0.40 | 0.17 | 0.40 | 0.016 | 0.60 |
+| F1 | highland | 0.16 | 0.28 | 1.05 | 0.65 | 0.28 | 0.78 | 0.12 | 0.95 | 0.08 | 0.46 | 0.022 | 0.85 |
+| F2 | ridge | 0.18 | 0.28 | 1.02 | 0.68 | 0.28 | 0.80 | 0.15 | 0.90 | 0.09 | 0.46 | 0.022 | 0.80 |
+| F3 | forest | 0.28 | 0.38 | 1.20 | 0.88 | 0.45 | 1.05 | 0.35 | 0.60 | 0.10 | 0.44 | 0.020 | 0.80 |
+| F4 | valley | 0.45 | 0.52 | 0.95 | 1.10 | 0.65 | 1.00 | 0.72 | 0.42 | 0.16 | 0.42 | 0.018 | 0.75 |
 
 ## Object palette (from Downloads)
 - HousesPack: house_1..20 (atlas `house_colormap_1024`).
@@ -119,6 +122,39 @@ placement philosophy, then anchor every object to its real-world location:
   streaming, single shared `Karera/Lite` vertex-colour material; avoid
   per-object GameObjects on FullMap.
 
+## Hill shaping (per tile, real DEM anchored)
+- `ShapeFullMapTerrain` (run once in `LoadFullMapData` before roads/skirts are
+  bucketed) warps each tile's real 30 m DEM with a monotone curve:
+  `f'(t) = 1 + hillSteep*cos(2*pi*(t-c)) + hillWide*pi*cos(pi*t)`, with `c`
+  computed per tile as the slope-weighted elevation fraction (where that
+  tile's real hillsides actually are). `hillSteep` steepens the hillsides,
+  `hillWide` lifts high ground outward (wider hills), and the curve keeps
+  `f(0)=0, f(1)=1` so peaks/valleys keep their XZ location. Deviation from
+  the true DEM is capped at 8% of the tile relief (max |dh| 53.9 m on C1;
+  world elevation range unchanged 66.5-822.0 m); a 140 m border feather
+  blends neighbouring tiles seamlessly. A global 30 m road-distance field
+  (BuildFmRoadDistanceField) fades the warp out within 120 m of any road
+  (full beyond 360 m), keeping road bench/conform/prop audits unchanged.
+- Terrain LOD grids were refined from 20/10/8/4 to **24/16/12/8** so the
+  shaped ridges render with their real steepness; steep faces get a
+  forest-matched dark green belt plus per-tile `hillRock` exposed rock/cliff
+  strata (starts ~20 deg, full cliff above ~40 deg); rugged tiles get
+  ~1.0-1.38x tree density (slopes up to 40 deg) and draped parks/water/trails
+  tuck under steep cliffs instead of hanging as vertical sheets.
+- Audit: `node Tools/verify_fullmap_hills.js` reads `fullmap_tiles.json` +
+  `fullmap.bytes` and reproduces the exact curve/border feather for all 24
+  quadrants: **24/24 PASS**, mean slope 7.88 -> 8.39 deg (+6.5%), steep
+  (>30 deg) area e.g. C1 4.8 -> 11.5%, F1 4.1 -> 9.5%, high-ground footprint
+  +20-70% in the hill tiles, world elevation range preserved. Shaping is
+  masked to zero within 120 m of any road and fades in to 360 m
+  (BuildFmRoadDistanceField) so road benches and audits keep raw-DEM behavior.
+- Per-tile tuning workflow: inspect the tile in Google Maps satellite/terrain
+  (valley vs forested Cordillera/Sierra foothills), set `hillSteep`,
+  `hillWide`, `hillRock` only in that tile's JSON entry, run
+  `node Tools/verify_fullmap_hills.js` and keep the per-tile row PASS. Never
+  move road/OSM geometry to chase a hill shape. Full 24-tile table:
+  `Docs/FullMapHillsPerTile.md`.
+
 ## City-builder kit (modular road tiles + pavement plazas)
 - Source: attached `modular-kit-city-builder-starter-kit.zip` (Blender FBX with
   321 meshes / ~198k tris; road/pavement/arch-bridge showcase; atlas
@@ -166,6 +202,22 @@ placement philosophy, then anchor every object to its real-world location:
   call budget; keep it in `FmTex_*` not new GameObjects).
 - Kit street furniture (benches/lights) around town plazas, cleared with
   `Free(...)` and merged into the same batch.
+
+### Brainstorm - hills & player scale for per-tile agents
+- Google-Maps-vs-DEM spot checks per tile: compare the hillshade ridge lines
+  against Google Maps satellite (forested slopes vs cleared valley patches)
+  and keep the forest/rock palette matched to that tile's land cover.
+- Cliff/terrace detail: optional per-tile limestone/rock outcrop meshes on
+  the steepest 35-50 deg faces, anchored to the same DEM band (no collision
+  needed beyond simple slopes).
+- Ridge-top tree lines: seed extra canopy clusters along the high-ground
+  shoulder in highland/ridge tiles using `hillSteep` to scale density.
+- Player-scale guard: cars are 1:1 real size (AE86 4.21 x 1.63 x 1.34 m,
+  Civic FK8 4.56 x 1.88 x 1.43 m); keep chase camera ~2.25 m up / 5.4 m back
+  / hFOV 100 so the car reads ~22-26% of screen width and road furniture
+  (7 m streetlights, 3.2-9 m buildings) gives true human-scale depth cues.
+- Optional 140-260 m far-LOD hill skirt/proxy if the fog end is ever pushed
+  past 4.2 km; budget one new draw call only.
 
 ## Audit commands and gates
 - `RoadGroundAudit.RunTilesSmoke` (~10 s, audits neighbour cells only).
