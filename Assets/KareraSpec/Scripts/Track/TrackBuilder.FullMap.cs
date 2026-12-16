@@ -167,6 +167,8 @@ namespace KareraSpec
         readonly List<float> _fmBuildQueueDist = new List<float>();
         int _fmBoundsCols, _fmBoundsRows;
         float _fmLiftCap = float.MaxValue; // per-LOD road lift excursion cap (set in BuildFmCellMesh)
+        int junctionVertsAccum; // verts height-adjusted by UnifyFmJunctionHeights at load (diagnostic)
+        long junctionMsAccum;
         int _fmCurLod; // LOD of the cell currently being built (owning-cell lift lookup)
         int _fmChainSeq; // global boundary-chain id counter (reset per load)
         static Texture2D _fmDummyTex;
@@ -382,6 +384,7 @@ namespace KareraSpec
                         // after all terrains. Reopen and parse sequentially.
                     }
                     _fmChainSeq = 0; _fmChains.Clear(); _fmJunctions.Clear();
+                    junctionVertsAccum = 0; junctionMsAccum = 0;
                     // Sequential parse: terrain + layers + buildings per tile.
                     using (var br = new BinaryReader(new MemoryStream(ta.bytes)))
                     {
@@ -408,6 +411,10 @@ namespace KareraSpec
                                 blds[bi] = b;
                             }
                             SmoothFmRoadMesh(roads, t);
+                            var jsw = System.Diagnostics.Stopwatch.StartNew();
+                            junctionVertsAccum += UnifyFmJunctionHeights(roads);
+                            junctionVertsAccum += UnifyFmJunctionHeights(roads); // 2nd pass converges taper-zone residuals
+                            junctionMsAccum += jsw.ElapsedMilliseconds;
                             BucketFmTile(t, roads, water, parks, trails, blds);
                         }
                     }
@@ -432,7 +439,7 @@ namespace KareraSpec
             BuildFmLodVariant(36f, false);
             long t0 = 0, t1 = 0, t2 = 0;
             foreach (var d in _fmCellData) { if (d == null) continue; t0 += d.roadTop.Count / 9; t1 += d.roadL1.Count / 9; t2 += d.roadL2.Count / 9; }
-            UnityEngine.Debug.Log($"TrackBuilder: fullmap road LOD variants built in {sw.ElapsedMilliseconds} ms roadTris L0={t0} L1={t1} L2={t2}");
+            UnityEngine.Debug.Log($"TrackBuilder: fullmap road LOD variants built in {sw.ElapsedMilliseconds} ms roadTris L0={t0} L1={t1} L2={t2} junctionVertsAdjusted={junctionVertsAccum} junctionMs={junctionMsAccum}");
         }
 
         void BuildFmLodVariant(float grid, bool l1)
@@ -765,6 +772,229 @@ namespace KareraSpec
             }
             m.verts = nv.ToArray();
             m.tris = ntris.ToArray();
+        }
+
+        // Junction height unification: crossing ribbons in the source mesh
+        // meet at different heights (each road's grade was smoothed
+        // independently), so one road bridges over the other at
+        // intersections with a visible step/void underneath. Detect
+        // XZ-overlapping triangle pairs that share no vertex (different
+        // arms), cluster them into junction sites, and shift each arm's
+        // vertices near the site centre by a smoothstep-tapered offset so
+        // every arm passes through one common height H at the centre
+        // while keeping its own grade away from the junction. XZ is
+        // untouched, so tile seams cannot crack.
+        int UnifyFmJunctionHeights(FmMesh m)
+        {
+            int vc = m.verts.Length / 3, tc = m.tris.Length / 3;
+            if (vc < 10 || tc < 10) return 0;
+            const float Cell = 16f;
+            static long CellKey(int gx, int gz) => ((long)(gx + 10000) << 32) | (uint)(gz + 10000);
+            float V(int id, int c) => m.verts[id * 3 + c];
+            // Barycentric XZ weights of point p in triangle (a,b,c); Y plane
+            // value = u*Ya+v*Yb+w*Yc (valid extrapolated outside the tri).
+            void Bary(int t, float px, float pz, out float u, out float v, out float w, out float y)
+            {
+                float ax = V(m.tris[t * 3], 0), az = V(m.tris[t * 3], 2);
+                float bx = V(m.tris[t * 3 + 1], 0), bz = V(m.tris[t * 3 + 1], 2);
+                float cx = V(m.tris[t * 3 + 2], 0), cz = V(m.tris[t * 3 + 2], 2);
+                float det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+                if (Mathf.Abs(det) < 1e-9f) { u = v = w = 1f / 3f; y = (V(m.tris[t * 3], 1) + V(m.tris[t * 3 + 1], 1) + V(m.tris[t * 3 + 2], 1)) / 3f; return; }
+                u = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / det;
+                v = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / det;
+                w = 1f - u - v;
+                y = u * V(m.tris[t * 3], 1) + v * V(m.tris[t * 3 + 1], 1) + w * V(m.tris[t * 3 + 2], 1);
+            }
+            bool Inside(float u, float v, float w) => u >= -0.02f && v >= -0.02f && w >= -0.02f;
+
+            var vgrid = new Dictionary<long, List<int>>();
+            // Per-triangle centroid/radius/bbox for a radius-pruned sweep
+            // pair search (bbox grid insertion was O(n^2) on long tris).
+            var triCx = new float[tc]; var triCz = new float[tc]; var triR = new float[tc];
+            var triMinX = new float[tc]; var triMaxX = new float[tc];
+            var triMinZ = new float[tc]; var triMaxZ = new float[tc];
+            for (int t = 0; t < tc; t++)
+            {
+                float mnx = float.MaxValue, mxx = float.MinValue, mnz = float.MaxValue, mxz = float.MinValue;
+                float cx = 0f, cz = 0f;
+                for (int e = 0; e < 3; e++)
+                {
+                    float x = V(m.tris[t * 3 + e], 0), z = V(m.tris[t * 3 + e], 2);
+                    cx += x; cz += z;
+                    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+                    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+                }
+                cx /= 3f; cz /= 3f;
+                float r = 0f;
+                for (int e = 0; e < 3; e++)
+                {
+                    float dx = V(m.tris[t * 3 + e], 0) - cx, dz = V(m.tris[t * 3 + e], 2) - cz;
+                    float d = Mathf.Sqrt(dx * dx + dz * dz);
+                    if (d > r) r = d;
+                }
+                triCx[t] = cx; triCz[t] = cz; triR[t] = r;
+                triMinX[t] = mnx; triMaxX[t] = mxx; triMinZ[t] = mnz; triMaxZ[t] = mxz;
+            }
+            for (int i = 0; i < vc; i++)
+            {
+                long k = CellKey(Mathf.FloorToInt(V(i, 0) / Cell), Mathf.FloorToInt(V(i, 2) / Cell));
+                if (!vgrid.TryGetValue(k, out var l)) { l = new List<int>(); vgrid[k] = l; }
+                l.Add(i);
+            }
+
+            var sX = new List<float>(); var sZ = new List<float>(); var sY = new List<float>();
+            var sT1 = new List<int>(); var sT2 = new List<int>();
+            var order = new List<int>(tc);
+            for (int t = 0; t < tc; t++) order.Add(t);
+            order.Sort((a, b) => triCx[a].CompareTo(triCx[b]));
+            var active = new List<int>();
+            foreach (int t2 in order)
+            {
+                active.RemoveAll(a => triCx[a] + triR[a] < triCx[t2] - triR[t2]);
+                foreach (int t1 in active)
+                {
+                    if (triMaxX[t1] < triMinX[t2] || triMaxX[t2] < triMinX[t1] || triMaxZ[t1] < triMinZ[t2] || triMaxZ[t2] < triMinZ[t1]) continue;
+                    int a1 = m.tris[t1 * 3], b1 = m.tris[t1 * 3 + 1], c1 = m.tris[t1 * 3 + 2];
+                    int a2 = m.tris[t2 * 3], b2 = m.tris[t2 * 3 + 1], c2 = m.tris[t2 * 3 + 2];
+                    if (a1 == a2 || a1 == b2 || a1 == c2 || b1 == a2 || b1 == b2 || b1 == c2 || c1 == a2 || c1 == b2 || c1 == c2) continue;
+                    float c1x = (V(a1, 0) + V(b1, 0) + V(c1, 0)) / 3f, c1z = (V(a1, 2) + V(b1, 2) + V(c1, 2)) / 3f;
+                    float c2x = (V(a2, 0) + V(b2, 0) + V(c2, 0)) / 3f, c2z = (V(a2, 2) + V(b2, 2) + V(c2, 2)) / 3f;
+                    float px, pz, y1, y2; bool hit;
+                    Bary(t2, c1x, c1z, out float u, out float v, out float w, out y2);
+                    if (Inside(u, v, w))
+                    {
+                        px = c1x; pz = c1z; y1 = (V(a1, 1) + V(b1, 1) + V(c1, 1)) / 3f; hit = true;
+                    }
+                    else
+                    {
+                        Bary(t1, c2x, c2z, out u, out v, out w, out y1);
+                        if (Inside(u, v, w))
+                        {
+                            px = c2x; pz = c2z; y2 = (V(a2, 1) + V(b2, 1) + V(c2, 1)) / 3f; hit = true;
+                        }
+                        else
+                        {
+                            // Edge-edge crossings: long triangles whose centroids
+                            // miss each other still cross at junctions.
+                            int[] vv1 = { a1, b1, c1 }, vv2 = { a2, b2, c2 };
+                            for (int e1 = 0; e1 < 3; e1++)
+                            for (int e2 = 0; e2 < 3; e2++)
+                            {
+                                float p1x = V(vv1[e1], 0), p1z = V(vv1[e1], 2), p1y = V(vv1[e1], 1);
+                                float p2x = V(vv1[(e1 + 1) % 3], 0), p2z = V(vv1[(e1 + 1) % 3], 2), p2y = V(vv1[(e1 + 1) % 3], 1);
+                                float q1x = V(vv2[e2], 0), q1z = V(vv2[e2], 2), q1y = V(vv2[e2], 1);
+                                float q2x = V(vv2[(e2 + 1) % 3], 0), q2z = V(vv2[(e2 + 1) % 3], 2), q2y = V(vv2[(e2 + 1) % 3], 1);
+                                float d1x = p2x - p1x, d1z = p2z - p1z, d2x = q2x - q1x, d2z = q2z - q1z;
+                                float den = d1x * d2z - d1z * d2x;
+                                if (Mathf.Abs(den) < 1e-9f) continue;
+                                float qpx = q1x - p1x, qpz = q1z - p1z;
+                                float tt2 = (qpx * d2z - qpz * d2x) / den;
+                                float ss2 = (qpx * d1z - qpz * d1x) / den;
+                                if (tt2 < 0f || tt2 > 1f || ss2 < 0f || ss2 > 1f) continue;
+                                float iy1 = p1y + (p2y - p1y) * tt2;
+                                float iy2 = q1y + (q2y - q1y) * ss2;
+                                if (Mathf.Abs(iy1 - iy2) < 0.15f) continue;
+                                sX.Add(p1x + d1x * tt2); sZ.Add(p1z + d1z * tt2);
+                                sY.Add((iy1 + iy2) * 0.5f); sT1.Add(t1); sT2.Add(t2);
+                            }
+                            continue;
+                        }
+                    }
+                    if (!hit || Mathf.Abs(y1 - y2) < 0.15f) continue;
+                    sX.Add(px); sZ.Add(pz); sY.Add((y1 + y2) * 0.5f); sT1.Add(t1); sT2.Add(t2);
+                }
+                active.Add(t2);
+            }
+            if (sX.Count == 0) return 0;
+
+            // Cluster samples into junction sites (24 m linkage).
+            var cX = new List<float>(); var cZ = new List<float>(); var cY = new List<float>();
+            var cTris = new List<HashSet<int>>();
+            var cN = new List<int>();
+            for (int s = 0; s < sX.Count; s++)
+            {
+                int found = -1;
+                for (int cix = 0; cix < cX.Count; cix++)
+                {
+                    float dx = sX[s] - cX[cix], dz = sZ[s] - cZ[cix];
+                    if (dx * dx + dz * dz < 576f) { found = cix; break; }
+                }
+                if (found < 0)
+                {
+                    found = cX.Count;
+                    cX.Add(sX[s]); cZ.Add(sZ[s]); cY.Add(0f); cTris.Add(new HashSet<int>()); cN.Add(0);
+                }
+                int n = cN[found] + 1; cN[found] = n;
+                cX[found] += (sX[s] - cX[found]) / n;
+                cZ[found] += (sZ[s] - cZ[found]) / n;
+                cY[found] += (sY[s] - cY[found]) / n;
+                cTris[found].Add(sT1[s]); cTris[found].Add(sT2[s]);
+            }
+
+            const float R = 18f, R0 = 5f;
+            int adjusted = 0;
+            var candVerts = new HashSet<int>();
+            for (int ci2 = 0; ci2 < cX.Count; ci2++)
+            {
+                float sx = cX[ci2], sz = cZ[ci2];
+                // Arm plane heights at the site centre + centroids.
+                var armTris = new List<int>(cTris[ci2]);
+                var armY = new float[armTris.Count];
+                var armCx = new float[armTris.Count]; var armCz = new float[armTris.Count];
+                for (int k = 0; k < armTris.Count; k++)
+                {
+                    int t = armTris[k];
+                    Bary(t, sx, sz, out _, out _, out _, out armY[k]);
+                    armCx[k] = (V(m.tris[t * 3], 0) + V(m.tris[t * 3 + 1], 0) + V(m.tris[t * 3 + 2], 0)) / 3f;
+                    armCz[k] = (V(m.tris[t * 3], 2) + V(m.tris[t * 3 + 1], 2) + V(m.tris[t * 3 + 2], 2)) / 3f;
+                }
+                // Junction height = lower quartile of arm heights: the
+                // terrain-hugging (lower) arm is respected, bridging arms
+                // ramp down to meet it (measured: lower arm matches ground).
+                var sortedY = (float[])armY.Clone();
+                Array.Sort(sortedY);
+                float H = sortedY[Mathf.FloorToInt(0.25f * (sortedY.Length - 1))];
+                bool anyOff = false;
+                for (int k = 0; k < armY.Length; k++) if (Mathf.Abs(armY[k] - H) > 0.01f) { anyOff = true; break; }
+                if (!anyOff) continue;
+                candVerts.Clear();
+                int gx0 = Mathf.FloorToInt((sx - R) / Cell), gx1 = Mathf.FloorToInt((sx + R) / Cell);
+                int gz0 = Mathf.FloorToInt((sz - R) / Cell), gz1 = Mathf.FloorToInt((sz + R) / Cell);
+                for (int gx = gx0; gx <= gx1; gx++)
+                for (int gz = gz0; gz <= gz1; gz++)
+                {
+                    if (vgrid.TryGetValue(CellKey(gx, gz), out var l))
+                        foreach (int vi in l) candVerts.Add(vi);
+                }
+                foreach (int vi in candVerts)
+                {
+                    float vx = V(vi, 0), vz = V(vi, 2);
+                    float dx = vx - sx, dz = vz - sz;
+                    float dist = Mathf.Sqrt(dx * dx + dz * dz);
+                    if (dist >= R) continue;
+                    float tt = Mathf.Clamp01((R - dist) / (R - R0));
+                    float wgt = tt * tt * (3f - 2f * tt);
+                    if (wgt < 0.001f) continue;
+                    // Assign the vertex to the arm whose plane passes through
+                    // its own height at its XZ (its own arm), not nearest
+                    // centroid - at a junction both arms' centroids are near.
+                    float vy = V(vi, 1);
+                    int best = -1; float bestScore = float.MaxValue;
+                    for (int k = 0; k < armTris.Count; k++)
+                    {
+                        Bary(armTris[k], vx, vz, out _, out _, out _, out float py);
+                        float ex = vx - armCx[k], ez = vz - armCz[k];
+                        float score = Mathf.Abs(vy - py) + 0.02f * Mathf.Sqrt(ex * ex + ez * ez);
+                        if (score < bestScore) { bestScore = score; best = k; }
+                    }
+                    if (best < 0) continue;
+                    float off = (H - armY[best]) * wgt;
+                    if (Mathf.Abs(off) < 0.005f) continue;
+                    m.verts[vi * 3 + 1] += off;
+                    adjusted++;
+                }
+            }
+            return adjusted;
         }
 
         void BucketFmTile(FmTile tile, FmMesh roads, FmMesh water, FmMesh parks, FmMesh trails, FmBuilding[] blds)
