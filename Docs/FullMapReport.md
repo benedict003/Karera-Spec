@@ -212,7 +212,7 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   fog end (the old plane cut the ground before the 4.2 km fog finished). The
   collar shares `Karera/Lite` and the cell terrain tint (`FmTerrainColor`) to
   avoid a colour seam.
-- **Framing / scale**: chase rig (0, 2.4, -6.6) m, look height 0.55 m, horizontal FOV 100 deg, car visual scale **0.375** (small-world pass matching the 0.36x drawn road width; AE86 4.21 m / Civic FK8 4.56 m at 1:1 before the scale). The camera follows the shrinking car so it stays readable while the delayed chase follow keeps orbiting/following it; CameraVerify gates the offsets against code and saved scenes. Roadside props are 0.20x (`FullMapMapStyle.PropScale`), buildings untouched. Road centreline/length remains Google-Maps accurate (median 0.00 m vs OSM); only the drawn width is scaled.
+- **Framing / scale**: chase rig (0, 1.1, -4.8) m, look height 0.32 m, horizontal FOV 100 deg, car visual scale **0.375** (small-world pass matching the 0.36x drawn road width; AE86 4.21 m / Civic FK8 4.56 m at 1:1 before the scale). The camera follows the shrinking car so it stays readable while the delayed chase follow keeps orbiting/following it; CameraVerify gates the offsets against code and saved scenes. Roadside props are 0.20x (`FullMapMapStyle.PropScale`), buildings untouched. Road centreline/length remains Google-Maps accurate (median 0.00 m vs OSM); only the drawn width is scaled.
 - **Main menu lobby (2026-12-16)**: reference-inspired full-bleed game lobby
   over a tropical 3D diorama (checker-tile plaza, palm trees, flower-bed
   border, stylised rocks, hazy hills, cloud sky). Edge-anchored cards: driver

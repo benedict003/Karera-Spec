@@ -377,10 +377,13 @@ placement philosophy, then anchor every object to its real-world location:
   verification (`TILEAUDIT OAK`, PERF hop timings, player FPS check);
   live-Blender MCP asset generation + validation.
 - Chase camera (follows the small-world scale): `ChaseCamera.offset =
-  (0, 2.4, -6.6)` with look height 0.55 m, hFOV 100 and the same delayed
+  (0, 1.1, -4.8)` with look height 0.32 m, hFOV 100 and the same delayed
   yaw follow; `KareraSpec.unity` serialized offset + `CameraVerify` bounds
-  synced. Roads draw at 0.36x width (centreline exact), cars at 0.375x,
-  roadside props at 0.20x (`FullMapMapStyle.PropScale`) - buildings untouched.
+  (horizontal 3.6-8.8, y 0.6-3.6) synced. When the world scale changes,
+  lower the chase rig with it - a camera sized for the 1:1 car reads "too
+  high" over the 0.375x car. Roads draw at 0.36x width (centreline exact),
+  cars at 0.375x, roadside props at 0.20x (`FullMapMapStyle.PropScale`) -
+  buildings untouched.
 - Kit street furniture (benches/lights) around town plazas, cleared with
   `Free(...)` and merged into the same batch.
 

@@ -282,6 +282,9 @@ to Google Maps. Scale is a visual choice, so both sides were scaled together:
   posts remain buried under the drawn skirt. **Buildings are not touched**
   (FmPlanBuilding / city models / house atlas / brand signs keep their real
   scale).
-- Chase camera pulled in to (0, 2.4, -6.6) with look height 0.55 m (inside
-  the CameraVerify ranges), so the tiny car stays readable; CameraVerify
-  4/4. `KareraSceneSetup.BuildGameScene` writes the same offset.
+- Chase camera lowered to (0, 1.1, -4.8) with look height 0.32 m - the
+  earlier (0, 2.4, -6.6) still sat "too high" over the ~0.5 m car. The
+  CameraVerify framing range was updated for the small world (horizontal
+  3.6-8.8, y 0.6-3.6; the old 2.3-3.6 y floor was for the 1:1 car);
+  CameraVerify 4/4. `KareraSceneSetup.BuildGameScene` writes the same
+  offset.
