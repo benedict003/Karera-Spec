@@ -37,8 +37,8 @@ namespace KareraSpec.Editor
             camGo.AddComponent<AudioListener>();
             var chase = camGo.AddComponent<ChaseCamera>();
             // Keep in sync with ChaseCamera.offset (CameraVerify gates it).
-            chase.offset = new Vector3(0f, 1.1f, -4.8f);
-            camGo.transform.position = new Vector3(0f, 1.1f, -4.8f);
+            chase.offset = new Vector3(0f, 0.70f, -2.25f);
+            camGo.transform.position = new Vector3(0f, 0.70f, -2.25f);
 
             var lightGo = new GameObject("Directional Light");
             ConfigureSunLight(lightGo);

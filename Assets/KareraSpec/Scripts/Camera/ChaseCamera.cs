@@ -15,12 +15,13 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing at the small-world car scale (0.375x): 1.1 m up and
-        // 4.8 m back - proportional to the ~0.5 m tall car (2.4 / 6.6 read as
-        // "too high" over it). The delayed chase follow keeps
-        // orbiting/following the car. The scene asset stores this same offset
-        // - keep the two in sync (see CameraVerify).
-        public Vector3 offset = new Vector3(0f, 1.1f, -4.8f);
+        // Close chase framing at the small-world car scale (0.375x): the car
+        // is ~1.6 m long / 0.64 m wide / ~0.45 m tall, so the camera sits
+        // 2.25 m back and 0.70 m up to keep it large and readable in frame
+        // while still showing the road ahead. The delayed chase follow keeps
+        // orbiting/following the car at this fixed radius. The scene asset
+        // stores this same offset - keep the two in sync (see CameraVerify).
+        public Vector3 offset = new Vector3(0f, 0.70f, -2.25f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
@@ -34,10 +35,10 @@ namespace KareraSpec
         // for it) and converted to Unity's vertical field of view for the
         // current aspect: ~67.7 deg vertical at 16:9 for the requested 100.
         public float fovHorizontalDeg = 100f;
-        // Look target sits at the car's roofline; from the higher camera this
-        // pitches the view down gently so the car occupies the lower part of
-        // the frame and the road ahead stays clear.
-        const float LookHeight = 0.32f;      // 0.375x car roof/beltline (~0.5 m)
+        // Look target sits just above the car's beltline; from the lower,
+        // closer camera this keeps the car in the lower-middle of the frame
+        // and the road ahead clear.
+        const float LookHeight = 0.25f;      // 0.375x car beltline/roof (~0.45 m)
         const float MenuLookHeight = 0.58f; // aim at the car's body centre, not its roof
         const float MenuFovDeg = 46f;       // tighter hero lens for the lobby showcase
         // Follow delay: exponential rate (1/s) of the camera's orbit yaw around

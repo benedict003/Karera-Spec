@@ -282,9 +282,12 @@ to Google Maps. Scale is a visual choice, so both sides were scaled together:
   posts remain buried under the drawn skirt. **Buildings are not touched**
   (FmPlanBuilding / city models / house atlas / brand signs keep their real
   scale).
-- Chase camera lowered to (0, 1.1, -4.8) with look height 0.32 m - the
-  earlier (0, 2.4, -6.6) still sat "too high" over the ~0.5 m car. The
-  CameraVerify framing range was updated for the small world (horizontal
-  3.6-8.8, y 0.6-3.6; the old 2.3-3.6 y floor was for the 1:1 car);
-  CameraVerify 4/4. `KareraSceneSetup.BuildGameScene` writes the same
-  offset.
+- Chase camera lowered to (0, 1.1, -4.8) with look height 0.32 m, then
+  pulled in close: **(0, 0.70, -2.25)** m, look height **0.25 m**, hFOV 100 -
+  the 4.8-6.6 m rigs still read "too far" behind the ~1.6 m long / ~0.45 m tall
+  0.375x car (it covered only ~5% of screen width). The close rig frames the
+  car large in the lower-middle while keeping the road ahead clear; delayed
+  yaw follow and drift travel-direction logic unchanged. The CameraVerify
+  framing range tracks the close rig (horizontal 1.6-4.0, y 0.35-1.6);
+  CameraVerify 4/4. `KareraSceneSetup.BuildGameScene`, `KareraSpec.unity`
+  (and the legacy `KareraSpecTest.unity`) write the same offset.

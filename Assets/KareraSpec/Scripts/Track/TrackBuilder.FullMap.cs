@@ -56,15 +56,28 @@ namespace KareraSpec
             public float[] verts;
             public int[] tris;
             // Road lane-skin attributes, aligned per triangle corner with
-            // `tris` after smoothing: lateral coordinate across the FULL road
-            // width (0..1), longitudinal world coordinate (metres) and kit
-            // panel type (CityKitFactory.RoadTile*). Computed on the source
-            // ribbon triangles BEFORE Loop subdivision so the kit pattern is
-            // mapped once across the full carriageway instead of repeating on
-            // every subdivided half-width triangle.
+            // `tris` after smoothing: lateral coordinate across the full drawn
+            // carriageway (0..1, edge A = 0, edge B = 1), cumulative
+            // centreline arc length along the source ribbon (metres), drawn
+            // carriageway width (metres) and road kind (FullMapRoadKind 0..3).
+            // Baked by Tools/convert_fullmap.js from the ORIGINAL ribbon
+            // stations (fullmap_roadskin.bytes) so attributes are consistent
+            // across the whole ribbon; Loop subdivision interpolates them.
+            // The geometric fallback in BuildFmRoadSkinSource is only used
+            // when the sidecar is missing or out of sync.
             public float[] skinLf;
             public float[] skinLon;
+            public float[] skinWidth;
             public byte[] skinTile;
+        }
+
+        sealed class FmSkinTile
+        {
+            public int triCount;
+            public byte[] kind;
+            public byte[] lf;
+            public byte[] width;
+            public float[] lon;
         }
         class FmBuilding
         {
@@ -85,10 +98,11 @@ namespace KareraSpec
             public int ci, cz, id;
             public float x0, z0, x1, z1;
             public readonly List<float> roadTop = new List<float>();
-            // Lane-skin attributes parallel to roadTop (3 lf + 3 lon floats
-            // and 1 tile byte per triangle).
+            // Lane-skin attributes parallel to roadTop (3 lf + 3 lon + 3
+            // width floats and 1 kind byte per triangle).
             public readonly List<float> roadSkinLf = new List<float>();
             public readonly List<float> roadSkinLon = new List<float>();
+            public readonly List<float> roadSkinWidth = new List<float>();
             public readonly List<byte> roadSkinTile = new List<byte>();
             public readonly List<float> roadSkirt = new List<float>();
             // Flat road-edge shoulder apron quads (same level as the road
@@ -183,6 +197,7 @@ namespace KareraSpec
         }
 
         FmTile[] _fmTiles;
+        FmSkinTile[] _fmRoadSkin;
         FmCellData[] _fmCellData;
         FmCell[] _fmCells;
         Material _fmWorldMat;
@@ -285,6 +300,7 @@ namespace KareraSpec
             }
             _fmCellData = null;
             _fmTiles = null;
+            _fmRoadSkin = null;
             _fmRoadDist = null;
             _fmDataLoaded = false;
             if (_fmMarkerMesh != null) { DestroyFmObj(_fmMarkerMesh, false); _fmMarkerMesh = null; }
@@ -426,6 +442,7 @@ namespace KareraSpec
                     }
                     _fmChainSeq = 0; _fmChains.Clear(); _fmJunctions.Clear();
                     junctionVertsAccum = 0; junctionMsAccum = 0;
+                    LoadFmRoadSkin();
                     // Sequential parse: terrain + layers + buildings per tile.
                     using (var br = new BinaryReader(new MemoryStream(ta.bytes)))
                     {
@@ -451,7 +468,7 @@ namespace KareraSpec
                                 for (int k = 0; k < hn * 2; k++) b.hull[k] = br.ReadSingle();
                                 blds[bi] = b;
                             }
-                            SmoothFmRoadMesh(roads, t);
+                            SmoothFmRoadMesh(roads, t, _fmRoadSkin != null ? _fmRoadSkin[ti] : null);
                             var jsw = System.Diagnostics.Stopwatch.StartNew();
                             junctionVertsAccum += UnifyFmJunctionHeights(roads);
                             junctionVertsAccum += UnifyFmJunctionHeights(roads); // 2nd pass converges taper-zone residuals
@@ -828,17 +845,43 @@ namespace KareraSpec
         // station corner into a snake-like curve while staying within a
         // clamped 1.0 m of the 3D tile model. Tile-border vertices are
         // frozen so per-tile smoothing can never crack a seam.
-        // Source-level road skin attributes: the pre-subdivision triangles are
-        // half-quads of the road ribbon whose shortest edge spans the FULL
-        // carriageway width, so lf 0..1 maps the kit panel once across the
-        // road (no duplicated lane lines). Longitudinal coordinate is a world
-        // projection along a canonical tangent; kit road panels tile
-        // seamlessly along it.
-        static void BuildFmRoadSkinSource(FmMesh m)
+        // Source-level road skin attributes. Primary source is the converter
+        // sidecar (fullmap_roadskin.bytes, KRS1): per-triangle kind + per-corner
+        // lf / drawn width / centreline arc length from the ORIGINAL ribbon
+        // stations, aligned 1:1 with the converter's road triangles. This keeps
+        // lateral/longitudinal coordinates continuous along every ribbon (no
+        // mirror flips across the quad diagonal). Only if the sidecar is
+        // missing or out of sync do we fall back to the older per-triangle
+        // geometric estimate.
+        static void BuildFmRoadSkinSource(FmMesh m, FmSkinTile skin)
         {
             int tc = m.tris.Length / 3;
+            if (skin != null && skin.triCount == tc && skin.kind != null
+                && skin.lf != null && skin.lf.Length >= tc * 3
+                && skin.lon != null && skin.lon.Length >= tc * 3
+                && skin.width != null && skin.width.Length >= tc * 3)
+            {
+                var slf = new float[tc * 3];
+                var slon = new float[tc * 3];
+                var sw = new float[tc * 3];
+                var st = new byte[tc];
+                for (int t = 0; t < tc; t++)
+                {
+                    st[t] = skin.kind[t];
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int o = t * 3 + k;
+                        slf[o] = skin.lf[o] / 255f;
+                        sw[o] = skin.width[o] / 255f * 8f;
+                        slon[o] = skin.lon[o];
+                    }
+                }
+                m.skinLf = slf; m.skinLon = slon; m.skinWidth = sw; m.skinTile = st;
+                return;
+            }
             var lf = new float[tc * 3];
             var lon = new float[tc * 3];
+            var widthArr = new float[tc * 3];
             var tile = new byte[tc];
             for (int t = 0; t < tc; t++)
             {
@@ -857,9 +900,10 @@ namespace KareraSpec
                 if (shortLen < 0.6f)
                 {
                     // Tiny junction sliver: plain asphalt across the whole triangle.
-                    tile[t] = (byte)CityKitFactory.RoadTilePlain;
+                    tile[t] = (byte)FullMapRoadKind.Lane1;
                     lf[t * 3] = 0f; lf[t * 3 + 1] = 1f; lf[t * 3 + 2] = 0f;
                     lon[t * 3] = ax + az; lon[t * 3 + 1] = bx + bz; lon[t * 3 + 2] = cx + cz;
+                    widthArr[t * 3] = 1f; widthArr[t * 3 + 1] = 1f; widthArr[t * 3 + 2] = 1f;
                     continue;
                 }
                 float p0x = px[e0], p0z = pz[e0], p1x = px[e1], p1z = pz[e1], p2x = px[e2], p2z = pz[e2];
@@ -867,33 +911,85 @@ namespace KareraSpec
                 float lf2 = ((p2x - p0x) * nlx + (p2z - p0z) * nlz) / shortLen;
                 float width = shortLen; // pre-subdivision shortest edge = full carriageway width
                 bool fallback = width > 60f || lf2 < -0.5f || lf2 > 1.5f;
-                if (fallback) tile[t] = (byte)CityKitFactory.RoadTilePlain;
-                else
-                {
-                    switch (FullMapMapStyle.KindOfWidth(width))
-                    {
-                        case FullMapRoadKind.Lane1: tile[t] = (byte)CityKitFactory.RoadTilePlain; break;
-                        case FullMapRoadKind.TwoLane: tile[t] = (byte)CityKitFactory.RoadTileTwoLane; break;
-                        case FullMapRoadKind.TwoLaneBike: tile[t] = (byte)CityKitFactory.RoadTileTwoLaneBike; break;
-                        default: tile[t] = (byte)CityKitFactory.RoadTileFourLane; break;
-                    }
-                }
+                if (fallback) tile[t] = (byte)FullMapRoadKind.Lane1;
+                else tile[t] = (byte)FullMapMapStyle.KindOfWidth(width);
                 float tx = -nlz, tz = nlx;
                 if (tx < -1e-5f || (Mathf.Abs(tx) <= 1e-5f && tz < 0f)) { tx = -tx; tz = -tz; }
                 float[] clf = new float[3]; clf[e0] = 0f; clf[e1] = 1f; clf[e2] = lf2;
+                float cw = Mathf.Clamp(width, 0.5f, 8f);
                 for (int k = 0; k < 3; k++)
                 {
                     lf[t * 3 + k] = clf[k];
                     lon[t * 3 + k] = px[k] * tx + pz[k] * tz;
+                    widthArr[t * 3 + k] = cw;
                 }
             }
-            m.skinLf = lf; m.skinLon = lon; m.skinTile = tile;
+            m.skinLf = lf; m.skinLon = lon; m.skinWidth = widthArr; m.skinTile = tile;
         }
 
-        void SmoothFmRoadMesh(FmMesh m, FmTile tile)
+        // Loads the converter-baked road-skin sidecar (KRS1). Optional: if it
+        // is absent or malformed, road skin falls back to geometric attributes.
+        void LoadFmRoadSkin()
+        {
+            _fmRoadSkin = null;
+            var ta = Resources.Load<TextAsset>("Data/fullmap_roadskin");
+            if (ta == null)
+            {
+                UnityEngine.Debug.LogWarning("TrackBuilder: Data/fullmap_roadskin.bytes missing - road skin using geometric fallback");
+                return;
+            }
+            try
+            {
+                using (var br = new BinaryReader(new MemoryStream(ta.bytes)))
+                {
+                    string ms = Encoding.ASCII.GetString(br.ReadBytes(4));
+                    int ver = br.ReadInt32();
+                    int tileCount = br.ReadInt32();
+                    if (ms != "KRS1" || ver != 1 || tileCount != 24)
+                    {
+                        UnityEngine.Debug.LogWarning($"TrackBuilder: roadskin header mismatch (magic={ms} ver={ver} tiles={tileCount}) - using geometric fallback");
+                        return;
+                    }
+                    var arr = new FmSkinTile[24];
+                    for (int ti = 0; ti < 24; ti++)
+                    {
+                        int n = br.ReadInt32();
+                        if (n < 0) return;
+                        var st = new FmSkinTile
+                        {
+                            triCount = n,
+                            kind = new byte[n],
+                            lf = new byte[n * 3],
+                            width = new byte[n * 3],
+                            lon = new float[n * 3],
+                        };
+                        for (int i = 0; i < n; i++)
+                        {
+                            st.kind[i] = br.ReadByte();
+                            for (int k = 0; k < 3; k++)
+                            {
+                                int o = i * 3 + k;
+                                st.lf[o] = br.ReadByte();
+                                st.width[o] = br.ReadByte();
+                                st.lon[o] = br.ReadSingle();
+                            }
+                        }
+                        arr[ti] = st;
+                    }
+                    _fmRoadSkin = arr;
+                }
+            }
+            catch (System.Exception e)
+            {
+                UnityEngine.Debug.LogWarning($"TrackBuilder: roadskin parse failed ({e.Message}) - using geometric fallback");
+                _fmRoadSkin = null;
+            }
+        }
+
+        void SmoothFmRoadMesh(FmMesh m, FmTile tile, FmSkinTile skin)
         {
             int vc = m.verts.Length / 3, tc = m.tris.Length / 3;
-            BuildFmRoadSkinSource(m);
+            BuildFmRoadSkinSource(m, skin);
             if (vc < 10 || tc < 10) return;
             float xMin = tile.x0, xMax = tile.x0 + tile.dx * (tile.nx - 1);
             float zMin = tile.z0, zMax = tile.z0 + tile.dz * (tile.ny - 1);
@@ -943,16 +1039,19 @@ namespace KareraSpec
                 return id;
             }
             var ntris = new List<int>(tc * 12);
-            var srcLf = m.skinLf; var srcLon = m.skinLon; var srcTile = m.skinTile;
+            var srcLf = m.skinLf; var srcLon = m.skinLon; var srcW = m.skinWidth; var srcTile = m.skinTile;
             var nLf = new List<float>(tc * 12);
             var nLon = new List<float>(tc * 12);
+            var nW = new List<float>(tc * 12);
             var nTile = new List<byte>(tc * 4);
             void AddSub(int i0, int i1, int i2,
-                float l0, float l1, float l2, float o0, float o1, float o2, byte tl)
+                float l0, float l1, float l2, float o0, float o1, float o2,
+                float w0, float w1, float w2, byte tl)
             {
                 ntris.Add(i0); ntris.Add(i1); ntris.Add(i2);
                 nLf.Add(l0); nLf.Add(l1); nLf.Add(l2);
                 nLon.Add(o0); nLon.Add(o1); nLon.Add(o2);
+                nW.Add(w0); nW.Add(w1); nW.Add(w2);
                 nTile.Add(tl);
             }
             for (int t = 0; t < tc; t++)
@@ -961,13 +1060,15 @@ namespace KareraSpec
                 int mab = Mid(a, b), mbc = Mid(b, c), mca = Mid(c, a);
                 float la = srcLf[t * 3], lb = srcLf[t * 3 + 1], lc = srcLf[t * 3 + 2];
                 float oa = srcLon[t * 3], ob = srcLon[t * 3 + 1], oc = srcLon[t * 3 + 2];
+                float wa = srcW[t * 3], wb = srcW[t * 3 + 1], wc = srcW[t * 3 + 2];
                 float lab = (la + lb) * 0.5f, lbc = (lb + lc) * 0.5f, lca = (lc + la) * 0.5f;
                 float oab = (oa + ob) * 0.5f, obc = (ob + oc) * 0.5f, oca = (oc + oa) * 0.5f;
+                float wab = (wa + wb) * 0.5f, wbc = (wb + wc) * 0.5f, wca = (wc + wa) * 0.5f;
                 byte tl = srcTile[t];
-                AddSub(a, mab, mca, la, lab, lca, oa, oab, oca, tl);
-                AddSub(mab, b, mbc, lab, lb, lbc, oab, ob, obc, tl);
-                AddSub(mca, mbc, c, lca, lbc, lc, oca, obc, oc, tl);
-                AddSub(mab, mbc, mca, lab, lbc, lca, oab, obc, oca, tl);
+                AddSub(a, mab, mca, la, lab, lca, oa, oab, oca, wa, wab, wca, tl);
+                AddSub(mab, b, mbc, lab, lb, lbc, oab, ob, obc, wab, wb, wbc, tl);
+                AddSub(mca, mbc, c, lca, lbc, lc, oca, obc, oc, wca, wbc, wc, tl);
+                AddSub(mab, mbc, mca, lab, lbc, lca, oab, obc, oca, wab, wbc, wca, tl);
             }
             void ClampDisp(int id, float ox, float oy, float oz)
             {
@@ -1014,6 +1115,7 @@ namespace KareraSpec
             m.tris = ntris.ToArray();
             m.skinLf = nLf.ToArray();
             m.skinLon = nLon.ToArray();
+            m.skinWidth = nW.ToArray();
             m.skinTile = nTile.ToArray();
         }
 
@@ -1289,20 +1391,24 @@ namespace KareraSpec
                     var cd = _fmCellData[id];
                     if (m.skinTile != null && tri < m.skinTile.Length
                         && m.skinLf != null && m.skinLf.Length >= tri * 3 + 3
-                        && m.skinLon != null && m.skinLon.Length >= tri * 3 + 3)
+                        && m.skinLon != null && m.skinLon.Length >= tri * 3 + 3
+                        && m.skinWidth != null && m.skinWidth.Length >= tri * 3 + 3)
                     {
                         cd.roadSkinTile.Add(m.skinTile[tri]);
                         for (int k = 0; k < 3; k++)
                         {
                             cd.roadSkinLf.Add(m.skinLf[tri * 3 + k]);
                             cd.roadSkinLon.Add(m.skinLon[tri * 3 + k]);
+                            cd.roadSkinWidth.Add(m.skinWidth[tri * 3 + k]);
                         }
                     }
                     else
                     {
-                        cd.roadSkinTile.Add((byte)CityKitFactory.RoadTilePlain);
+                        float fw = Mathf.Clamp(FullMapMapStyle.TriangleWidth(ax, az, bx, bz, cx, cz), 0.5f, 8f);
+                        cd.roadSkinTile.Add((byte)FullMapRoadKind.Lane1);
                         cd.roadSkinLf.Add(0f); cd.roadSkinLf.Add(1f); cd.roadSkinLf.Add(0f);
                         cd.roadSkinLon.Add(ax + az); cd.roadSkinLon.Add(bx + bz); cd.roadSkinLon.Add(cx + cz);
+                        cd.roadSkinWidth.Add(fw); cd.roadSkinWidth.Add(fw); cd.roadSkinWidth.Add(fw);
                     }
                 }
             }
@@ -2300,11 +2406,11 @@ namespace KareraSpec
                 // Ground covers first, carriageway + embankment last: draping
                 // parks/water/trails over the lifted terrain used to paint green
                 // park polygons on top of the road at near-level junctions.
-                AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(d.parks, 2, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(d.trails, 3, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(skirtSrc, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(roadSrc, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, roadColV, roadColT, lod == 0);
+                AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, d.roadTop);
+                AddFmOverlay(d.parks, 2, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, d.roadTop);
+                AddFmOverlay(d.trails, 3, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, d.roadTop);
+                AddFmOverlay(skirtSrc, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, null);
+                AddFmOverlay(roadSrc, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, roadColV, roadColT, lod == 0, null);
                 AddFmShoulders(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt);
                 AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, bldColV, bldColT, lod == 0, true, lod);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, bldColV, bldColT, lod);
@@ -2317,9 +2423,9 @@ namespace KareraSpec
                 // visible out to 2.8 km so nothing pops out inside the fog.
                 // Skirts included: without them LOD2 roads floated as bare
                 // ribbons above the coarse grid on hillsides.
-                AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.water, 1, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, d.roadTop);
+                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, null);
+                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, null);
                 AddFmBuildings(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, false, 2);
                 AddFmRoadsideProps(d, gh, n, spanX, spanZ, x0, z0, objV, objN, objC, objT, null, null, 2);
                 AddFmVegetation(d, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, 2);
@@ -2329,8 +2435,8 @@ namespace KareraSpec
             // of popping out at 2.8 km. No colliders/props at this range.
             else
             {
-                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
-                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false);
+                AddFmOverlay(d.roadL2.Count > 0 ? d.roadL2 : d.roadTop, 0, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, null);
+                AddFmOverlay(d.skirtL2.Count > 0 ? d.skirtL2 : d.roadSkirt, 4, gh, n, spanX, spanZ, x0, z0, gv, gn, gc, gt, null, null, false, null);
             }
 
             // ---- upload combined visual mesh ----
@@ -2455,15 +2561,16 @@ namespace KareraSpec
         float FmRefY(Vector3 p, float[] gh, int n, float invX, float invZ, float x0, float z0, float spanX, float spanZ)
         {
             float bilinY = FmHeightAt(p.x, p.z);
-            if (p.x < x0 || p.x > x0 + spanX || p.z < z0 || p.z > z0 + spanZ)
-            {
-                // Spill vertex: lift against the OWNING cell's conformed grid
-                // (the surface actually drawn there at this LOD), not raw
-                // bilinear DEM - measured border-band mismatch up to metres.
-                if (FmOwnGridY(p, n, out float ownY)) return ownY;
-                return bilinY;
-            }
-            float gridY = FmGridHeight(gh, n, (p.x - x0) * invX, (p.z - z0) * invZ);
+            bool inside = !(p.x < x0 || p.x > x0 + spanX || p.z < z0 || p.z > z0 + spanZ);
+            // Always prefer the OWNING cell's conformed grid (deterministic
+            // FmCellIndex ownership) so a road/skin/shoulder vertex shared by
+            // two adjacent cells' meshes evaluates the exact same reference
+            // height on both sides - no step/sliver along cell borders.
+            float gridY;
+            if (FmOwnGridY(p, n, out float ownY)) gridY = ownY;
+            else if (inside) gridY = FmGridHeight(gh, n, (p.x - x0) * invX, (p.z - z0) * invZ);
+            else return bilinY; // spill vertex without an owning grid: raw DEM
+            if (!inside) return gridY;
             float cap = _fmLiftCap;
             if (cap > 1e5f) return Mathf.Max(gridY, bilinY);
             return Mathf.Clamp(gridY, bilinY, bilinY + cap);
@@ -2556,10 +2663,34 @@ namespace KareraSpec
             }
         }
 
+        static bool FmTriOverlapAxis(float x1, float z1, float x2, float z2,
+            float ax, float az, float bx, float bz, float cx, float cz,
+            float dx, float dz, float ex, float ez, float fx, float fz)
+        {
+            float nx = z2 - z1, nz = x1 - x2;
+            float p0 = ax * nx + az * nz, p1 = bx * nx + bz * nz, p2 = cx * nx + cz * nz;
+            float q0 = dx * nx + dz * nz, q1 = ex * nx + ez * nz, q2 = fx * nx + fz * nz;
+            float pmin = Mathf.Min(p0, Mathf.Min(p1, p2)), pmax = Mathf.Max(p0, Mathf.Max(p1, p2));
+            float qmin = Mathf.Min(q0, Mathf.Min(q1, q2)), qmax = Mathf.Max(q0, Mathf.Max(q1, q2));
+            return !(pmax < qmin - 1e-5f || qmax < pmin - 1e-5f);
+        }
+
+        // 2D separating-axis test for two triangles in XZ.
+        static bool FmTriOverlap2D(float ax, float az, float bx, float bz, float cx, float cz,
+            float dx, float dz, float ex, float ez, float fx, float fz)
+        {
+            return FmTriOverlapAxis(ax, az, bx, bz, ax, az, bx, bz, cx, cz, dx, dz, ex, ez, fx, fz)
+                && FmTriOverlapAxis(bx, bz, cx, cz, ax, az, bx, bz, cx, cz, dx, dz, ex, ez, fx, fz)
+                && FmTriOverlapAxis(cx, cz, ax, az, ax, az, bx, bz, cx, cz, dx, dz, ex, ez, fx, fz)
+                && FmTriOverlapAxis(dx, dz, ex, ez, dx, dz, ex, ez, fx, fz, ax, az, bx, bz, cx, cz)
+                && FmTriOverlapAxis(ex, ez, fx, fz, dx, dz, ex, ez, fx, fz, ax, az, bx, bz, cx, cz)
+                && FmTriOverlapAxis(fx, fz, dx, dz, dx, dz, ex, ez, fx, fz, ax, az, bx, bz, cx, cz);
+        }
+
         // layer: 0 road top, 1 water, 2 parks, 3 trails, 4 road skirt
         void AddFmOverlay(List<float> src, int layer, float[] gh, int n, float spanX, float spanZ, float x0, float z0,
             List<Vector3> v, List<Vector3> nrm, List<Color32> col, List<int> tris,
-            List<Vector3> colV, List<int> colT, bool collectCollider)
+            List<Vector3> colV, List<int> colT, bool collectCollider, List<float> roadTop)
         {
             if (src == null || src.Count < 9) return;
             Color32 c;
@@ -2712,6 +2843,198 @@ namespace KareraSpec
                 return;
             }
 
+            // Drape layers (water/parks/trails) sit at gridY+0.16, which is
+            // slightly ABOVE the road visual where terrain bench-conform pulls
+            // the grid toward roadY-0.08: a water/river or trail polygon that
+            // overlaps a road footprint painted a huge flat sheet over the
+            // carriageway. Subdivide drape triangles only inside the road
+            // corridor and tuck vertices near the road under the terrain
+            // (hidden by the road shoulder apron), so roads always stay clean.
+            bool hasRoads = roadTop != null && roadTop.Count >= 9;
+            float rMinX = float.MaxValue, rMaxX = float.MinValue, rMinZ = float.MaxValue, rMaxZ = float.MinValue;
+            if (hasRoads)
+            {
+                for (int ri = 0; ri + 8 < roadTop.Count; ri += 9)
+                {
+                    float ax0 = roadTop[ri], az0 = roadTop[ri + 2];
+                    float bx0 = roadTop[ri + 3], bz0 = roadTop[ri + 5];
+                    float cx0 = roadTop[ri + 6], cz0 = roadTop[ri + 8];
+                    float tmnx = Mathf.Min(ax0, Mathf.Min(bx0, cx0)), tmxx = Mathf.Max(ax0, Mathf.Max(bx0, cx0));
+                    float tmnz = Mathf.Min(az0, Mathf.Min(bz0, cz0)), tmxz = Mathf.Max(az0, Mathf.Max(bz0, cz0));
+                    if (tmnx < rMinX) rMinX = tmnx; if (tmxx > rMaxX) rMaxX = tmxx;
+                    if (tmnz < rMinZ) rMinZ = tmnz; if (tmxz > rMaxZ) rMaxZ = tmxz;
+                }
+            }
+            bool RoadAabbNear(float minx, float maxx, float minz, float maxz)
+            {
+                const float pad = 1.15f;
+                if (maxx + pad < rMinX || minx - pad > rMaxX || maxz + pad < rMinZ || minz - pad > rMaxZ) return false;
+                for (int ri = 0; ri + 8 < roadTop.Count; ri += 9)
+                {
+                    float ax0 = roadTop[ri], az0 = roadTop[ri + 2];
+                    float bx0 = roadTop[ri + 3], bz0 = roadTop[ri + 5];
+                    float cx0 = roadTop[ri + 6], cz0 = roadTop[ri + 8];
+                    float tmnx = Mathf.Min(ax0, Mathf.Min(bx0, cx0)) - pad, tmxx = Mathf.Max(ax0, Mathf.Max(bx0, cx0)) + pad;
+                    if (maxx < tmnx || minx > tmxx) continue;
+                    float tmnz = Mathf.Min(az0, Mathf.Min(bz0, cz0)) - pad, tmxz = Mathf.Max(az0, Mathf.Max(bz0, cz0)) + pad;
+                    if (maxz >= tmnz && minz <= tmxz) return true;
+                }
+                return false;
+            }
+            // Lifted road-top triangles (XZ inflated by 0.15 m so shared
+            // edges count as overlap) used to tuck drape leaves under roads.
+            // A coarse 32 m bucket grid keeps leaf-vs-road tests local.
+            const float rInflate = 0.15f;
+            int rTriN = hasRoads ? roadTop.Count / 9 : 0;
+            var rP = rTriN > 0 ? new float[rTriN * 9] : null;
+            var rMaxY = rTriN > 0 ? new float[rTriN] : null;
+            var rBB = rTriN > 0 ? new float[rTriN * 4] : null;
+            float rgX0 = 0f, rgZ0 = 0f, rgStep = 32f;
+            int gbx = 0, gbz = 0;
+            List<int>[] rBuckets = null;
+            if (rTriN > 0)
+            {
+                float rmnx = float.MaxValue, rmxx = float.MinValue, rmnz = float.MaxValue, rmxz = float.MinValue;
+                for (int k = 0; k < rTriN; k++)
+                {
+                    int ri = k * 9;
+                    float ax0 = roadTop[ri], ay0 = roadTop[ri + 1], az0 = roadTop[ri + 2];
+                    float bx0 = roadTop[ri + 3], by0 = roadTop[ri + 4], bz0 = roadTop[ri + 5];
+                    float cx0 = roadTop[ri + 6], cy0 = roadTop[ri + 7], cz0 = roadTop[ri + 8];
+                    float ryA = FmRoadLiftY(new Vector3(ax0, ay0, az0), gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    float ryB = FmRoadLiftY(new Vector3(bx0, by0, bz0), gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    float ryC = FmRoadLiftY(new Vector3(cx0, cy0, cz0), gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    float gx = (ax0 + bx0 + cx0) / 3f, gz = (az0 + bz0 + cz0) / 3f;
+                    float iax, iaz, ibx, ibz, icx, icz;
+                    float dax = ax0 - gx, daz = az0 - gz, dal = Mathf.Sqrt(dax * dax + daz * daz);
+                    if (dal > 1e-4f) { iax = ax0 + dax / dal * rInflate; iaz = az0 + daz / dal * rInflate; } else { iax = ax0; iaz = az0; }
+                    float dbx = bx0 - gx, dbz = bz0 - gz, dbl = Mathf.Sqrt(dbx * dbx + dbz * dbz);
+                    if (dbl > 1e-4f) { ibx = bx0 + dbx / dbl * rInflate; ibz = bz0 + dbz / dbl * rInflate; } else { ibx = bx0; ibz = bz0; }
+                    float dcx = cx0 - gx, dcz = cz0 - gz, dcl = Mathf.Sqrt(dcx * dcx + dcz * dcz);
+                    if (dcl > 1e-4f) { icx = cx0 + dcx / dcl * rInflate; icz = cz0 + dcz / dcl * rInflate; } else { icx = cx0; icz = cz0; }
+                    int o = k * 9;
+                    rP[o] = iax; rP[o + 1] = ryA; rP[o + 2] = iaz;
+                    rP[o + 3] = ibx; rP[o + 4] = ryB; rP[o + 5] = ibz;
+                    rP[o + 6] = icx; rP[o + 7] = ryC; rP[o + 8] = icz;
+                    rMaxY[k] = Mathf.Max(ryA, Mathf.Max(ryB, ryC));
+                    int bo = k * 4;
+                    float tmnx = Mathf.Min(iax, Mathf.Min(ibx, icx)), tmxx = Mathf.Max(iax, Mathf.Max(ibx, icx));
+                    float tmnz = Mathf.Min(iaz, Mathf.Min(ibz, icz)), tmxz = Mathf.Max(iaz, Mathf.Max(ibz, icz));
+                    rBB[bo] = tmnx; rBB[bo + 1] = tmxx; rBB[bo + 2] = tmnz; rBB[bo + 3] = tmxz;
+                    if (tmnx < rmnx) rmnx = tmnx; if (tmxx > rmxx) rmxx = tmxx;
+                    if (tmnz < rmnz) rmnz = tmnz; if (tmxz > rmxz) rmxz = tmxz;
+                }
+                rgX0 = rmnx; rgZ0 = rmnz;
+                gbx = Mathf.Clamp(Mathf.CeilToInt((rmxx - rmnx) / rgStep) + 1, 1, 96);
+                gbz = Mathf.Clamp(Mathf.CeilToInt((rmxz - rmnz) / rgStep) + 1, 1, 96);
+                rBuckets = new List<int>[gbx * gbz];
+                for (int k = 0; k < rTriN; k++)
+                {
+                    int bo = k * 4;
+                    int x0b = Mathf.Clamp((int)((rBB[bo] - rgX0) / rgStep), 0, gbx - 1);
+                    int x1b = Mathf.Clamp((int)((rBB[bo + 1] - rgX0) / rgStep), 0, gbx - 1);
+                    int z0b = Mathf.Clamp((int)((rBB[bo + 2] - rgZ0) / rgStep), 0, gbz - 1);
+                    int z1b = Mathf.Clamp((int)((rBB[bo + 3] - rgZ0) / rgStep), 0, gbz - 1);
+                    for (int bz = z0b; bz <= z1b; bz++)
+                        for (int bx = x0b; bx <= x1b; bx++)
+                        {
+                            int bi = bz * gbx + bx;
+                            if (rBuckets[bi] == null) rBuckets[bi] = new List<int>();
+                            rBuckets[bi].Add(k);
+                        }
+                }
+            }
+
+            void EmitDrapeSafe(Vector3 p0, Vector3 p1, Vector3 p2, int depth)
+            {
+                if (hasRoads && depth < 11)
+                {
+                    float e01 = (p0.x - p1.x) * (p0.x - p1.x) + (p0.z - p1.z) * (p0.z - p1.z);
+                    float e12 = (p1.x - p2.x) * (p1.x - p2.x) + (p1.z - p2.z) * (p1.z - p2.z);
+                    float e20 = (p2.x - p0.x) * (p2.x - p0.x) + (p2.z - p0.z) * (p2.z - p0.z);
+                    if (Mathf.Max(e01, Mathf.Max(e12, e20)) > 2.0f) // > ~1.4 m edge near roads
+                    {
+                        float minx = Mathf.Min(p0.x, Mathf.Min(p1.x, p2.x)), maxx = Mathf.Max(p0.x, Mathf.Max(p1.x, p2.x));
+                        float minz = Mathf.Min(p0.z, Mathf.Min(p1.z, p2.z)), maxz = Mathf.Max(p0.z, Mathf.Max(p1.z, p2.z));
+                        if (RoadAabbNear(minx, maxx, minz, maxz))
+                        {
+                            Vector3 m01 = new Vector3((p0.x + p1.x) * 0.5f, 0f, (p0.z + p1.z) * 0.5f);
+                            Vector3 m12 = new Vector3((p1.x + p2.x) * 0.5f, 0f, (p1.z + p2.z) * 0.5f);
+                            Vector3 m20 = new Vector3((p2.x + p0.x) * 0.5f, 0f, (p2.z + p0.z) * 0.5f);
+                            EmitDrapeSafe(p0, m01, m20, depth + 1);
+                            EmitDrapeSafe(m01, p1, m12, depth + 1);
+                            EmitDrapeSafe(m20, m12, p2, depth + 1);
+                            EmitDrapeSafe(m01, m12, m20, depth + 1);
+                            return;
+                        }
+                    }
+                }
+                float gy0 = FmGridHeight(gh, n, (p0.x - x0) * invX, (p0.z - z0) * invZ);
+                float gy1 = FmGridHeight(gh, n, (p1.x - x0) * invX, (p1.z - z0) * invZ);
+                float gy2 = FmGridHeight(gh, n, (p2.x - x0) * invX, (p2.z - z0) * invZ);
+                float yMin = Mathf.Min(gy0, Mathf.Min(gy1, gy2));
+                float yMax = Mathf.Max(gy0, Mathf.Max(gy1, gy2));
+                float y0, y1, y2;
+                if (yMax - yMin > 6f)
+                {
+                    // Steep cliff face: hold the overlay at the lowest vertex
+                    // so parks/trails/water tuck under the rock instead of
+                    // hanging as vertical sheets.
+                    y0 = y1 = y2 = yMin + 0.12f;
+                }
+                else
+                {
+                    y0 = gy0 + 0.16f; y1 = gy1 + 0.16f; y2 = gy2 + 0.16f;
+                }
+                if (rTriN > 0)
+                {
+                    // If this leaf overlaps a road top and the drape surface
+                    // would sit at/above that road (flat or bench-grade road;
+                    // a bridge high above the grid stays untouched), push the
+                    // whole leaf under both the terrain grid and the road top
+                    // so the carriageway always stays clean.
+                    float minx = Mathf.Min(p0.x, Mathf.Min(p1.x, p2.x)), maxx = Mathf.Max(p0.x, Mathf.Max(p1.x, p2.x));
+                    float minz = Mathf.Min(p0.z, Mathf.Min(p1.z, p2.z)), maxz = Mathf.Max(p0.z, Mathf.Max(p1.z, p2.z));
+                    float leafMaxY = Mathf.Max(y0, Mathf.Max(y1, y2));
+                    bool tuck = false;
+                    float roadTopY = float.MinValue;
+                    if (maxx >= rgX0 && minx <= rgX0 + gbx * rgStep && maxz >= rgZ0 && minz <= rgZ0 + gbz * rgStep)
+                    {
+                        int x0b = Mathf.Clamp((int)((minx - rgX0) / rgStep), 0, gbx - 1);
+                        int x1b = Mathf.Clamp((int)((maxx - rgX0) / rgStep), 0, gbx - 1);
+                        int z0b = Mathf.Clamp((int)((minz - rgZ0) / rgStep), 0, gbz - 1);
+                        int z1b = Mathf.Clamp((int)((maxz - rgZ0) / rgStep), 0, gbz - 1);
+                        for (int bz = z0b; bz <= z1b; bz++)
+                            for (int bx = x0b; bx <= x1b; bx++)
+                            {
+                                var bk = rBuckets[bz * gbx + bx];
+                                if (bk == null) continue;
+                                for (int mi = 0; mi < bk.Count; mi++)
+                                {
+                                    int k = bk[mi];
+                                    int bo = k * 4;
+                                    if (maxx < rBB[bo] || minx > rBB[bo + 1] || maxz < rBB[bo + 2] || minz > rBB[bo + 3]) continue;
+                                    if (leafMaxY <= rMaxY[k] - 0.02f) continue;
+                                    int o = k * 9;
+                                    if (!FmTriOverlap2D(p0.x, p0.z, p1.x, p1.z, p2.x, p2.z,
+                                            rP[o], rP[o + 2], rP[o + 3], rP[o + 5], rP[o + 6], rP[o + 8])) continue;
+                                    tuck = true;
+                                    if (rMaxY[k] > roadTopY) roadTopY = rMaxY[k];
+                                }
+                            }
+                    }
+                    if (tuck)
+                    {
+                        float roadDrop = roadTopY - 0.30f;
+                        y0 = Mathf.Min(y0, gy0 - 0.40f, roadDrop);
+                        y1 = Mathf.Min(y1, gy1 - 0.40f, roadDrop);
+                        y2 = Mathf.Min(y2, gy2 - 0.40f, roadDrop);
+                    }
+                }
+                p0.y = y0; p1.y = y1; p2.y = y2;
+                EmitTri(p0, p1, p2);
+            }
+
             int count = src.Count;
             for (int i = 0; i + 8 < count; i += 9)
             {
@@ -2734,23 +3057,8 @@ namespace KareraSpec
                 }
                 else if (drape)
                 {
-                    float gy0 = FmGridHeight(gh, n, (p0.x - x0) * invX, (p0.z - z0) * invZ);
-                    float gy1 = FmGridHeight(gh, n, (p1.x - x0) * invX, (p1.z - z0) * invZ);
-                    float gy2 = FmGridHeight(gh, n, (p2.x - x0) * invX, (p2.z - z0) * invZ);
-                    float yMin = Mathf.Min(gy0, Mathf.Min(gy1, gy2));
-                    float yMax = Mathf.Max(gy0, Mathf.Max(gy1, gy2));
-                    if (yMax - yMin > 6f)
-                    {
-                        // Steep cliff face: hold the overlay at the lowest
-                        // vertex so parks/trails/water tuck under the rock
-                        // instead of hanging as vertical sheets.
-                        float holdY = yMin + 0.12f;
-                        p0.y = holdY; p1.y = holdY; p2.y = holdY;
-                    }
-                    else
-                    {
-                        p0.y = gy0 + 0.16f; p1.y = gy1 + 0.16f; p2.y = gy2 + 0.16f;
-                    }
+                    EmitDrapeSafe(p0, p1, p2, 0);
+                    continue;
                 }
                 EmitTri(p0, p1, p2);
             }

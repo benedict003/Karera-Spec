@@ -134,8 +134,13 @@ function tileCenterMm(idx) {
 // Extract top surface triangles from a flat layer mesh. Top triangles are
 // detected in the ORIGINAL mesh coordinates (before optional width scaling)
 // so scaled road skirts/sides can never be misclassified as top faces.
-function extractTopMeshFromVerts(vs, tris, cx, cy, posByIndex, prefiltered) {
+// When vertexAttr is supplied (road layers), a parallel per-triangle skin
+// array is returned: { kind, corners:[{lf,lon,width,kind} x3] } aligned 1:1
+// with the emitted index triples, built from the exact ribbon stations.
+function extractTopMeshFromVerts(vs, tris, cx, cy, posByIndex, prefiltered, vertexAttr) {
   const map = new Map(), outV = [], outI = [];
+  const skin = vertexAttr ? [] : null;
+  let skinFallback = 0;
   const add = idx => {
     const q = posByIndex ? posByIndex[idx] : vs[idx];
     const wx = (cx + q[0]) * MM_H, wy = elevOf(q[2]), wz = (cy + q[1]) * MM_H;
@@ -151,9 +156,42 @@ function extractTopMeshFromVerts(vs, tris, cx, cy, posByIndex, prefiltered) {
       if (nz <= 1e-9) continue;
     }
     const ia = add(a), ib = add(b), ic = add(c);
-    if (ia !== ib && ib !== ic && ia !== ic) outI.push(ia, ib, ic);
+    if (ia !== ib && ib !== ic && ia !== ic) {
+      outI.push(ia, ib, ic);
+      if (skin) {
+        const A = vertexAttr.get(a), B = vertexAttr.get(b), C = vertexAttr.get(c);
+        if (A && B && C) {
+          skin.push({ kind: A.kind, corners: [A, B, C] });
+        } else {
+          // Defensive fallback: geometric lateral/longitudinal frame (plain).
+          const qa = posByIndex ? posByIndex[a] : vs[a];
+          const qb = posByIndex ? posByIndex[b] : vs[b];
+          const qc = posByIndex ? posByIndex[c] : vs[c];
+          const wx = i => (cx + i[0]) * MM_H, wz = i => (cy + i[1]) * MM_H;
+          const ax = wx(qa), az = wz(qa), bx = wx(qb), bz = wz(qb), cxw = wx(qc), czw = wz(qc);
+          const l01 = Math.hypot(bx - ax, bz - az), l12 = Math.hypot(cxw - bx, czw - bz), l20 = Math.hypot(ax - cxw, az - czw);
+          let e0, e1, e2, sl;
+          if (l01 <= l12 && l01 <= l20) { e0 = 0; e1 = 1; e2 = 2; sl = l01; }
+          else if (l12 <= l01 && l12 <= l20) { e0 = 1; e1 = 2; e2 = 0; sl = l12; }
+          else { e0 = 2; e1 = 0; e2 = 1; sl = l20; }
+          const px = [ax, bx, cxw], pz = [az, bz, czw];
+          const nlx = sl > 1e-6 ? (px[e1] - px[e0]) / sl : 1, nlz = sl > 1e-6 ? (pz[e1] - pz[e0]) / sl : 0;
+          const lfs = [0, 0, 0]; lfs[e0] = 0; lfs[e1] = 1;
+          lfs[e2] = sl > 1e-6 ? ((px[e2] - px[e0]) * nlx + (pz[e2] - pz[e0]) * nlz) / sl : 0;
+          let tx = -nlz, tz = nlx;
+          if (tx < -1e-5 || (Math.abs(tx) <= 1e-5 && tz < 0)) { tx = -tx; tz = -tz; }
+          const w = Math.max(0.5, Math.min(8, sl));
+          const corners = [0, 1, 2].map(k => ({ lf: Math.max(0, Math.min(1, lfs[k])), lon: px[k] * tx + pz[k] * tz, width: w, kind: 0 }));
+          skin.push({ kind: 0, corners });
+          skinFallback++;
+        }
+      }
+    }
   }
-  return { verts: new Float32Array(outV), tris: new Uint32Array(outI) };
+  if (skin) extractTopMeshFromVerts.lastSkinFallback = skinFallback;
+  return skin
+    ? { verts: new Float32Array(outV), tris: new Uint32Array(outI), skin }
+    : { verts: new Float32Array(outV), tris: new Uint32Array(outI) };
 }
 
 // Road ribbon preparation: component-wise width normalization (OSM class
@@ -163,6 +201,11 @@ function extractTopMeshFromVerts(vs, tris, cx, cy, posByIndex, prefiltered) {
 // edge + 2 bottom). Top/bottom blocks are identified by height + top-triangle
 // topology so both orientations are handled.
 const ROAD_COMPONENTS = [];
+// Per-tile road ribbon skin attributes keyed by ORIGINAL source vertex index:
+// { lf (0 edge A .. 1 edge B), lon (centreline arc length, m), width (drawn
+// carriageway width, m), kind (0 Lane1, 1 TwoLane, 2 TwoLaneBike, 3 FourLane) }.
+const ROAD_VERTEX_ATTR = Array.from({ length: 24 }, () => new Map());
+let roadOrientationSwaps = 0;
 function extractRoads(body, cx, cy, tileId, tileIdx) {
   if (!body) return { empty: true, cx, cy, tileId, tileIdx };
   const { vs, tris } = parseMesh(body);
@@ -291,6 +334,41 @@ function extractRoads(body, cx, cy, tileId, tileIdx) {
     if (stations.length >= 2) {
       let len = 0;
       for (let i = 1; i < stations.length; i++) len += Math.hypot(stations[i].pt[0] - stations[i - 1].pt[0], stations[i].pt[2] - stations[i - 1].pt[2]);
+      // Consistent cross-section orientation along the ribbon (edge A stays
+      // on the same side) so lateral coordinates never twist between stations.
+      for (let k = 1; k < stations.length; k++) {
+        const prev = stations[k - 1], cur = stations[k];
+        const pA = scaled[prev.ia], pB = scaled[prev.ib];
+        const cA = scaled[cur.ia], cB = scaled[cur.ib];
+        if ((cA[0] - cB[0]) * (pA[0] - pB[0]) + (cA[1] - cB[1]) * (pA[1] - pB[1]) < 0) {
+          const tmp = cur.ia; cur.ia = cur.ib; cur.ib = tmp;
+          roadOrientationSwaps++;
+        }
+      }
+      // Skin attributes: lf 0/1 on the two ribbon edges, lon = cumulative
+      // centreline arc length (station midpoints), width = drawn carriageway
+      // width, kind = FullMapMapStyle.KindOfWidth(drawnWidth) class.
+      const stW = stations.map(st => {
+        const A = scaled[st.ia], B = scaled[st.ib];
+        return Math.hypot(A[0] - B[0], A[1] - B[1]) * MM_H;
+      });
+      const sortedW = stW.slice().sort((a, b) => a - b);
+      const medW = sortedW[sortedW.length >> 1] || 1;
+      const realW = medW / ROAD_WIDTH_SCALE;
+      const kind = realW >= 9.0 ? 3 : realW >= 6.0 ? 2 : realW >= 4.5 ? 1 : 0;
+      const attrMap = ROAD_VERTEX_ATTR[tileIdx];
+      let lon = 0;
+      for (let k = 0; k < stations.length; k++) {
+        const st = stations[k];
+        if (k > 0) {
+          const pp = stations[k - 1].pt, cp = st.pt;
+          lon += Math.hypot(cp[0] - pp[0], cp[2] - pp[2]);
+        }
+        const w = Math.max(0.5, stW[k]);
+        attrMap.set(st.ia, { lf: 0, lon, width: w, kind });
+        attrMap.set(st.ib, { lf: 1, lon, width: w, kind });
+        st.skinLon = lon; st.skinKind = kind;
+      }
       ROAD_COMPONENTS.push({ tile: tileId, tileIdx, cx, cy, scaled, stations, width: targetW, cls, len });
     }
   }
@@ -693,51 +771,70 @@ function finalizeRoadNetwork(tiles) {
     }
   }
 
-  // ---- 6) materialize road top meshes ----
+  // ---- 6) materialize road top meshes (+ per-triangle skin attributes) ----
   for (const t of tiles) {
     const b = t.roadBuild;
-    if (!b || b.empty) { t.layers.Roads = { verts: new Float32Array(0), tris: new Uint32Array(0) }; continue; }
-    const m = extractTopMeshFromVerts(b.vs, b.topTris, b.cx, b.cy, b.scaled, true);
-    t.layers.Roads = m;
+    if (!b || b.empty) {
+      t.layers.Roads = { verts: new Float32Array(0), tris: new Uint32Array(0) };
+      t.roadSkin = [];
+      continue;
+    }
+    const m = extractTopMeshFromVerts(b.vs, b.topTris, b.cx, b.cy, b.scaled, true, ROAD_VERTEX_ATTR[t.idx]);
+    t.layers.Roads = { verts: m.verts, tris: m.tris };
+    t.roadSkin = m.skin;
+    t.roadSkinFallback = extractTopMeshFromVerts.lastSkinFallback || 0;
   }
 
   // ---- 7) stitch seam gaps with bridge quads + extra conform samples ----
   const bridgeVerts = Array.from({ length: 24 }, () => []);
   const bridgeTris = Array.from({ length: 24 }, () => []);
+  const bridgeSkin = Array.from({ length: 24 }, () => []);
   const extraSamples = [];
   const worldOf = (comp, idx) => {
     const q = comp.scaled[idx];
     return [(comp.cx + q[0]) * MM_H, elevOf(q[2]), (comp.cy + q[1]) * MM_H];
   };
+  const attrOf = (comp, idx) => ROAD_VERTEX_ATTR[comp.tileIdx].get(idx);
   let bridged = 0;
   for (const p of seamPairs) {
     const sa = p.a.comp.stations[p.a.si], sb = p.b.comp.stations[p.b.si];
     const A0 = worldOf(p.a.comp, sa.ia), A1 = worldOf(p.a.comp, sa.ib);
     const B0 = worldOf(p.b.comp, sb.ia), B1 = worldOf(p.b.comp, sb.ib);
+    const aAt0 = attrOf(p.a.comp, sa.ia), aAt1 = attrOf(p.a.comp, sa.ib);
+    const bAt0 = attrOf(p.b.comp, sb.ia), bAt1 = attrOf(p.b.comp, sb.ib);
     const d00 = Math.hypot(A0[0] - B0[0], A0[2] - B0[2]) + Math.hypot(A1[0] - B1[0], A1[2] - B1[2]);
     const d01 = Math.hypot(A0[0] - B1[0], A0[2] - B1[2]) + Math.hypot(A1[0] - B0[0], A1[2] - B0[2]);
-    let BL, BR;
-    if (d00 <= d01) { BL = B0; BR = B1; } else { BL = B1; BR = B0; }
+    let BL, BR, bAtL, bAtR;
+    if (d00 <= d01) { BL = B0; BR = B1; bAtL = bAt0; bAtR = bAt1; }
+    else { BL = B1; BR = B0; bAtL = bAt1; bAtR = bAt0; }
     // bridge quad A0-A1-BR-BL (top face); drop degenerate
-    const tris = [[A0, A1, BR], [A0, BR, BL]];
+    const ca = [(A0[0] + A1[0]) * 0.5, (A0[1] + A1[1]) * 0.5, (A0[2] + A1[2]) * 0.5];
+    const cb = [(B0[0] + B1[0]) * 0.5, (B0[1] + B1[1]) * 0.5, (B0[2] + B1[2]) * 0.5];
+    const gapLen = Math.hypot(ca[0] - cb[0], ca[2] - cb[2]);
+    const baseLon = aAt0 ? aAt0.lon : 0;
+    const bAtLb = bAtL ? { lf: bAtL.lf, lon: baseLon + gapLen, width: bAtL.width, kind: bAtL.kind } : null;
+    const bAtRb = bAtR ? { lf: bAtR.lf, lon: baseLon + gapLen, width: bAtR.width, kind: bAtR.kind } : null;
+    const cornerA = (pt, at) => ({ pt, at: at || { lf: 0, lon: baseLon, width: 2, kind: 0 } });
+    const a0 = cornerA(A0, aAt0), a1 = cornerA(A1, aAt1), bl = cornerA(BL, bAtLb), br = cornerA(BR, bAtRb);
+    const kind = aAt0 ? aAt0.kind : 0;
+    const tris = [[a0, a1, br], [a0, br, bl]];
     const ti = p.a.comp.tileIdx;
-    const bv = bridgeVerts[ti], bt = bridgeTris[ti];
+    const bv = bridgeVerts[ti], bt = bridgeTris[ti], bs = bridgeSkin[ti];
     for (const tri of tris) {
-      const P0 = tri[0], P1 = tri[1], P2 = tri[2];
       // converter top faces have world cross.y < 0 (runtime flips them up)
+      const P0 = tri[0].pt, P1 = tri[1].pt, P2 = tri[2].pt;
       const e1 = [P1[0] - P0[0], P1[1] - P0[1], P1[2] - P0[2]];
       const e2 = [P2[0] - P0[0], P2[1] - P0[1], P2[2] - P0[2]];
       const cy = e1[2] * e2[0] - e1[0] * e2[2];
-      let Q1 = P1, Q2 = P2;
-      if (cy > 0) { Q1 = P2; Q2 = P1; }
+      let Q1 = 1, Q2 = 2;
+      if (cy > 0) { Q1 = 2; Q2 = 1; }
       const base = bv.length / 3;
-      bv.push(P0[0], P0[1], P0[2], Q1[0], Q1[1], Q1[2], Q2[0], Q2[1], Q2[2]);
+      const q1 = tri[Q1].pt, q2 = tri[Q2].pt;
+      bv.push(P0[0], P0[1], P0[2], q1[0], q1[1], q1[2], q2[0], q2[1], q2[2]);
       bt.push(base, base + 1, base + 2);
+      bs.push({ kind, corners: [tri[0].at, tri[Q1].at, tri[Q2].at] });
     }
     // midpoint samples for terrain conformity under the bridge
-    const ca = [(A0[0] + A1[0]) * 0.5, (A0[1] + A1[1]) * 0.5, (A0[2] + A1[2]) * 0.5];
-    const cb = [(BL[0] + BR[0]) * 0.5, (BL[1] + BR[1]) * 0.5, (BL[2] + BR[2]) * 0.5];
-    const gapLen = Math.hypot(ca[0] - cb[0], ca[2] - cb[2]);
     const nsub = Math.max(1, Math.round(gapLen / 6));
     for (let k = 0; k <= nsub; k++) {
       const t = nsub ? k / nsub : 0.5;
@@ -755,6 +852,7 @@ function finalizeRoadNetwork(tiles) {
     tris.set(m.tris, 0);
     for (let i = 0; i < bridgeTris[ti].length; i++) tris[m.tris.length + i] = bridgeTris[ti][i] + nv;
     tiles[ti].layers.Roads = { verts, tris };
+    tiles[ti].roadSkin = (tiles[ti].roadSkin || []).concat(bridgeSkin[ti]);
   }
   // expose data for terrain conformity
   finalizeRoadNetwork.seamPairs = seamPairs;
@@ -1310,4 +1408,61 @@ fs.mkdirSync(require('path').dirname(OUT_BIN), { recursive: true });
 fs.writeFileSync(OUT_BIN, buf);
 if (STATS_OUT) fs.writeFileSync(STATS_OUT, JSON.stringify(stats, null, 1));
 console.log(`wrote ${OUT_BIN} (${(buf.length / 1048576).toFixed(2)} MB)`);
+
+// ---------------- write road-skin sidecar (KRS1) ----------------
+// Runtime road texture/lane-line attributes aligned 1:1 with each tile's
+// Roads triangles in fullmap.bytes:
+//   magic "KRS1", int32 version(1), int32 tileCount(24)
+//   per tile: int32 triCount;
+//     per triangle: uint8 kind (0 Lane1, 1 TwoLane, 2 TwoLaneBike, 3 FourLane);
+//       3 corners in index order: uint8 lf*255, uint8 width/8*255, float32 lon
+const SKIN_OUT = OUT_BIN.replace(/\.bytes$/i, '') + '_roadskin.bytes';
+{
+  const skinChunks = [];
+  const sh = Buffer.alloc(12);
+  sh.write('KRS1', 0, 'ascii');
+  sh.writeInt32LE(1, 4);
+  sh.writeInt32LE(24, 8);
+  skinChunks.push(sh);
+  let totalTris = 0, fallbackTris = 0, bridgeTrisCount = 0, badLf = 0, badLon = 0;
+  const kindCounts = [0, 0, 0, 0];
+  for (const t of tiles) {
+    const tris = t.layers.Roads.tris;
+    const tc = tris.length / 3;
+    const skin = t.roadSkin || [];
+    const tb = Buffer.alloc(4 + tc * 19);
+    tb.writeInt32LE(tc, 0);
+    let off = 4;
+    for (let i = 0; i < tc; i++) {
+      const s = skin[i];
+      if (!s) {
+        // should not happen; emit plain fallback
+        fallbackTris++;
+        tb.writeUInt8(0, off++);
+        for (let k = 0; k < 3; k++) { tb.writeUInt8(k === 1 ? 255 : 0, off++); tb.writeUInt8(64, off++); tb.writeFloatLE(0, off); off += 4; }
+        continue;
+      }
+      const kd = Math.max(0, Math.min(3, s.kind | 0));
+      kindCounts[kd]++;
+      tb.writeUInt8(kd, off++);
+      for (let k = 0; k < 3; k++) {
+        const c = s.corners[k];
+        let lf = Number.isFinite(c.lf) ? c.lf : 0;
+        if (lf < -0.01 || lf > 1.01) badLf++;
+        lf = Math.max(0, Math.min(1, lf));
+        const w = Number.isFinite(c.width) ? Math.max(0.2, Math.min(8, c.width)) : 2;
+        let lon = Number.isFinite(c.lon) ? c.lon : 0;
+        if (!Number.isFinite(c.lon)) badLon++;
+        tb.writeUInt8(Math.round(lf * 255), off++);
+        tb.writeUInt8(Math.round(w / 8 * 255), off++);
+        tb.writeFloatLE(lon, off); off += 4;
+      }
+    }
+    skinChunks.push(tb);
+    totalTris += tc;
+  }
+  const sbuf = Buffer.concat(skinChunks);
+  fs.writeFileSync(SKIN_OUT, sbuf);
+  console.log(`wrote ${SKIN_OUT} (${(sbuf.length / 1048576).toFixed(2)} MB) roadSkinTris=${totalTris} fallback=${fallbackTris} kinds=[${kindCounts.join(',')}] orientationSwaps=${roadOrientationSwaps} badLf=${badLf} badLon=${badLon}`);
+}
 

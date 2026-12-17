@@ -157,14 +157,13 @@ namespace KareraSpec.Editor
         {
             var o = cam.offset;
             float horizontal = Mathf.Sqrt(o.x * o.x + o.z * o.z);
-            // Bounds track the small-world chase framing: the 0.375x car is
-            // ~0.5 m tall / ~1.7 m long, so the rig sits ~4.8 m back and
-            // ~1.1 m up (the old 6.4..8.8 / 2.3..3.6 range was for the 1:1
-            // car and read "too high" over it). Upper bounds kept as
-            // sanity limits; hFOV stays wide.
+            // Bounds track the CLOSE small-world chase framing: the 0.375x
+            // car is ~0.45 m tall / ~1.6 m long, so the rig sits ~2.25 m back
+            // and ~0.7 m up (earlier 4.8-6.6 m rigs still read "too far").
+            // Upper bounds kept as sanity limits; hFOV stays wide.
             bool ok = o.z < 0f
-                      && horizontal >= 3.6f && horizontal <= 8.8f
-                      && o.y >= 0.6f && o.y <= 3.6f
+                      && horizontal >= 1.6f && horizontal <= 4.0f
+                      && o.y >= 0.35f && o.y <= 1.6f
                       && cam.fovHorizontalDeg >= 90f && cam.fovHorizontalDeg <= 110f;
             Check(name, ok,
                 $"{source} offset=({N(o.x)},{N(o.y)},{N(o.z)}) horiz={N(horizontal)} fovH={N(cam.fovHorizontalDeg)}");

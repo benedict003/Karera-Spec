@@ -95,16 +95,34 @@ Unity batchmode (Windows):
 - City-kit plazas: `CityKitFactory` pavement slabs placed as terrain-conformed
   2×2 plazas in LOD0 cells across all quadrants by `FullMapDressing`, cleared
   from roads/water/trails/buildings.
-- City-kit road skin (all roads, all 24 quadrants, LOD0): `FmEmitCityKitRoads`
-  paints kit asphalt/lane tiles (1-lane plain, 2-lane white edges, 2+bike yellow
-  centre, 4-lane dashed centre) over the runtime road mesh in `FmTex_*` (+4.5
-  to 15 mm); collision/OSM road geometry untouched. Lane lines are continuous:
-  `BuildFmRoadSkinSource` computes lateral `lf` 0..1 across the FULL
-  carriageway + longitudinal `lon` on the pre-subdivision source ribbon
-  triangles (`FmMesh.skinLf/skinLon/skinTile`), smoothed/bucketed parallel to
-  `roadTop`; kit panels map once across the width with seamless longitudinal
-  0..1 UV (no panel-seam inset). Cookbook notes + brainstorm:
-  `Docs/AgentsCookbook.md`.
+- Procedural road skin (all roads, all 24 quadrants, LOD0): `FmEmitCityKitRoads`
+  emits the runtime road mesh into `FmTex_*` using `Karera/RoadSkin`
+  (`CityKitFactory.RoadMat()`); collision/OSM road geometry untouched. The
+  converter bakes per-ribbon skin attributes into
+  `Resources/Data/fullmap_roadskin.bytes` (KRS1, 1.51 MB, 19 B/tri): road kind
+  (0 Lane1 plain, 1 TwoLane white edges + dashed centre, 2 TwoLaneBike yellow
+  centre + white edges, 3 FourLane yellow centre + dashed dividers + white
+  edges), corner `lf` 0..1 across the drawn carriageway, drawn width (m) and
+  centreline arc length `lon` (m), aligned 1:1 with the converter's road
+  triangles. `TrackBuilder` loads the sidecar (`LoadFmRoadSkin`), Loop
+  subdivision interpolates `skinLf/skinLon/skinWidth`, and `FmEmitCityKitRoads`
+  writes UV=(lf, lon) + vertex colour (width, kind) — no atlas panels. The
+  shader samples `cement_road` in world XZ (seamless grain) and draws
+  anti-aliased lane lines from `lf`/`lon`/width/kind. `BuildFmRoadSkinSource`
+  keeps a geometric fallback if the sidecar is missing/out of sync. Skin
+  triangles get a single constant +0.045 m lift (never per-triangle random
+  lifts: even 1 cm steps opened camera-facing slivers along shared triangle
+  edges that exposed the dark cell road layer as seams); `FmRefY` always uses
+  the owning cell's conformed grid so road/skin/shoulder vertices shared by
+  two cells lift identically (no cell-border step). Drape layers
+  (water/parks/trails) are subdivided to <=1.4 m edges near roads and each
+  leaf triangle that overlaps a lifted road-top triangle below its surface is
+  tucked whole to min(gridY-0.40, roadTopY-0.30), so overlapping river/trail
+  polygons never cover the carriageway (bridges above the drape stay clear).
+  The
+  road shader GUID is listed in `GraphicsSettings.asset`
+  `m_AlwaysIncludedShaders` (keep that line when reverting Unity's
+  project-settings churn). Cookbook notes: `Docs/AgentsCookbook.md`.
 - Oak trees (Blender oak pack, all 24 quadrants): assets generated from the
   attached `Oak+trees+ZIP.zip` / `oak+tree+files+1.blend` using the live
   Blender session: `Models/TreesPack/oak_tree_0..2.fbx` (thick/round/thin oak,
@@ -148,9 +166,9 @@ Unity batchmode (Windows):
   delineators, railings, avenue trees, sheds, road-works, parked-car
   fallbacks) - **buildings are never scaled**. Cars are 0.375x
   (`CarVisualFactory` `CarScale`, AE86 4.21 m / Civic FK8 4.56 m at 1:1,
-  suspension scaled too); chase camera `(0, 2.4, -6.6)` m, look 0.55 m,
-  hFOV 100, delayed follow unchanged (`Docs/ScaleAudit.md`). CameraVerify
-  bounds and saved scene synced.
+  suspension scaled too); close chase camera `(0, 0.70, -2.25)` m, look
+  0.25 m, hFOV 100, delayed follow unchanged (`Docs/ScaleAudit.md`).
+  CameraVerify bounds and saved scene synced.
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into

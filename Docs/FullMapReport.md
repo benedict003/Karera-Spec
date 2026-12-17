@@ -366,23 +366,43 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   `CityKitFactory`. The kit is a modular road/pavement/arch-bridge showcase;
   its road-surface tiles are now applied to every road of every quadrant while
   the real OSM road geometry, collision and OSM accuracy stay untouched.
-- **Kit road skin on all roads (all quadrants, LOD0)**: `FmEmitCityKitRoads`
-  (`TrackBuilder.FullMapDressing.cs`) draws the kit asphalt/lane tiles as a
-  textured skin in the cell `FmTex_*` batch (`CityKitFactory.RoadMat()`, same
-  atlas, double-sided URP Lit, slightly darker asphalt tint). Runtime road
-  triangles are classified by `FullMapMapStyle` width and mapped to kit tiles:
-  - 1-lane (<4.5 m): kit67 plain asphalt
-  - 2-lane (4.5-6.0 m): kit04 solid white edge lines
-  - 2-lane + bike (6.0-9.0 m): kit05 yellow centre + white edge lines
-  - 4-lane main (>=9.0 m): kit03 white dashed centre + white edge lines
-- Each runtime triangle is lifted/subdivided with the same rules as
-  `AddFmOverlay`/`EmitRoad`, projected into lateral/longitudinal road space and
-  clipped into 5.7 m kit panels (repeating laterally on lf excursions), then
-  offset +4.5-15 mm above the drawn road so cell road never pokes through and
-  the checkered start strips (+0.20 m) and route dashes (+0.19 m) remain on top.
-  The skin rides in the existing `FmTex_*` merged mesh (one extra submesh /
-  draw call on road cells, shared kit atlas); no new GameObjects or colliders;
-  live check held 60 FPS.
+- **Procedural road skin on all roads (all quadrants, LOD0)**:
+  `FmEmitCityKitRoads` (`TrackBuilder.FullMapDressing.cs`) emits the runtime
+  road mesh into the cell `FmTex_*` batch using `Karera/RoadSkin`
+  (`CityKitFactory.RoadMat()`). The old city-kit atlas road panels (lines only
+  ~2 px wide in the 1024² atlas, stretched at 0.36x road width, wobbly from
+  per-triangle lateral flips) are retired. `Tools/convert_fullmap.js` now bakes
+  ribbon attributes into `Resources/Data/fullmap_roadskin.bytes` (KRS1, 19
+  B/tri, 83,420 tris): road kind (0 Lane1 plain, 1 TwoLane white edges +
+  dashed centre, 2 TwoLaneBike yellow centre + white edges, 3 FourLane yellow
+  centre + dashed lane dividers + white edges), lateral `lf` 0..1 across the
+  drawn carriageway, drawn width in metres, and cumulative centreline arc
+  length `lon` — from the original converter ribbon stations, so coordinates
+  stay continuous along every road (no mirror flips on the quad diagonal).
+  `TrackBuilder` loads the sidecar (`LoadFmRoadSkin`), Loop subdivision
+  interpolates `FmMesh.skinLf/skinLon/skinWidth`, and `FmEmitCityKitRoads`
+  writes UV=(lf, lon) and vertex colour (width/8, kind) instead of atlas UVs.
+  The shader samples `cement_road` in world XZ (seamless concrete/asphalt
+  grain) and draws anti-aliased `fwidth` lane lines in road space (solid edges
+  ~0.09 m wide, dashed 2.6 m / 3.4 m period, lines placed by real metres from
+  the encoded width). A geometric fallback in `BuildFmRoadSkinSource` still
+  works if the sidecar is missing or out of sync. Each runtime road triangle
+  is lifted/subdivided with the same rules as `AddFmOverlay`/`EmitRoad` and
+  sits a constant +0.045 m above the drawn road so cell road never pokes
+  through and the checkered start strips (+0.20 m) and route dashes (+0.19 m)
+  remain on top. The lift must be constant (a former per-triangle 0–10.5 mm
+  hash offset opened camera-facing slivers along shared triangle edges, which
+  read as dark seams down the yellow centre line); `FmRefY` also always uses
+  the owning cell's conformed grid so shared cell-border vertices get the same
+  lift on both sides. The skin rides in the existing `FmTex_*` merged mesh (one
+  extra submesh / draw call on road cells); no new GameObjects or colliders.
+  Drape layers (water/parks/trails) are subdivided to ≤1.4 m edges near roads
+  and each leaf triangle overlapping a lifted road-top triangle that would sit
+  at/above it is tucked whole under the grid/road (`min(gridY-0.40,
+  roadTopY-0.30)`, 32 m bucket-grid accelerated), so river/lake/trail planes
+  no longer paint over roads at teleport points (E2 trail, D1 lakeside road)
+  while bridges high above the drape stay untouched. The road shader is
+  listed in `ProjectSettings/GraphicsSettings.asset` `m_AlwaysIncludedShaders`.
 - `FullMapDressing` also places a deterministic 2x2 cluster (11.4 m square) of
   textured kit pavement slabs in LOD0 cells across all quadrants, weighted by
   `houses` + town/farmland themes; every vertex is conformed to the terrain
@@ -390,7 +410,7 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   corners clear roads (>=4.8-8.5 m), water, trails and buildings.
 - Coverage / audit: `RoadGroundAudit.RunTiles` logs
   `TILEAUDIT CITYKIT cells=386 quadrants=24/24 | roadCells=1132
-  roadQuadrants=24/24 roadOverlayTris=2,558,292 (kit road skin, all roads)`
+  roadQuadrants=24/24 roadOverlayTris=548,681 (kit road skin, all roads)`
   in the final 24/24 PASS run.
 
 ## Hills per tile, real-DEM contrast, player scale 1:1 (2026-12-16)

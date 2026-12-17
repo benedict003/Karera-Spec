@@ -1340,65 +1340,26 @@ namespace KareraSpec
             return _fmBlock[(iz << 6) + ix];
         }
 
-        // ---------------- modular city-kit road surface skin (LOD0) ----------------
+        // ---------------- procedural road surface skin (LOD0) ----------------
 
-        struct FmRoadSkinVert { public float lf, lon, x, y, z; }
+        struct FmRoadSkinVert { public float lf, lon, w, x, y, z; }
 
-        // Vertex layout in the clip buffers: lf, lon, worldX, worldY, worldZ.
-        static int FmClipRoadPoly(float[] src, int sn, float[] dst, int coord, float bound, bool keepGreater)
-        {
-            int dn = 0;
-            for (int i = 0; i < sn; i++)
-            {
-                int j = (i + 1) % sn;
-                int bi = i * 5, bj = j * 5;
-                float va = src[bi + coord], vb = src[bj + coord];
-                bool ina = keepGreater ? va >= bound : va <= bound;
-                bool inb = keepGreater ? vb >= bound : vb <= bound;
-                if (ina)
-                {
-                    int bd = dn * 5;
-                    dst[bd] = src[bi]; dst[bd + 1] = src[bi + 1]; dst[bd + 2] = src[bi + 2];
-                    dst[bd + 3] = src[bi + 3]; dst[bd + 4] = src[bi + 4];
-                    dn++;
-                }
-                if (ina != inb)
-                {
-                    float denom = vb - va;
-                    float t = Mathf.Abs(denom) > 1e-9f ? (bound - va) / denom : 0f;
-                    int bd = dn * 5;
-                    dst[bd] = src[bi] + (src[bj] - src[bi]) * t;
-                    dst[bd + 1] = src[bi + 1] + (src[bj + 1] - src[bi + 1]) * t;
-                    dst[bd + 2] = src[bi + 2] + (src[bj + 2] - src[bi + 2]) * t;
-                    dst[bd + 3] = src[bi + 3] + (src[bj + 3] - src[bi + 3]) * t;
-                    dst[bd + 4] = src[bi + 4] + (src[bj + 4] - src[bi + 4]) * t;
-                    dst[bd + coord] = bound;
-                    dn++;
-                }
-            }
-            return dn;
-        }
-
-        // Textured road skin from the city-builder kit atlas (asphalt + solid
-        // edge lines / yellow center / dashed lane dividers / plain access
-        // strip), applied to every road of every quadrant at LOD0. Each
-        // runtime roadTop triangle is classified by its cross-section width
-        // (FullMapMapStyle.TriangleWidth), projected into lateral/longitudinal
-        // road space and clipped into 5.7 m kit panels laterally + longitudinally
-        // (repeating the panel on lateral excursions so no slivers are missed).
-        // Each source triangle is lifted and subdivided with the exact same
-        // rules as AddFmOverlay/EmitRoad first, then the skin vertices ride on
-        // those emitted triangles + 4.5-15 mm - so the skin hugs the drawn road
-        // and never lets the dark road mesh poke through. Collision and audit
-        // road geometry stay untouched.
+        // Procedural road surface skin: concrete/asphalt grain + lane lines are
+        // generated in the Karera/RoadSkin shader from the converter-baked
+        // ribbon attributes (UV = lf 0..1 across the drawn carriageway, lon =
+        // centreline arc length in metres; vertex colour = encoded drawn width
+        // and road kind). No atlas panels: lines are smooth, continuous and
+        // anti-aliased across the whole ribbon. Each runtime roadTop triangle
+        // is lifted and subdivided with the exact same rules as
+        // AddFmOverlay/EmitRoad so the skin hugs the drawn road collider and
+        // never lets the dark road mesh poke through. Collision and audit road
+        // geometry stay untouched.
         void FmEmitCityKitRoads(FmTexSlot slot, FmCellData d, float[] gh, int n,
-            float invX, float invZ, float x0, float z0, float spanX, float spanZ, Color32 tint)
+            float invX, float invZ, float x0, float z0, float spanX, float spanZ)
         {
             var src = d.roadTop;
             if (src == null || src.Count < 9) return;
             float splitLen = Mathf.Max(spanX / Mathf.Max(n, 1), spanZ / Mathf.Max(n, 1)) * 1.5f;
-            var bufA = new float[16 * 5];
-            var bufB = new float[16 * 5];
             int emitted = 0;
 
             FmRoadSkinVert Mid(FmRoadSkinVert a, FmRoadSkinVert b)
@@ -1406,6 +1367,7 @@ namespace KareraSpec
                 FmRoadSkinVert m;
                 m.lf = (a.lf + b.lf) * 0.5f;
                 m.lon = (a.lon + b.lon) * 0.5f;
+                m.w = (a.w + b.w) * 0.5f;
                 m.x = (a.x + b.x) * 0.5f;
                 m.z = (a.z + b.z) * 0.5f;
                 m.y = (a.y + b.y) * 0.5f;
@@ -1413,52 +1375,29 @@ namespace KareraSpec
                 return m;
             }
 
-            void EmitLeaf(FmRoadSkinVert v0, FmRoadSkinVert v1, FmRoadSkinVert v2,
-                int tile, float tileLen, float lift, bool plainFallback)
+            void EmitLeaf(FmRoadSkinVert v0, FmRoadSkinVert v1, FmRoadSkinVert v2, int kind, float lift)
             {
-                if (tile < 0 || tile > 3) tile = CityKitFactory.RoadTilePlain;
-                // lf already spans the FULL carriageway 0..1 (computed on the
-                // source ribbon before subdivision), so the kit panel maps
-                // once across the road width; only repeat along the road in
-                // seamless tileLen panels (no inset gap at panel seams).
-                float lonMin = Mathf.Min(v0.lon, Mathf.Min(v1.lon, v2.lon));
-                float lonMax = Mathf.Max(v0.lon, Mathf.Max(v1.lon, v2.lon));
-                int k0 = Mathf.FloorToInt(lonMin / tileLen);
-                int k1 = Mathf.FloorToInt(lonMax / tileLen);
-                if (k1 - k0 > 24) k1 = k0 + 24;
-                for (int k = k0; k <= k1; k++)
+                if (kind < 0 || kind > 3) kind = 0;
+                byte kb = (byte)(kind * 64 + 32);
+                int baseIdx = slot.V.Count;
+                void AddVert(FmRoadSkinVert q)
                 {
-                    float lonLo = k * tileLen, lonHi = (k + 1) * tileLen;
-                    bufA[0] = v0.lf; bufA[1] = v0.lon; bufA[2] = v0.x; bufA[3] = v0.y; bufA[4] = v0.z;
-                    bufA[5] = v1.lf; bufA[6] = v1.lon; bufA[7] = v1.x; bufA[8] = v1.y; bufA[9] = v1.z;
-                    bufA[10] = v2.lf; bufA[11] = v2.lon; bufA[12] = v2.x; bufA[13] = v2.y; bufA[14] = v2.z;
-                    int pn = 3;
-                    pn = FmClipRoadPoly(bufA, pn, bufB, 1, lonLo, true); if (pn < 3) continue;
-                    pn = FmClipRoadPoly(bufB, pn, bufA, 1, lonHi, false); if (pn < 3) continue;
-                    int baseIdx = slot.V.Count;
-                    for (int q = 0; q < pn; q++)
-                    {
-                        int bq = q * 5;
-                        float lfLocal = Mathf.Clamp01(bufA[bq]);
-                        float lonFrac = (bufA[bq + 1] - lonLo) / tileLen;
-                        slot.V.Add(new Vector3(bufA[bq + 2], bufA[bq + 3] + lift, bufA[bq + 4]));
-                        slot.N.Add(Vector3.up);
-                        slot.Uv.Add(CityKitFactory.RoadUv(tile, lfLocal, lonFrac));
-                        slot.C.Add(tint);
-                    }
-                    for (int q = 1; q + 1 < pn; q++)
-                    {
-                        // front-face winding matches AddFmOverlay (0, i+1, i)
-                        slot.T.Add(baseIdx);
-                        slot.T.Add(baseIdx + q + 1);
-                        slot.T.Add(baseIdx + q);
-                    }
-                    emitted++;
+                    slot.V.Add(new Vector3(q.x, q.y + lift, q.z));
+                    slot.N.Add(Vector3.up);
+                    slot.Uv.Add(new Vector2(q.lf, q.lon));
+                    float wClamped = Mathf.Clamp(q.w, 0.2f, 8f);
+                    byte wb = (byte)Mathf.Clamp(Mathf.RoundToInt(wClamped / 8f * 255f), 0, 255);
+                    slot.C.Add(new Color32(wb, kb, 255, 255));
                 }
+                AddVert(v0); AddVert(v1); AddVert(v2);
+                // front-face winding matches AddFmOverlay (0, 2, 1)
+                slot.T.Add(baseIdx);
+                slot.T.Add(baseIdx + 2);
+                slot.T.Add(baseIdx + 1);
+                emitted++;
             }
 
-            void SplitEmit(FmRoadSkinVert v0, FmRoadSkinVert v1, FmRoadSkinVert v2, int depth,
-                int tile, float tileLen, float lift, bool plainFallback)
+            void SplitEmit(FmRoadSkinVert v0, FmRoadSkinVert v1, FmRoadSkinVert v2, int depth, int kind, float lift)
             {
                 bool doSplit = false;
                 if (depth < 3)
@@ -1482,46 +1421,54 @@ namespace KareraSpec
                     var m01 = Mid(v0, v1);
                     var m12 = Mid(v1, v2);
                     var m20 = Mid(v2, v0);
-                    SplitEmit(v0, m01, m20, depth + 1, tile, tileLen, lift, plainFallback);
-                    SplitEmit(m01, v1, m12, depth + 1, tile, tileLen, lift, plainFallback);
-                    SplitEmit(m20, m12, v2, depth + 1, tile, tileLen, lift, plainFallback);
-                    SplitEmit(m01, m12, m20, depth + 1, tile, tileLen, lift, plainFallback);
+                    SplitEmit(v0, m01, m20, depth + 1, kind, lift);
+                    SplitEmit(m01, v1, m12, depth + 1, kind, lift);
+                    SplitEmit(m20, m12, v2, depth + 1, kind, lift);
+                    SplitEmit(m01, m12, m20, depth + 1, kind, lift);
                     return;
                 }
-                EmitLeaf(v0, v1, v2, tile, tileLen, lift, plainFallback);
+                EmitLeaf(v0, v1, v2, kind, lift);
             }
 
             int triCount = src.Count / 9;
             bool haveSkin = d.roadSkinTile != null && d.roadSkinTile.Count >= triCount
                             && d.roadSkinLf != null && d.roadSkinLf.Count >= triCount * 3
-                            && d.roadSkinLon != null && d.roadSkinLon.Count >= triCount * 3;
+                            && d.roadSkinLon != null && d.roadSkinLon.Count >= triCount * 3
+                            && d.roadSkinWidth != null && d.roadSkinWidth.Count >= triCount * 3;
             for (int i = 0, tri = 0; i + 8 < src.Count; i += 9, tri++)
             {
                 float ax = src[i], ay = src[i + 1], az = src[i + 2];
                 float bx = src[i + 3], by = src[i + 4], bz = src[i + 5];
                 float cx = src[i + 6], cy = src[i + 7], cz = src[i + 8];
-                int tile = CityKitFactory.RoadTilePlain;
-                float l0, l1, l2, o0, o1, o2;
+                int kind = 0;
+                float l0, l1, l2, o0, o1, o2, w0, w1, w2;
                 if (haveSkin)
                 {
-                    tile = d.roadSkinTile[tri];
+                    kind = d.roadSkinTile[tri];
                     l0 = d.roadSkinLf[tri * 3]; l1 = d.roadSkinLf[tri * 3 + 1]; l2 = d.roadSkinLf[tri * 3 + 2];
                     o0 = d.roadSkinLon[tri * 3]; o1 = d.roadSkinLon[tri * 3 + 1]; o2 = d.roadSkinLon[tri * 3 + 2];
+                    w0 = d.roadSkinWidth[tri * 3]; w1 = d.roadSkinWidth[tri * 3 + 1]; w2 = d.roadSkinWidth[tri * 3 + 2];
                 }
                 else
                 {
+                    float fw = Mathf.Clamp(FullMapMapStyle.TriangleWidth(ax, az, bx, bz, cx, cz), 0.5f, 8f);
                     l0 = 0f; l1 = 1f; l2 = 0f;
                     o0 = ax + az; o1 = bx + bz; o2 = cx + cz;
+                    w0 = fw; w1 = fw; w2 = fw;
                 }
-                float tileLen = CityKitFactory.RoadTileLengthM(tile);
-                var r0 = new FmRoadSkinVert { lf = l0, lon = o0, x = ax, y = ay, z = az };
-                var r1 = new FmRoadSkinVert { lf = l1, lon = o1, x = bx, y = by, z = bz };
-                var r2 = new FmRoadSkinVert { lf = l2, lon = o2, x = cx, y = cy, z = cz };
+                var r0 = new FmRoadSkinVert { lf = l0, lon = o0, w = w0, x = ax, y = ay, z = az };
+                var r1 = new FmRoadSkinVert { lf = l1, lon = o1, w = w1, x = bx, y = by, z = bz };
+                var r2 = new FmRoadSkinVert { lf = l2, lon = o2, w = w2, x = cx, y = cy, z = cz };
                 r0.y = FmRoadLiftY(new Vector3(r0.x, r0.y, r0.z), gh, n, invX, invZ, x0, z0, spanX, spanZ);
                 r1.y = FmRoadLiftY(new Vector3(r1.x, r1.y, r1.z), gh, n, invX, invZ, x0, z0, spanX, spanZ);
                 r2.y = FmRoadLiftY(new Vector3(r2.x, r2.y, r2.z), gh, n, invX, invZ, x0, z0, spanX, spanZ);
-                float lift = 0.045f + (((uint)i * 2654435761u) & 7u) * 0.0015f;
-                SplitEmit(r0, r1, r2, 0, tile, tileLen, lift, false);
+                // Constant lift: a per-triangle random offset (even 1 cm) opened
+                // camera-facing slivers at shared triangle edges on low-angle
+                // views, exposing the dark road layer underneath as seams along
+                // the carriageway. Every triangle gets the exact same offset so
+                // the skin stays watertight with the road-top mesh below.
+                const float lift = 0.045f;
+                SplitEmit(r0, r1, r2, 0, kind, lift);
             }
             if (emitted > 0)
             {
@@ -1529,7 +1476,7 @@ namespace KareraSpec
                 if (!_fmCityKitRoadLogged)
                 {
                     _fmCityKitRoadLogged = true;
-                    UnityEngine.Debug.Log($"TrackBuilder: citykit road skin placed in cell {d.ci},{d.cz} (overlay tris={emitted})");
+                    UnityEngine.Debug.Log($"TrackBuilder: road skin placed in cell {d.ci},{d.cz} (skin tris={emitted})");
                 }
             }
         }
@@ -2097,7 +2044,7 @@ namespace KareraSpec
             if (lod0)
             {
                 var roadSlot = FmTexSlotFor(batch, CityKitFactory.RoadMat());
-                FmEmitCityKitRoads(roadSlot, d, gh, n, invX, invZ, x0, z0, spanX, spanZ, texTint);
+                FmEmitCityKitRoads(roadSlot, d, gh, n, invX, invZ, x0, z0, spanX, spanZ);
                 if (roadSlot.V.Count == 0) batch.Remove(roadSlot);
             }
 

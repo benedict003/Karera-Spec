@@ -179,30 +179,50 @@ placement philosophy, then anchor every object to its real-world location:
 - Extracted pieces in `Resources/Models/CityKit/`: `citykit_plaza_0/1` (5.7 m
   square paving slabs) and `citykit_plaza_2` (8 × 17 m plaza patch), loaded by
   `CityKitFactory`.
-- **Road skin on all roads (all 24 quadrants, LOD0)**: `FmEmitCityKitRoads`
-  (`TrackBuilder.FullMapDressing.cs`) emits kit road-surface tiles into the
-  cell `FmTex_*` batch using `CityKitFactory.RoadMat()` (same atlas,
-  double-sided URP Lit, slightly cooler asphalt tint). Runtime road triangles
-  are classified with `FullMapMapStyle.TriangleWidth` and mapped to kit tiles:
-  - `Lane1` (< 4.5 m): kit67 plain asphalt
-  - `TwoLane` (4.5–6.0 m): kit04 solid white edge lines
-  - `TwoLaneBike` (6.0–9.0 m): kit05 yellow centre + white edge lines
-  - `FourLane` (≥ 9.0 m): kit03 white dashed centre + white edge lines
-- **Continuous lane lines (source-frame lf/lon)**: `SmoothFmRoadMesh` calls
-  `BuildFmRoadSkinSource` on the raw ribbon triangles BEFORE Loop 1→4
-  subdivision. The pre-subdivision shortest edge spans the FULL carriageway,
-  so each source triangle stores lateral `lf` 0..1 across the whole width,
-  a canonical-tangent longitudinal `lon`, and its kit panel type
-  (`FmMesh.skinLf/skinLon/skinTile`). Subdivision interpolates these per
-  corner, `BucketLayerTriangles` copies them into `FmCellData.roadSkin*`
-  parallel to `roadTop`, and `FmEmitCityKitRoads` maps the kit panel ONCE
-  across the full road width (no per-half-width repetition) and once per
-  seamless 5.7 m/7.96 m longitudinal panel. `CityKitFactory.RoadUv` uses
-  longitudinal 0..1 with no 2% inset (the inset was cutting dashes/lines every
-  panel seam); lateral keeps a 3% inset away from atlas neighbours. Skin
-  vertices still ride on `FmRoadLiftY` +4.5–15 mm above the drawn road.
-  Collision, `roadTop`, route spine dashes and the checkered start strips are
-  untouched; all 24 quadrants get the skin.
+- **Procedural road skin on all roads (all 24 quadrants, LOD0)**:
+  `FmEmitCityKitRoads` (`TrackBuilder.FullMapDressing.cs`) emits the road
+  surface into the cell `FmTex_*` batch using `CityKitFactory.RoadMat()` =
+  `Karera/RoadSkin` (`Shaders/KareraRoadSkin.shader`, GUID listed in
+  `GraphicsSettings.asset` `m_AlwaysIncludedShaders`). The kit atlas road
+  panels are retired (citykit_pavement is still used for plazas). Kinds:
+  - `Lane1` (0): plain access strip, no lines
+  - `TwoLane` (1): solid white edge lines + dashed white centre
+  - `TwoLaneBike` (2): solid yellow centre + solid white edge lines
+  - `FourLane` (3): solid yellow centre + dashed white dividers at lf 0.25/0.75
+    + solid white edge lines
+- **Converter-baked ribbon attributes (KRS1 sidecar)**:
+  `Tools/convert_fullmap.js` writes `Resources/Data/fullmap_roadskin.bytes`
+  (magic `KRS1`, ver 1, 24 tiles; per tile int32 triCount; per tri 1 kind byte
+  + 3 corners × {uint8 lf*255, uint8 width/8*255, float32 lon}; 19 B/tri,
+  tri order identical to `fullmap.bytes` road layers). Stations come from the
+  original ribbon component (drawn edge A = lf 0, edge B = lf 1, orientation
+  fixed along the ribbon; `lon` = cumulative centreline arc length; `width` =
+  drawn station width; bridge quads inherit comp A attributes and match comp B
+  by distance). `fullmap.bytes` itself stays byte-identical. `TrackBuilder`
+  loads it in `LoadFmRoadSkin`; `SmoothFmRoadMesh` Loop 1→4 interpolates
+  width alongside lf/lon; `BucketLayerTriangles` copies them into
+  `FmCellData.roadSkin*` parallel to `roadTop`. If the sidecar is missing or
+  the tri count mismatches, `BuildFmRoadSkinSource` generates a geometric
+  fallback.
+- **Shader line drawing**: `FmEmitCityKitRoads` writes UV = (lf, lon metres)
+  and vertex colour r = width/8, g = kind*64+32, b = 255. `Karera/RoadSkin`
+  samples `cement_road` in world XZ (`_TileM` = 9 m, repeat) and paints lines
+  in metres from the encoded width using `smoothstep` + `fwidth` anti-aliasing
+  (solid ~0.09 m edges inset 0.16 m, dashed 2.6 m / 3.4 m period). Skin
+  vertices ride on `FmRoadLiftY` + a **constant 0.045 m** above the drawn road
+  (constant is essential: a former per-triangle 0–10.5 mm hash offset opened
+  camera-facing slivers at shared triangle edges on low-angle views, showing
+  the dark cell road layer as seams along the carriageway centre). `FmRefY`
+  always samples the owning cell's conformed grid (`FmOwnGridY`) so road/skin/
+  shoulder vertices shared across a cell border evaluate the same reference
+  height on both sides (no cell-boundary step). Collision, `roadTop`, route
+  spine dashes and checkered start strips are untouched; all 24 quadrants get
+  the skin. Drape layers (water/parks/trails) are subdivided to ≤1.4 m edges
+  near roads; each leaf triangle that overlaps a lifted road-top triangle and
+  would sit at/above it is tucked whole to `min(gridY-0.40, roadTopY-0.30)`
+  (a 32 m bucket grid keeps the 2D triangle-overlap tests local), so
+  overlapping river/trail/water polygons never cover a road while bridges well
+  above the drape stay untouched.
 - **Plazas**: a deterministic 2×2 cluster of kit slabs is placed in LOD0 cells
   across all quadrants, weighted by `houses` + town/farmland themes, terrain-
   conformed and rejected unless clear of roads/water/trails/buildings.
