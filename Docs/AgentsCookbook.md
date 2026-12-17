@@ -164,6 +164,13 @@ placement philosophy, then anchor every object to its real-world location:
   `ROAD_WIDTH_SCALE=0.8 node Tools/convert_fullmap.js`, then rerun
   `RoadGroundAudit.RunTiles` (ROADGAP/SKIRT/SEAM) and
   `verify_fullmap_osm.js`. Never move the road geometry itself.
+  After ANY `fullmap.bytes` regen also run
+  `node Tools/snap_fullmap_route.js`: the race route in `tracks.json` is
+  baked static data, so its elevations must be re-snapped to the new road
+  mesh or `VerifyAll`'s `fullmap.routeOnRoad` gate fails at re-solved
+  junctions. The converter also raises terrain under floating road
+  vertices (`floating-road terrain raise`) so ROADGAP gt5 spikes cannot
+  come back from the coarse 30 m grid.
 
 ## City-builder kit (modular road tiles + pavement plazas)
 - Source: attached `modular-kit-city-builder-starter-kit.zip` (Blender FBX with

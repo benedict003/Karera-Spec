@@ -746,15 +746,21 @@ namespace KareraSpec
                 }
                 else drawnFootY = Mathf.Min(a.footY, TerrY(footX0, footZ0) - 0.40f);
                 float skirtY = a.offset < wantRun && wantRun > 0.01f ? Mathf.Lerp(edgeLiftY, drawnFootY, a.offset / wantRun) : drawnFootY;
+                // A car anchor whose edge lift follows raised terrain far above
+                // the road would float over the carriageway (ROADGAP car
+                // grounding has allow=0): drop that anchor instead of moving it
+                // below the drawn road.
+                if (a.kind == 6 && edgeLiftY > a.edgeY + 0.15f) continue;
                 float surfY = a.kind == 6 ? edgeLiftY : Mathf.Max(terrY, skirtY);
                 // Deep embeds: post geometries extend well below the computed
                 // surface point, so skirt-interpolation residuals on steep
                 // embankments (up to ~2 m) can never leave a post floating -
                 // the extra length is underground and invisible.
-                // Avenue-tree embed follows the prop scale (a 1.5 m embed under a
-                // 1.4-3 m tree would swallow the canopy); the others stay deep
-                // enough to hide skirt-interpolation residuals.
-                float embed = a.kind == 1 ? 2.6f : a.kind == 5 ? 1.5f * Pk : a.kind == 6 ? 0.05f : a.kind == 3 ? 2.45f : 2.2f;
+                // Avenue-tree embed is reduced but stays large enough to hide
+                // skirt-interpolation residuals (OBJGROUND tree float gate:
+                // 0.3 m embed left maxFloat 0.47 m > 0.25 m on C1). The others
+                // stay deep enough for the same reason.
+                float embed = a.kind == 1 ? 2.6f : a.kind == 5 ? 0.75f : a.kind == 6 ? 0.05f : a.kind == 3 ? 2.45f : 2.2f;
                 Vector3 basePos = new Vector3(a.x, surfY - embed, a.z);
                 Quaternion qYaw = Quaternion.Euler(0f, a.yawDeg, 0f);
                 float lenM = 0f;

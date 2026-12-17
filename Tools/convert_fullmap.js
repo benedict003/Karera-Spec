@@ -1086,6 +1086,52 @@ function carveCellsBelow(surfaceYOffset, points) {
   }
   return { cells, nodes };
 }
+// Raise terrain nodes under floating road vertices (the buried-road carve
+// only ever lowers terrain; with a narrow drawn carriageway some cells stay
+// below the road, which ROADGAP reports as gt5 spikes). Never lowers the road.
+function raiseCellsTowardRoad(points, clearance) {
+  let cells = 0, nodes = 0;
+  for (const t of tiles) {
+    const pts = points[t.idx];
+    if (!pts || !pts.length) continue;
+    for (const p of pts) {
+      const fx = (p[0] - t.x0) / t.dx, fz = (p[2] - t.z0) / t.dz;
+      if (fx < 0 || fz < 0 || fx > t.nx - 1 || fz > t.ny - 1) continue;
+      const ix = Math.min(t.nx - 2, Math.max(0, Math.floor(fx)));
+      const iz = Math.min(t.ny - 2, Math.max(0, Math.floor(fz)));
+      const target = p[1] - clearance;
+      cells++;
+      // Hard clamp like carveCellsBelow: bilinear terrain between nodes can
+      // never exceed the max node, so this bounds the road-above-terrain gap.
+      for (const [ddx, ddz] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const k = (iz + ddz) * t.nx + (ix + ddx);
+        if (target > t.h[k]) { t.h[k] = target; nodes++; }
+      }
+    }
+  }
+  return { cells, nodes };
+}
+function weldSeamsMax() {
+  for (let idx = 0; idx < 24; idx++) {
+    const ci = idx % 4;
+    if (ci < 3) {
+      const a = tiles[idx], b = tiles[idx + 1];
+      for (let r = 0; r < a.ny; r++) {
+        const ia = r * a.nx + (a.nx - 1), ib = r * b.nx;
+        const m = Math.max(a.h[ia], b.h[ib]);
+        a.h[ia] = m; b.h[ib] = m;
+      }
+    }
+  }
+  for (let idx = 0; idx < 20; idx++) {
+    const a = tiles[idx], b = tiles[idx + 4];
+    for (let c = 0; c < a.nx; c++) {
+      const ia = c, ib = (b.ny - 1) * b.nx + c;
+      const m = Math.max(a.h[ia], b.h[ib]);
+      a.h[ia] = m; b.h[ib] = m;
+    }
+  }
+}
 function weldSeamsMin() {
   for (let idx = 0; idx < 24; idx++) {
     const ci = idx % 4;
@@ -1133,6 +1179,30 @@ for (let pass = 0; pass < 4; pass++) {
   weldSeamsMin();
 }
 console.log('buried-road carve passes done; remaining buried vertices:', buriedLeft, 'cells:', roadCarveCells, 'nodes:', roadCarveNodes);
+
+// ---------------- floating-road terrain raise ----------------
+// Road vertices more than 0.6 m above the interpolated grid get the terrain
+// raised to (road - 0.35 m) so the drawn road never floats over a void
+// (ROADGAP gt5 gate). Two passes, then weld seams with max so neighbours match.
+{
+  let floatVerts = 0, raisedNodes = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const floatByTile = tiles.map(() => []);
+    floatVerts = 0;
+    for (const t of tiles) {
+      const rv = t.layers.Roads.verts;
+      for (let i = 0; i < rv.length; i += 3) {
+        const ty = sampleGrid(t, rv[i], rv[i + 2]);
+        if (!isNaN(ty) && rv[i + 1] > ty + 0.6) { floatByTile[t.idx].push([rv[i], rv[i + 1], rv[i + 2]]); floatVerts++; }
+      }
+    }
+    if (!floatVerts) break;
+    const rr = raiseCellsTowardRoad(floatByTile, 0.35);
+    raisedNodes += rr.nodes;
+    weldSeamsMax();
+  }
+  console.log('floating-road terrain raise: remaining floating verts:', floatVerts, 'nodes raised:', raisedNodes);
+}
 
 // ---------------- conform overlays to the terrain ----------------
 let roadLifted = 0, roadMaxLift = 0, waterLifted = 0, waterMaxLift = 0;
