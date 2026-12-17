@@ -494,6 +494,30 @@ placement philosophy, then anchor every object to its real-world location:
      cap margin, engine-brake decel) is scale-invariant.
   Map data is untouched: `fullmap.bytes` unchanged, OSM accuracy checks
   unaffected. Parked traffic uses the same visual scale.
+- **Powertrain + dash techniques** (2026-12-17; the miniature's speedo read
+  tiny world numbers and the gearbox was 6 derived ratios with a sine curve
+  and instant shifts):
+  1. *Real drivetrain data per car* in `cars.json` (mirrored by `CarDef`):
+     `engineTorque` (peak Nm), `finalDrive`, `gearRatios` (1st..top, real
+     gearbox), `peakTorqueRpm`, `peakPowerRpm`. `CarTuningVerify D.gearbox_data`
+     gates the shape (ratios strictly decreasing, idle < peak torque < peak
+     power < redline).
+  2. *Engine model*: normalized torque curve smoothstepped through idle
+     (~0.55), peak torque (1.0), peak power (T = Tpk*rpmT/rpmP by P = T*w) and
+     redline (~0.9 of the peak-power value), fuel-cut limiter above redline.
+     Wheel torque = T * gear * final * efficiency (0.88) - no magic fudge.
+  3. *Timed shifts with torque cut*: upshift 0.22 s, downshift 0.35 s,
+     0.55 s dwell; during the cut the rpm display follows the target gear
+     (downshifts read as a blip). The auto shift map uses hysteresis
+     (upshift rpm lerps 2200..redline-150 with throttle, downshift at 0.62x)
+     plus kickdown (high throttle, low rpm, drops a gear).
+  4. *Dash speed is scale speed*: `VehicleController.DisplaySpeedKmh` =
+     world km/h / worldScale - the physics stays miniature (map-accurate)
+     but the speedo reads the car's own-scale numbers (219 km/h instead of
+     58) so the odo is precise to the car. The AE86 needle sweep maps
+     0..`DisplayMaxSpeedKmh` (top speed + nitro, rounded to 20) instead of a
+     hard 180, and the garage card lists torque@rpm, redline, gear count and
+     final drive.
 - Kit street furniture (benches/lights) around town plazas, cleared with
   `Free(...)` and merged into the same batch.
 

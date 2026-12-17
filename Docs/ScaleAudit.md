@@ -291,9 +291,12 @@ to Google Maps. Scale is a visual choice, so both sides were scaled together:
   powertrain gear ratios are derived from the scaled top speed so they no
   longer clamp at 0.3. `GraphicsSettings` untouched; map data untouched -
   `fullmap.bytes` is unchanged, so OSM road positions/lengths stay
-  Google-Maps accurate. At the scaled top speed (~57.6 km/h for a 220 km/h
-  catalogue car) crossing the province takes about as long as a real
-  Google Maps drive.
+  Google-Maps accurate. At the scaled top speed (~57.6 km/h world speed for
+  a 220 km/h catalogue car) crossing the province takes about as long as a
+  real Google Maps drive. The HUD reads the car's own-scale speed
+  (`VehicleController.DisplaySpeedKmh` = world km/h / L), so the dash shows
+  full-size numbers (219 km/h) while the world stays miniature, and the
+  AE86 needle sweep follows the car's real top speed instead of a hard 180.
 - **Roadside props at 0.20x** (`FullMapMapStyle.PropScale`, 80% smaller):
   streetlights, utility poles + wires, signs, delineators, railings, avenue
   trees, bus sheds, road-works cones/barriers and parked-car fallback boxes

@@ -189,10 +189,14 @@ Unity batchmode (Windows):
   fallbacks) - **buildings are never scaled**. Cars are 0.2625x (0.375x reduced 30%)
   (`CarVisualFactory` `CarScale`, AE86 4.21 m / Civic FK8 4.56 m at 1:1)
   and the car PHYSICS follows that size (`VehicleController.worldScale`):
-  speed limits x L (~57.6 km/h top for a 220 km/h catalogue car), mass x L³
-  (~17 kg), spring rates / anti-roll x L², powertrain torque x L⁴, with an
-  overdamped 1.40 ride. Map data is untouched (`fullmap.bytes` unchanged).
-  Close chase camera `(0, 0.70, -2.25)` m, look
+  speed limits x L (~57.6 km/h world top for a 220 km/h catalogue car - the
+  HUD shows the car's own-scale speed, `DisplaySpeedKmh`, so the dash reads
+  the full-size numbers), mass x L³ (~17 kg), spring rates / anti-roll x L²,
+  powertrain torque x L⁴, with an overdamped 1.40 ride. Map data is untouched
+  (`fullmap.bytes` unchanged). Each car has real drivetrain stats in
+  `cars.json` (`engineTorque`, `finalDrive`, `gearRatios`, `peakTorqueRpm`,
+  `peakPowerRpm`) driving a torque-curve engine model with timed shifts
+  (`VehiclePowertrain`). Close chase camera `(0, 0.70, -2.25)` m, look
   0.25 m, hFOV 100, delayed follow unchanged (`Docs/ScaleAudit.md`).
   Slope-aware rig: camera pitch follows the car/road grade (smoothed, clamped
   ±35°, no roll) so descents lift the camera up-behind the car instead of

@@ -1018,7 +1018,8 @@ namespace KareraSpec
                 _garageStats.text =
                     $"{def.tagline}\n\nTop speed {Mathf.RoundToInt(def.topSpeed * 3.6f * tuning.TopSpeedMult)} km/h · Launch {def.accel * tuning.AccelMult:0.0} m/s²\n" +
                     $"Grip {def.grip * tuning.GripMult:0.00} · Mass {Mathf.RoundToInt(def.mass * tuning.MassMult)} kg · Drive {DriveLabel(def.drive)}\n" +
-                    $"Redline {def.redlineRpm} rpm · Nitro x{def.nitroCharges}";
+                    $"Torque {def.engineTorque:0} Nm @ {def.peakTorqueRpm:0} rpm · Redline {def.redlineRpm} rpm\n" +
+                    $"Gearbox {(def.gearRatios != null && def.gearRatios.Length > 0 ? def.gearRatios.Length : 6)}-speed · Final {VehiclePowertrain.StockFinalDrive(def):0.00} · Nitro x{def.nitroCharges}";
             if (_garagePrimaryButton != null)
             {
                 var lbl = _garagePrimaryButton.GetComponentInChildren<Text>();
@@ -1873,7 +1874,10 @@ namespace KareraSpec
                         : $"Time {FormatTime(m.RaceTimeSec)}";
                 }
             }
-            if (_hudSpeed != null) _hudSpeed.text = $"{Mathf.RoundToInt(c.SpeedKmh)}";
+            // DisplaySpeedKmh is the car's own-scale speed: the miniature drives at
+            // scaled world speeds but the speedo reads like the full-size car, so
+            // the numbers are meaningful and precise to the car's speed.
+            if (_hudSpeed != null) _hudSpeed.text = $"{Mathf.RoundToInt(c.DisplaySpeedKmh)}";
             if (_hudGear != null) _hudGear.text = c.IsReversing ? "R" : c.GearIndex.ToString();
             if (_rpmFill != null) _rpmFill.localScale = new Vector3(Mathf.Clamp01(c.Rpm01), 1f, 1f);
             // AE86 cluster (Trueno only): swap digital speed/RPM bar for analog needles.
@@ -1886,11 +1890,14 @@ namespace KareraSpec
                 if (_hudGear != null) _hudGear.gameObject.SetActive(!isTrueno); // gear lives in the cluster for Trueno
             }
             if (_ae86GearText != null) _ae86GearText.text = c.IsReversing ? "R" : c.GearIndex.ToString();
-            if (_ae86DigSpeed != null) _ae86DigSpeed.text = $"{Mathf.RoundToInt(c.SpeedKmh)}";
+            if (_ae86DigSpeed != null) _ae86DigSpeed.text = $"{Mathf.RoundToInt(c.DisplaySpeedKmh)}";
             if (isTrueno && _ae86SpeedNeedle != null)
             {
                 // 270 deg sweep: 0 at down-left (rotation +135) clockwise to max.
-                float spTarget = 135f - Mathf.Clamp(c.SpeedKmh, 0f, 180f) / 180f * 270f;
+                // Dial range follows the car's real top speed (incl. nitro) so
+                // the needle uses the whole sweep instead of pegging at 180.
+                float dialMax = Mathf.Max(60f, c.DisplayMaxSpeedKmh);
+                float spTarget = 135f - Mathf.Clamp(c.DisplaySpeedKmh, 0f, dialMax) / dialMax * 270f;
                 float taTarget = 135f - Mathf.Clamp01(c.Rpm01) * 270f;
                 float k = 1f - Mathf.Exp(-10f * Time.deltaTime);
                 _ae86SpeedAngle += (spTarget - _ae86SpeedAngle) * k;

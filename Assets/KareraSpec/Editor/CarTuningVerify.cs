@@ -24,6 +24,7 @@ namespace KareraSpec.Editor
             RunGuarded("A.trueno_planted", TestTruenoPlanted);
             RunGuarded("B.rear_hold_loss", TestRearHoldLoss);
             RunGuarded("C.catalogue_sane", TestCatalogueSane);
+            RunGuarded("D.gearbox_data", TestGearboxData);
             Debug.Log($"CARTUNEVERIFY SUMMARY pass={_pass} fail={_fail}");
         }
 
@@ -93,6 +94,28 @@ namespace KareraSpec.Editor
                 if (!ok) { bad++; if (first.Length == 0) first = c.id; }
             }
             Check("C.catalogue_sane", bad == 0, $"cars={GameData.Cars.Length} bad={bad}{(first.Length > 0 ? " first=" + first : "")}");
+        }
+
+        // Every catalogue car must have a usable drivetrain spec: positive
+        // torque and final drive, strictly decreasing gear ratios (1st..top),
+        // and rpm anchors ordered idle < peak torque < peak power < redline.
+        static void TestGearboxData()
+        {
+            GameData.Load();
+            int bad = 0;
+            string first = "";
+            foreach (var c in GameData.Cars)
+            {
+                bool ok = c.engineTorque > 0f && c.finalDrive > 0f
+                          && c.peakTorqueRpm > c.idleRpm && c.peakPowerRpm > c.peakTorqueRpm
+                          && c.peakPowerRpm < c.redlineRpm
+                          && c.gearRatios != null && c.gearRatios.Length >= 2;
+                if (ok)
+                    for (int i = 1; i < c.gearRatios.Length; i++)
+                        if (!(c.gearRatios[i] > 0f && c.gearRatios[i] < c.gearRatios[i - 1])) { ok = false; break; }
+                if (!ok) { bad++; if (first.Length == 0) first = c.id; }
+            }
+            Check("D.gearbox_data", bad == 0, $"cars={GameData.Cars.Length} bad={bad}{(first.Length > 0 ? " first=" + first : "")}");
         }
 
         static string N(float v) => v.ToString("0.###", Inv);

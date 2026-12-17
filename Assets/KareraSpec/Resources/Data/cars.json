@@ -26,7 +26,12 @@
       "cornerStiffness": 1,
       "peakSlip": 0.16,
       "understeerK": 0.0012,
-      "price": 0
+      "price": 0,
+      "engineTorque": 200,
+      "finalDrive": 3.9,
+      "gearRatios": [3.3, 2.05, 1.45, 1.1, 0.88, 0.72],
+      "peakTorqueRpm": 4200,
+      "peakPowerRpm": 6200
     },
     {
       "id": "eco",
@@ -53,7 +58,12 @@
       "cornerStiffness": 0.95,
       "peakSlip": 0.15,
       "understeerK": 0.0038,
-      "price": 24000
+      "price": 24000,
+      "engineTorque": 150,
+      "finalDrive": 4.25,
+      "gearRatios": [3.55, 1.95, 1.3, 0.95, 0.75],
+      "peakTorqueRpm": 3800,
+      "peakPowerRpm": 5200
     },
     {
       "id": "civic",
@@ -80,7 +90,12 @@
       "cornerStiffness": 1.05,
       "peakSlip": 0.14,
       "understeerK": 0.0033,
-      "price": 42000
+      "price": 42000,
+      "engineTorque": 400,
+      "finalDrive": 4.111,
+      "gearRatios": [3.625, 2.115, 1.529, 1.125, 0.911, 0.734],
+      "peakTorqueRpm": 2500,
+      "peakPowerRpm": 6500
     },
     {
       "id": "speedster",
@@ -107,7 +122,12 @@
       "cornerStiffness": 1,
       "peakSlip": 0.15,
       "understeerK": 0.0009,
-      "price": 34000
+      "price": 34000,
+      "engineTorque": 240,
+      "finalDrive": 3.7,
+      "gearRatios": [3.2, 2, 1.42, 1.05, 0.82, 0.66],
+      "peakTorqueRpm": 5200,
+      "peakPowerRpm": 6800
     },
     {
       "id": "silvia",
@@ -134,7 +154,12 @@
       "cornerStiffness": 0.92,
       "peakSlip": 0.2,
       "understeerK": 0.0004,
-      "price": 52000
+      "price": 52000,
+      "engineTorque": 265,
+      "finalDrive": 4.08,
+      "gearRatios": [3.32, 1.9, 1.31, 1, 0.76, 0.63],
+      "peakTorqueRpm": 4800,
+      "peakPowerRpm": 6400
     },
     {
       "id": "turbo",
@@ -161,7 +186,12 @@
       "cornerStiffness": 0.98,
       "peakSlip": 0.16,
       "understeerK": 0.001,
-      "price": 68000
+      "price": 68000,
+      "engineTorque": 300,
+      "finalDrive": 3.55,
+      "gearRatios": [2.95, 1.85, 1.31, 1, 0.8, 0.65],
+      "peakTorqueRpm": 4200,
+      "peakPowerRpm": 6400
     },
     {
       "id": "trueno",
@@ -190,7 +220,10 @@
       "cornerStiffness": 1.05,
       "peakSlip": 0.16,
       "understeerK": 0.0006,
-      "price": 95000
+      "price": 95000,
+      "gearRatios": [3.587, 2.022, 1.384, 1, 0.861],
+      "peakTorqueRpm": 5200,
+      "peakPowerRpm": 6600
     },
     {
       "id": "wrx",
@@ -217,7 +250,12 @@
       "cornerStiffness": 1,
       "peakSlip": 0.18,
       "understeerK": 0.0018,
-      "price": 85000
+      "price": 85000,
+      "engineTorque": 300,
+      "finalDrive": 3.9,
+      "gearRatios": [3.45, 2.05, 1.45, 1.1, 0.85, 0.7],
+      "peakTorqueRpm": 4000,
+      "peakPowerRpm": 6000
     },
     {
       "id": "m3",
@@ -244,7 +282,12 @@
       "cornerStiffness": 1.05,
       "peakSlip": 0.15,
       "understeerK": 0.001,
-      "price": 98000
+      "price": 98000,
+      "engineTorque": 240,
+      "finalDrive": 3.73,
+      "gearRatios": [3.36, 2.09, 1.36, 1, 0.81, 0.68],
+      "peakTorqueRpm": 4800,
+      "peakPowerRpm": 6900
     },
     {
       "id": "mustang",
@@ -271,7 +314,12 @@
       "cornerStiffness": 0.95,
       "peakSlip": 0.16,
       "understeerK": 0.0012,
-      "price": 165000
+      "price": 165000,
+      "engineTorque": 540,
+      "finalDrive": 3.55,
+      "gearRatios": [3.24, 2.1, 1.52, 1.15, 0.85, 0.65],
+      "peakTorqueRpm": 4600,
+      "peakPowerRpm": 7000
     },
     {
       "id": "rx7",
@@ -298,7 +346,12 @@
       "cornerStiffness": 1.02,
       "peakSlip": 0.18,
       "understeerK": 0.0007,
-      "price": 155000
+      "price": 155000,
+      "engineTorque": 294,
+      "finalDrive": 3.9,
+      "gearRatios": [3.48, 2.02, 1.38, 1, 0.72, 0.58],
+      "peakTorqueRpm": 5000,
+      "peakPowerRpm": 6500
     },
     {
       "id": "supra",
@@ -325,7 +378,12 @@
       "cornerStiffness": 1.03,
       "peakSlip": 0.16,
       "understeerK": 0.0011,
-      "price": 185000
+      "price": 185000,
+      "engineTorque": 431,
+      "finalDrive": 3.27,
+      "gearRatios": [3.83, 2.36, 1.69, 1.31, 1, 0.79],
+      "peakTorqueRpm": 3600,
+      "peakPowerRpm": 5600
     },
     {
       "id": "quattro",
@@ -352,7 +410,12 @@
       "cornerStiffness": 1.02,
       "peakSlip": 0.17,
       "understeerK": 0.0019,
-      "price": 260000
+      "price": 260000,
+      "engineTorque": 350,
+      "finalDrive": 3.89,
+      "gearRatios": [3.13, 1.94, 1.37, 1.04, 0.82],
+      "peakTorqueRpm": 3500,
+      "peakPowerRpm": 6500
     },
     {
       "id": "porsche",
@@ -379,7 +442,12 @@
       "cornerStiffness": 1.1,
       "peakSlip": 0.14,
       "understeerK": 0.0008,
-      "price": 285000
+      "price": 285000,
+      "engineTorque": 390,
+      "finalDrive": 3.59,
+      "gearRatios": [3.91, 2.29, 1.58, 1.18, 0.94, 0.77],
+      "peakTorqueRpm": 5600,
+      "peakPowerRpm": 7300
     },
     {
       "id": "gtr",
@@ -406,7 +474,12 @@
       "cornerStiffness": 1.08,
       "peakSlip": 0.14,
       "understeerK": 0.0016,
-      "price": 340000
+      "price": 340000,
+      "engineTorque": 588,
+      "finalDrive": 3.7,
+      "gearRatios": [4.06, 2.3, 1.59, 1.25, 1, 0.8],
+      "peakTorqueRpm": 3600,
+      "peakPowerRpm": 6400
     }
   ]
 }

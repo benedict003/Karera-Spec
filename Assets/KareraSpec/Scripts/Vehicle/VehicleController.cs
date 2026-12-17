@@ -47,6 +47,21 @@ namespace KareraSpec
         // Telemetry for HUD / debug overlay.
         public float SpeedKmh => rb != null ? rb.linearVelocity.magnitude * 3.6f : 0f;
         public float SpeedMs => rb != null ? rb.linearVelocity.magnitude : 0f;
+        /// <summary>Dash speed: the car's own-scale speed (world speed / worldScale).
+        /// The physics runs at scaled world speeds, but the speedo reads like the
+        /// full-size car (219 km/h instead of 58) so the numbers are meaningful
+        /// and precise to the car's speed in its own scale.</summary>
+        public float DisplaySpeedKmh => worldScale > 0.001f ? SpeedKmh / worldScale : SpeedKmh;
+        /// <summary>Full-scale maximum reachable speed in km/h (top speed + nitro) - the speedo dial range.</summary>
+        public float DisplayMaxSpeedKmh
+        {
+            get
+            {
+                float maxMs = _topSpeedLimit + _nitroBoostSpeed;
+                float scale = worldScale > 0.001f ? worldScale : 1f;
+                return Mathf.Ceil(maxMs / scale * 3.6f / 20f) * 20f;
+            }
+        }
         public float BaseTopSpeedMs => _baseTopSpeedMs; // catalogue top speed (no tuning) — for speed-effect tiering
         public string CarId { get; private set; } = "";
         public float IdleRpm => _powertrain != null ? _powertrain.IdleRpm : 900f;
