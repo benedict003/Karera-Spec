@@ -694,7 +694,7 @@ namespace KareraSpec
             var cRail = FmCol(0.45f, 0.47f, 0.48f);
             var cRailPost = FmCol(0.42f, 0.40f, 0.36f);
             // Roadside props are 80% smaller than 1:1 to match the small-world
-            // scale (roads 0.36x, cars 0.375x). Grounding embeds stay in real
+            // scale (roads 0.36x, cars 0.2625x = 0.375x reduced 30%). Grounding embeds stay in real
             // metres so posts are still buried under the drawn skirt.
             const float Pk = FullMapMapStyle.PropScale;
 
@@ -970,9 +970,9 @@ namespace KareraSpec
                     case 6: // parked car / jeepney (imported models, procedural fallback)
                     {
                         // Match the player car visual scale
-                        // (CarVisualFactory CarScale = 0.375) so parked
+                        // (CarVisualFactory CarScale = 0.2625, 30% smaller than 0.375)
                         // traffic and the player are the same size.
-                        const float ParkedCarScale = 0.375f;
+                        const float ParkedCarScale = 0.2625f;
                         bool jeep = a.seed % 6u == 0u;
                         var carCols = new[]
                         {

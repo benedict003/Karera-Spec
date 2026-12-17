@@ -376,6 +376,19 @@ placement philosophy, then anchor every object to its real-world location:
   is missing from the player build, `Shader.Find` returns null, OakFactory
   falls back to URP Lit, and oak leaf cards render as opaque black/grey quads
   with pale texture blobs instead of cut-out green leaves.
+- **URP Lit alpha-clip keep-alive (mango leaves, banana plants, yellow barrier
+  chevrons)**: `UniversalRenderPipelineGlobalSettings.asset` has
+  `m_StripUnusedVariants: 1`, so any runtime-created URP Lit material that
+  only enables `_ALPHATEST_ON` in code loses the cutout variant in a player
+  build and renders as opaque cards (dark foliage quads on `tree_mango_*`,
+  solid banana leaf cards, opaque yellow chevron sheets). `PackFactories`
+  (`MangoLeavesMat`, `BananaFactory.Mat`) and `RailingBarrierFactory` keep the
+  original URP Lit look by creating their materials at runtime; the variant is
+  preserved by the keep-alive asset `Resources/Materials/AlphaClipKeepAlive.mat`
+  (URP Lit, `_ALPHATEST_ON`, `_AlphaClip = 1`, instancing enabled, in
+  Resources so it is always built). Do not delete it or disable instancing/
+  _ALPHATEST_ON on it; extend it with new keyword sets if other runtime URP
+  Lit variants are added.
 - Density: `fullmap_tiles.json` `oaks` knob per tile (0.8–1.1
   highland/ridge, 1.5 forest, 0.95–1.3 valley/farmland, 0.45–0.65 town;
   forest-bearing tiles are bumped to match their OSM forest area). Per cell:
@@ -425,13 +438,62 @@ placement philosophy, then anchor every object to its real-world location:
   verification (`TILEAUDIT OAK`, PERF hop timings, player FPS check);
   live-Blender MCP asset generation + validation.
 - Chase camera (follows the small-world scale): `ChaseCamera.offset =
-  (0, 1.1, -4.8)` with look height 0.32 m, hFOV 100 and the same delayed
-  yaw follow; `KareraSpec.unity` serialized offset + `CameraVerify` bounds
-  (horizontal 3.6-8.8, y 0.6-3.6) synced. When the world scale changes,
-  lower the chase rig with it - a camera sized for the 1:1 car reads "too
-  high" over the 0.375x car. Roads draw at 0.36x width (centreline exact),
-  cars at 0.375x, roadside props at 0.20x (`FullMapMapStyle.PropScale`) -
-  buildings untouched.
+  (0, 0.70, -2.25)` with look height 0.25 m, hFOV 100 and the delayed yaw
+  follow (drift travel-direction logic unchanged); `KareraSpec.unity`
+  serialized offset + `CameraVerify` bounds (horizontal 1.6-4.0, y 0.35-1.6)
+  synced. When the world scale changes, lower the chase rig with it - a camera
+  sized for the 1:1 car reads "too high" over the 0.2625x car (0.375x reduced 30%). Roads draw at
+  0.36x width (centreline exact), cars at 0.2625x (0.375x reduced 30%), roadside props at 0.20x
+  (`FullMapMapStyle.PropScale`) - buildings untouched.
+- **Chase camera slope / terrain techniques** (fixed 2026-12-17; a flat
+  yaw-only rig behind a downhill car left the camera at car-roof height while
+  the uphill road rose behind it, so the car blocked the view / camera clipped
+  the slope):
+  1. *Slope-aligned rig pitch (pitch follow, no roll)*: build the camera
+     position from the delayed yaw rotated by the car/road grade around the
+     camera-right axis (`RigRotation`). Pitch = `atan2(-forward.y, horizontal)`
+     from the car's rigidbody forward (which follows the road), smoothed
+     exponentially (`PitchFollowRate` 6/s) and clamped ±35° so tumbles cannot
+     flip the rig. On a descent the fixed-radius orbit swings up-behind the car
+     along the uphill slope and the view tilts down the road; the car keeps the
+     same screen framing. Roll/bank is deliberately ignored so the horizon
+     stays level. On flat ground pitch=0 → identical to the flat orbit.
+  2. *Ground / boom clearance (spring-arm terrain clamp)*: sample the ground
+     with `Physics.RaycastNonAlloc` filtered to `SurfaceGrass`/`SurfaceDry`
+     colliders only (buildings/water never lift the camera) at the desired
+     camera XZ and at two points along the car→camera boom (s = 0.68, 0.38).
+     Lift the camera vertically so the camera is ≥0.30 m above the ground and
+     the sight-line clears every boom sample by ≥0.22 m: `reqY = lookY +
+     (groundY + clearance - lookY) / s`. Only Y changes (fixed orbit XZ, no
+     pull-in/zoom); lift snaps up immediately to never clip a crest and eases
+     back down at 5/s.
+  3. *Kept techniques*: exponential delayed yaw follow + drift travel-direction
+     blend, constant horizontal orbit radius, speed-only FOV zoom, look target
+     at the car beltline (0.25 m), trauma shake decay. CameraVerify covers
+     `C.chase_delay_follow` (flat radius/yaw lag), `E.slope_follow` (18° grade
+     eased pitch + framing) and `F.slope_ground_clearance` (hill block under
+     camera lifts Y with XZ fixed).
+- **Car physics follows the car size** (fixed 2026-12-17; a 0.2625x body with
+  1:1 physics felt too fast and its 940 kg mass on 8.4 cm wheels with ~146 kN/m
+  springs rode wobbly/bumpy): `VehicleController.worldScale` (= `CarScale`,
+  set by `CarVisualFactory` before `ApplyDef`) is the single hook for
+  dimensional scaling:
+  1. *Speed* x L: `_topSpeedLimit`, nitro, powertrain gear spread
+     (`ConfigureFrom(..., speedScale)`), drift-speed window, reverse window,
+     stuck thresholds, chase-camera speed thresholds. Car-lengths/second now
+     match a full-size car; a 220 km/h catalogue car tops out at ~57.6 km/h,
+     which also matches Google-Maps driving times across the real-size map.
+  2. *Mass* x L³ (volume): spring/damper/anti-roll/ESC/brake numbers all
+     derive from `massKg`, so they become dimensionally sane automatically
+     (940 kg -> ~17 kg). WheelCollider `mass` scales too (Unity's 20 kg
+     default would outweigh the car).
+  3. *Springs/anti-roll* x L² (N/m), with a compression floor so the ride
+     frequency is ~3 Hz and `damperRatio` 1.40 (overdamped - no heave ring).
+     `wheelDampingRate` x L⁵ (inertia-like Nm·s/rad).
+  4. *Powertrain torque* x L⁴ so wheel force / mass (acceleration, traction
+     cap margin, engine-brake decel) is scale-invariant.
+  Map data is untouched: `fullmap.bytes` unchanged, OSM accuracy checks
+  unaffected. Parked traffic uses the same visual scale.
 - Kit street furniture (benches/lights) around town plazas, cleared with
   `Free(...)` and merged into the same batch.
 
@@ -446,7 +508,8 @@ placement philosophy, then anchor every object to its real-world location:
   shoulder in highland/ridge tiles using `hillSteep` to scale density.
 - Small-world scale guard: the 1:1 car data stays in `CarVisualFactory`
   (AE86 4.21 x 1.63 x 1.34 m, Civic FK8 4.56 x 1.88 x 1.43 m) but is drawn at
-  0.375x; chase camera (0, 2.4, -6.6) m / look 0.55 / hFOV 100. Road length
+  0.2625x (0.375x reduced 30%); chase camera (0, 0.70, -2.25) m / look 0.25 / hFOV 100 (slope-follow
+  + ground/boom clearance, see chase-camera section above). Road length
   stays OSM-accurate while widths draw at 0.36x and props at 0.20x;
   buildings stay 1:1 (the user explicitly asked not to touch them).
 - Optional 140-260 m far-LOD hill skirt/proxy if the fog end is ever pushed

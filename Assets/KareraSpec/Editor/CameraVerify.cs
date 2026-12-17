@@ -29,6 +29,8 @@ namespace KareraSpec.Editor
             RunGuarded("B.code_default_close", TestCodeDefault);
             RunGuarded("C.chase_delay_follow", TestChaseDelayFollow);
             RunGuarded("D.menu_static", TestMenuStatic);
+            RunGuarded("E.slope_follow", TestSlopeFollow);
+            RunGuarded("F.slope_ground_clearance", TestSlopeGroundClearance);
             Debug.Log($"CAMVERIFY SUMMARY pass={_pass} fail={_fail}");
         }
 
@@ -151,6 +153,77 @@ namespace KareraSpec.Editor
                     $"posDelta={N(posDelta)} rotDelta={N(rotDelta)} posErr={N(posErr)} radius={N(cam.orbitRadius)} height={N(cam.orbitHeight)}");
             }
             finally { Object.DestroyImmediate(targetGo); Object.DestroyImmediate(camGo); }
+        }
+
+        // Downhill slope: the rig pitch follows the car/road grade (eased),
+        // lifting the camera up-behind the car and tilting the view down the
+        // road; the look target stays on the car so framing stays consistent.
+        static void TestSlopeFollow()
+        {
+            var targetGo = new GameObject("CAMVERIFY_slope_target");
+            var camGo = new GameObject("CAMVERIFY_slope_cam");
+            try
+            {
+                targetGo.transform.position = new Vector3(400f, 40f, 400f);
+                targetGo.transform.rotation = Quaternion.identity;
+                var cam = camGo.AddComponent<ChaseCamera>();
+                cam.mode = ChaseCamera.CamMode.Chase;
+                cam.SetTarget(targetGo.transform);
+                float flatY = camGo.transform.position.y - targetGo.transform.position.y;
+
+                // 18 deg nose-down grade (forward.y = -sin18 while heading +z).
+                targetGo.transform.rotation = Quaternion.Euler(18f, 0f, 0f);
+                InvokeStep(cam, 1f / 60f);
+                float after1Y = camGo.transform.position.y - targetGo.transform.position.y;
+                bool eased = after1Y > flatY + 0.01f && after1Y < 1.60f;
+
+                for (int i = 0; i < 240; i++) InvokeStep(cam, 1f / 60f);
+                Vector3 rel = camGo.transform.position - targetGo.transform.position;
+                Vector3 exp = Quaternion.AngleAxis(18f, Vector3.right) * cam.offset;
+                float err = Vector3.Distance(rel, exp);
+                bool lifted = rel.y > cam.offset.y + 0.5f;
+                Vector3 look = targetGo.transform.position + Vector3.up * 0.25f;
+                Vector3 camFwd = camGo.transform.forward;
+                float lookErr = Vector3.Distance(camGo.transform.position + camFwd * Vector3.Dot(look - camGo.transform.position, camFwd), look);
+                bool ok = eased && err < 0.03f && lifted && lookErr < 0.02f && camFwd.y < -0.3f;
+                Check("E.slope_follow", ok,
+                    $"after1Y={N(after1Y)} err={N(err)} relY={N(rel.y)} lookErr={N(lookErr)} fwdY={N(camFwd.y)}");
+            }
+            finally { Object.DestroyImmediate(targetGo); Object.DestroyImmediate(camGo); }
+        }
+
+        // Terrain clearance: a hidden hill under the camera lifts the camera
+        // above SurfaceGrass ground (sight-line cleared) without changing the
+        // fixed orbit XZ (no zoom/pull-in).
+        static void TestSlopeGroundClearance()
+        {
+            var targetGo = new GameObject("CAMVERIFY_gc_target");
+            var camGo = new GameObject("CAMVERIFY_gc_cam");
+            GameObject block = null;
+            try
+            {
+                targetGo.transform.position = new Vector3(500f, 20f, 500f);
+                targetGo.transform.rotation = Quaternion.identity;
+                var cam = camGo.AddComponent<ChaseCamera>();
+                cam.mode = ChaseCamera.CamMode.Chase;
+                cam.SetTarget(targetGo.transform);
+                Vector3 desired = targetGo.transform.position + cam.offset;
+                block = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                block.name = "CAMVERIFY_gc_hill";
+                block.tag = "SurfaceGrass";
+                block.transform.localScale = new Vector3(3f, 2f, 3f);
+                block.transform.position = new Vector3(desired.x, desired.y - 0.2f, desired.z); // top = desired.y + 0.8
+                Physics.SyncTransforms();
+                InvokeStep(cam, 1f / 60f);
+                float camY = camGo.transform.position.y;
+                float topY = desired.y + 0.8f;
+                bool lifted = camY >= topY + 0.29f;
+                bool xzFixed = Mathf.Abs(camGo.transform.position.x - desired.x) < 0.01f
+                               && Mathf.Abs(camGo.transform.position.z - desired.z) < 0.01f;
+                Check("F.slope_ground_clearance", lifted && xzFixed,
+                    $"camY={N(camY)} topY={N(topY)} lift={N(camY - desired.y)} xzFixed={xzFixed}");
+            }
+            finally { Object.DestroyImmediate(block); Object.DestroyImmediate(targetGo); Object.DestroyImmediate(camGo); }
         }
 
         static void CheckFraming(string name, ChaseCamera cam, string source)

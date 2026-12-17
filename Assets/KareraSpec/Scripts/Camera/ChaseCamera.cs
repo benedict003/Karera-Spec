@@ -58,6 +58,19 @@ namespace KareraSpec
         float _zoomFov;
         float _trauma;
         float _camYawDeg; // smoothed orbit yaw of the camera around the car
+        // Slope-aligned chase rig: pitch follows the car/road grade around the
+        // camera-right axis (smoothly, clamped, no roll so the horizon stays
+        // level). Going downhill this lifts the camera up-behind along the
+        // uphill slope and tilts the view down the road instead of leaving a
+        // flat horizontal rig down at the car's roof height (where the car
+        // fills the frame and blocks the view ahead).
+        const float PitchFollowRate = 6f;   // exponential settle rate (1/s)
+        const float PitchClampDeg = 35f;    // never tumble past steep slopes
+        const float CamGroundClear = 0.30f; // min camera height above ground
+        const float BoomClear = 0.22f;      // sight-line clearance above crests
+        float _camPitchDeg;
+        float _groundLift;                  // extra world-Y terrain clearance
+        static readonly RaycastHit[] _groundHits = new RaycastHit[16];
         // Wind/streak FX state (particles only - never move the camera).
         Camera _cam;
         VehicleController _controller;
@@ -79,6 +92,7 @@ namespace KareraSpec
             _targetRb = t != null ? t.GetComponent<Rigidbody>() : null;
             _speedFx01 = 0f;
             _zoomFov = 0f;
+            _groundLift = 0f;
             if (t != null)
             {
                 _camYawDeg = YawDegOf(t);
@@ -176,6 +190,71 @@ namespace KareraSpec
             return f.sqrMagnitude < 0.0001f ? 0f : Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
         }
 
+        // Grade pitch of the car (positive = nose down). Uses the car's actual
+        // forward vector (rigidbody follows the road slope), clamped so steep
+        // off-road tumbles cannot flip the rig.
+        float TargetSlopePitchDeg()
+        {
+            if (target == null) return 0f;
+            Vector3 f = target.forward;
+            float horiz = Mathf.Sqrt(f.x * f.x + f.z * f.z);
+            float pitch = Mathf.Atan2(-f.y, Mathf.Max(horiz, 1e-4f)) * Mathf.Rad2Deg;
+            return Mathf.Clamp(pitch, -PitchClampDeg, PitchClampDeg);
+        }
+
+        // Highest terrain/road surface (SurfaceGrass / SurfaceDry tagged
+        // colliders) at XZ. Buildings/props/water are ignored so the camera
+        // never jumps on top of a roof or a lake. Returns -inf when nothing
+        // is hit (e.g. the test scene).
+        float GroundYAt(float x, float z, float fromY)
+        {
+            Vector3 origin = new Vector3(x, fromY + 30f, z);
+            int n = Physics.RaycastNonAlloc(origin, Vector3.down, _groundHits, 80f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < n; i++)
+            {
+                var h = _groundHits[i];
+                var c = h.collider;
+                if (c == null) continue;
+                if (!c.CompareTag("SurfaceGrass") && !c.CompareTag("SurfaceDry")) continue;
+                if (h.point.y > best) best = h.point.y;
+            }
+            return best;
+        }
+
+        // Rig rotation = delayed yaw, then slope pitch around the camera-right
+        // axis (no roll: road camber/banking must not tilt the horizon).
+        Quaternion RigRotation(float yawDeg, float pitchDeg)
+        {
+            Quaternion yawOnly = Quaternion.Euler(0f, yawDeg, 0f);
+            return Quaternion.AngleAxis(pitchDeg, yawOnly * Vector3.right) * yawOnly;
+        }
+
+        // Keep the camera and the car->camera sight-line clear of terrain/road
+        // (third-person boom collision): sample the ground at the camera and
+        // along the boom; lift the camera (never pull it in, preserving the
+        // fixed-distance framing) so neither the camera nor the sight-line
+        // across a crest is buried. Snaps up immediately, eases back down.
+        float ComputeGroundLift(Vector3 look, Vector3 desired, float dt)
+        {
+            float lift = 0f;
+            for (int k = 0; k < 3; k++)
+            {
+                float s = k == 0 ? 1f : (k == 1 ? 0.68f : 0.38f);
+                float px = Mathf.Lerp(look.x, desired.x, s);
+                float pz = Mathf.Lerp(look.z, desired.z, s);
+                float gy = GroundYAt(px, pz, desired.y);
+                if (gy < -1e8f) continue;
+                float clear = k == 0 ? CamGroundClear : BoomClear;
+                float reqY = look.y + (gy + clear - look.y) / s;
+                if (reqY - desired.y > lift) lift = reqY - desired.y;
+            }
+            if (lift <= 0f) lift = 0f;
+            if (lift > _groundLift) _groundLift = lift; // never clip through a crest
+            else _groundLift = Mathf.Lerp(_groundLift, lift, 1f - Mathf.Exp(-5f * dt));
+            return _groundLift;
+        }
+
         Vector3 PodiumViewPos()
         {
             // Static front three-quarter showcase shot - no orbit, no easing.
@@ -195,11 +274,18 @@ namespace KareraSpec
             }
             else
             {
-                Quaternion yawOnly = Quaternion.Euler(0f, _camYawDeg, 0f);
-                transform.position = target.position + yawOnly * offset;
+                _camPitchDeg = TargetSlopePitchDeg();
+                _groundLift = 0f;
+                Quaternion rig = RigRotation(_camYawDeg, _camPitchDeg);
+                transform.position = target.position + rig * offset;
                 transform.LookAt(target.position + Vector3.up * LookHeight);
             }
         }
+
+        // Speed thresholds below are authored for a full-size car; the car's
+        // world scale shrinks the actual speeds so the camera behaviour stays
+        // the same relative to the car (Docs/ScaleAudit.md).
+        float WorldScale => _controller != null ? Mathf.Max(0.05f, _controller.worldScale) : 1f;
 
         /// <summary>One delayed-follow step for the chase camera.</summary>
         void StepChase(float dt)
@@ -211,10 +297,11 @@ namespace KareraSpec
             Vector3 vel = _targetRb != null ? _targetRb.linearVelocity : Vector3.zero;
             vel.y = 0f;
             float spd = vel.magnitude;
-            if (spd > TravelMinSpeed && Vector3.Dot(vel, target.forward) > -0.5f * spd)
+            float ws = WorldScale;
+            if (spd > TravelMinSpeed * ws && Vector3.Dot(vel, target.forward) > -0.5f * spd)
             {
                 float velYaw = Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg;
-                float w = Mathf.Clamp01((spd - TravelMinSpeed) / (TravelFullSpeed - TravelMinSpeed));
+                float w = Mathf.Clamp01((spd - TravelMinSpeed * ws) / ((TravelFullSpeed - TravelMinSpeed) * ws));
                 targetYaw = Mathf.LerpAngle(targetYaw, velYaw, w);
             }
             // Delayed follow: yaw eases toward the target heading while the
@@ -222,9 +309,18 @@ namespace KareraSpec
             // car - distance never changes, so it can never pan out/zoom away.
             float blend = 1f - Mathf.Exp(-YawFollowRate * dt);
             _camYawDeg = Mathf.LerpAngle(_camYawDeg, targetYaw, blend);
-            Quaternion yawOnly = Quaternion.Euler(0f, _camYawDeg, 0f);
-            transform.position = target.position + yawOnly * offset;
-            transform.LookAt(target.position + Vector3.up * LookHeight);
+            // Slope follow: ease the rig pitch toward the car/road grade so a
+            // descent tilts the whole fixed-radius orbit up-behind the car and
+            // looks down the road instead of leaving a flat camera blocked by
+            // the car.
+            float targetPitch = TargetSlopePitchDeg();
+            _camPitchDeg = Mathf.Lerp(_camPitchDeg, targetPitch, 1f - Mathf.Exp(-PitchFollowRate * dt));
+            Quaternion rig = RigRotation(_camYawDeg, _camPitchDeg);
+            Vector3 look = target.position + Vector3.up * LookHeight;
+            Vector3 desired = target.position + rig * offset;
+            desired.y += ComputeGroundLift(look, desired, dt);
+            transform.position = desired;
+            transform.LookAt(look);
         }
 
         void LateUpdate()
@@ -247,16 +343,18 @@ namespace KareraSpec
             float spdMs = _controller != null ? _controller.SpeedMs
                 : (_targetRb != null ? _targetRb.linearVelocity.magnitude : 0f);
 
-            // Subtle speed zoom-out (65 -> 300 km/h): the FOV eases out by a
-            // couple of degrees - enough to feel faster, not enough to notice.
+            // Subtle speed zoom-out (65 -> 300 km/h at full scale): the FOV
+            // eases out by a couple of degrees - enough to feel faster, not
+            // enough to notice. Thresholds follow the car's world scale.
+            float ws = WorldScale;
             float kmh = spdMs * 3.6f;
-            float zoomT = Mathf.Clamp01((kmh - ZoomStartKmh) / (ZoomEndKmh - ZoomStartKmh));
+            float zoomT = Mathf.Clamp01((kmh - ZoomStartKmh * ws) / ((ZoomEndKmh - ZoomStartKmh) * ws));
             zoomT = zoomT * zoomT * (3f - 2f * zoomT);
             _zoomFov = Mathf.Lerp(_zoomFov, ZoomOutFovDeg * zoomT, 1f - Mathf.Exp(-2f * dt));
             if (_cam != null) _cam.fieldOfView = _baseFov + _zoomFov;
 
             // Speed streak particles only (they never move the camera).
-            float fxT = Mathf.Clamp01((spdMs - 22.2f) / 20f);
+            float fxT = Mathf.Clamp01((spdMs - 22.2f * ws) / (20f * ws));
             float fxTarget = fxT * fxT * (3f - 2f * fxT);
             _speedFx01 = Mathf.MoveTowards(_speedFx01, fxTarget, (fxTarget > _speedFx01 ? 3f : 2f) * dt);
             if (_speedLines != null) _speedEmission.rateOverTime = 90f * _speedFx01;

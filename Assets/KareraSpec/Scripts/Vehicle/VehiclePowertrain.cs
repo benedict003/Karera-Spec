@@ -24,11 +24,19 @@ namespace KareraSpec
         public float TorqueCurve01 { get; private set; }
 
         float _throttleTime;
+        // World scale the powertrain was configured for (1 = full size).
+        // Torque scales by L^4 so wheel force / mass stays constant:
+        // a = T/(r*m) = L^4/(L*L^3) - accelerations, traction-cap margins and
+        // engine braking feel identical at any scale (Docs/ScaleAudit.md).
+        float _speedScale = 1f;
+        float _torqueScale = 1f;
 
-        public void ConfigureFrom(CarDef def, Tuning tuning, float wheelRadiusM)
+        public void ConfigureFrom(CarDef def, Tuning tuning, float wheelRadiusM, float speedScale = 1f)
         {
             if (def == null) return;
             tuning = tuning ?? new Tuning();
+            _speedScale = Mathf.Clamp(speedScale, 0.05f, 4f);
+            _torqueScale = _speedScale * _speedScale * _speedScale * _speedScale;
             RedlineRpm = def.redlineRpm > 0 ? def.redlineRpm : 6500;
             IdleRpm = def.idleRpm > 0 ? def.idleRpm : 900;
             float stockFinal = StockFinalDrive(def);
@@ -37,20 +45,23 @@ namespace KareraSpec
             // the gearbox belongs to the car - and the final-drive tune is
             // applied afterwards, so it really trades top speed for torque
             // (deriving against the tuned value would cancel it out exactly).
+            // At world scale both the top speed and the wheel radius scale by
+            // L, so the ratios (v/r) are unchanged and the engine still hits
+            // redline in top gear at the scaled top speed.
             float[] topFrac = { 0.32f, 0.48f, 0.64f, 0.78f, 0.90f, 1.0f };
             GearRatios = new float[6];
             for (int i = 0; i < 6; i++)
             {
-                float vTop = Mathf.Max(def.topSpeed * topFrac[i], 1f);
+                float vTop = Mathf.Max(def.topSpeed * _speedScale * topFrac[i], 1f);
                 float wheelRpmAtTop = vTop / (2f * Mathf.PI * wheelRadiusM) * 60f;
                 GearRatios[i] = Mathf.Max(0.3f, RedlineRpm / Mathf.Max(wheelRpmAtTop * stockFinal, 1f));
             }
             FinalDrive = stockFinal * Mathf.Clamp(tuning.FinalDriveMult, 0.6f, 1.6f);
-            float massKg = def.mass * tuning.MassMult;
+            float massKg = def.mass * tuning.MassMult * _speedScale * _speedScale * _speedScale;
             EngineTorqueNm = def.engineTorque > 0f
-                ? def.engineTorque * tuning.AccelMult // stock-spec peak torque (e.g. AE86 4A-GE 149 Nm)
+                ? def.engineTorque * tuning.AccelMult * _torqueScale // stock-spec peak torque (e.g. AE86 4A-GE 149 Nm), scaled
                 : Mathf.Clamp(def.accel * tuning.AccelMult * massKg * wheelRadiusM
-                    / (GearRatios[0] * stockFinal) * 1.05f, 120f, 750f);
+                    / (GearRatios[0] * stockFinal) * 1.05f, 120f * _torqueScale, 750f * _torqueScale);
             Reset();
         }
 
@@ -89,7 +100,7 @@ namespace KareraSpec
             if (!manual)
             {
                 if (Rpm01 > 0.88f && Gear < 6) Gear++;
-                else if (Rpm01 < 0.35f && Gear > 1 && speed > 2f) Gear--;
+                else if (Rpm01 < 0.35f && Gear > 1 && speed > 2f * _speedScale) Gear--;
                 ratio = GearRatios[Mathf.Clamp(Gear - 1, 0, GearRatios.Length - 1)];
             }
 
@@ -98,14 +109,14 @@ namespace KareraSpec
             TorqueCurve01 = curve;
 
             _throttleTime = throttle > 0f ? _throttleTime + dt : Mathf.Max(0f, _throttleTime - dt * 3f);
-            float launchScale = speed < 2.5f ? Mathf.Clamp01(0.55f + 0.45f * (_throttleTime / 0.4f)) : 1f;
+            float launchScale = speed < 2.5f * _speedScale ? Mathf.Clamp01(0.55f + 0.45f * (_throttleTime / 0.4f)) : 1f;
 
             float tq = throttle * EngineTorqueNm * curve * launchScale * ratio * FinalDrive * (nitroActive ? 1.4f : 1f);
-            if (throttle <= 0f && speed > 0.5f && !reversing)
+            if (throttle <= 0f && speed > 0.5f * _speedScale && !reversing)
             {
                 // Engine braking when coasting: rpm-proportional retarding torque at the wheels.
-                float brakeNm = (20f + 80f * Rpm01) * ratio * FinalDrive * EngineBrakeScale;
-                tq = -brakeNm * Mathf.Clamp01(speed / 4f);
+                float brakeNm = (20f + 80f * Rpm01) * ratio * FinalDrive * EngineBrakeScale * _torqueScale;
+                tq = -brakeNm * Mathf.Clamp01(speed / (4f * _speedScale));
             }
             return tq;
         }

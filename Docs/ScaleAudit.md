@@ -269,11 +269,31 @@ to Google Maps. Scale is a visual choice, so both sides were scaled together:
   `FullMapMapStyle.KindOfWidth` divides measured widths by the same factor
   so lane-count map classes and kit lane patterns stay correct
   (`verify_fullmap_road_classes.js` ROADCLASS AUDIT PASS).
-- **Cars at 0.375x** (`CarScale` in `CarVisualFactory`, single hook for
+- **Cars at 0.2625x** (`CarScale` in `CarVisualFactory`, 30% smaller than 0.375;
   visual rig / wheel rig / body collider / WheelColliders; was 1.0 then
-  0.75); suspension travel and static compression are scaled with it so
-  travel stays below the smaller wheel radius. Parked traffic props use the
-  same scale (`ParkedCarScale` in `TrackBuilder.FullMapProps.cs`).
+  0.75). Parked traffic props use the same scale (`ParkedCarScale` in
+  `TrackBuilder.FullMapProps.cs`).
+- **Car physics follows the size** (`worldScale` on `VehicleController`,
+  set by `CarVisualFactory`; 2026-12-17): with the body at 26% but physics at
+  1:1 the car covered ~3.8x too many car-lengths per second and its 940 kg
+  mass sat on 8.4 cm wheels with ~146 kN/m springs (jittery, wobbly ride).
+  Now every physics constant scales dimensionally with L = CarScale:
+  - speed limits / nitro / gear spread / drift speed windows / reverse
+    window / stuck window: x L (`_topSpeedLimit`, powertrain `_speedScale`);
+  - mass (and WheelCollider unsprung mass): x L³ (volume) - 940 kg -> ~17 kg;
+  - spring rates and anti-roll bars: x L² - ~2.6 kN/m springs, sane dampers;
+  - powertrain torque (engine + engine braking): x L⁴ so accelerations,
+    traction-cap margins and engine-brake decel are scale-invariant.
+  Ride comfort: the static compression has a floor (natural frequency
+  ~3 Hz instead of the Froude-stiff ~4 Hz) and `damperRatio` is 1.40
+  (overdamped - no heave ring). `wheelDampingRate` scales by L⁵ (it is an
+  inertia-like Nm·s/rad; the 0.25 default would brake a tiny wheel), and the
+  powertrain gear ratios are derived from the scaled top speed so they no
+  longer clamp at 0.3. `GraphicsSettings` untouched; map data untouched -
+  `fullmap.bytes` is unchanged, so OSM road positions/lengths stay
+  Google-Maps accurate. At the scaled top speed (~57.6 km/h for a 220 km/h
+  catalogue car) crossing the province takes about as long as a real
+  Google Maps drive.
 - **Roadside props at 0.20x** (`FullMapMapStyle.PropScale`, 80% smaller):
   streetlights, utility poles + wires, signs, delineators, railings, avenue
   trees, bus sheds, road-works cones/barriers and parked-car fallback boxes
@@ -285,9 +305,17 @@ to Google Maps. Scale is a visual choice, so both sides were scaled together:
 - Chase camera lowered to (0, 1.1, -4.8) with look height 0.32 m, then
   pulled in close: **(0, 0.70, -2.25)** m, look height **0.25 m**, hFOV 100 -
   the 4.8-6.6 m rigs still read "too far" behind the ~1.6 m long / ~0.45 m tall
-  0.375x car (it covered only ~5% of screen width). The close rig frames the
+  0.2625x car (~4.3% of screen width at 0.36x road). The close rig frames the
   car large in the lower-middle while keeping the road ahead clear; delayed
-  yaw follow and drift travel-direction logic unchanged. The CameraVerify
+  yaw follow and drift travel-direction logic unchanged. **Slope fix
+  (2026-12-17):** the rig pitch now follows the car/road grade
+  (`TargetSlopePitchDeg`, exponential settle 6/s, clamped ±35°, no roll) and
+  the camera + car→camera sight-line are lifted clear of SurfaceGrass/
+  SurfaceDry terrain/road colliders (`ComputeGroundLift` at 3 boom samples,
+  instant up / eased down, XZ unchanged) so steep descents/crests no longer
+  leave a flat camera blocked by the car or buried in the uphill road.
+  `Docs/AgentsCookbook.md` records the technique summary. The CameraVerify
   framing range tracks the close rig (horizontal 1.6-4.0, y 0.35-1.6);
-  CameraVerify 4/4. `KareraSceneSetup.BuildGameScene`, `KareraSpec.unity`
+  CameraVerify 6/6 (adds `E.slope_follow`, `F.slope_ground_clearance`).
+  `KareraSceneSetup.BuildGameScene`, `KareraSpec.unity`
   (and the legacy `KareraSpecTest.unity`) write the same offset.

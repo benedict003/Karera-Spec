@@ -100,7 +100,9 @@ namespace KareraSpec
             // chase camera. CarScale is the single alignment hook for visual
             // rig / wheel rig / collider; suspension travel is scaled below
             // so it stays proportional to the smaller wheels.
-            const float CarScale = 0.375f;
+            // 2026-12-17: reduced 30% from 0.375x to match smaller car profile
+            // while keeping road/tile proportions consistent.
+            const float CarScale = 0.2625f;
             visualRoot.transform.localScale *= CarScale;
             if (built.WheelPositions != null)
                 for (int i = 0; i < built.WheelPositions.Length; i++) built.WheelPositions[i] *= CarScale;
@@ -134,13 +136,11 @@ namespace KareraSpec
                 ctrl.exhaustTips = built.ExhaustTips;
                 ctrl.wheelRadiusM = built.WheelRadius;
                 ctrl.visualRoot = built.VisualRoot != null ? built.VisualRoot.transform : null;
+                // Physics follows the visual size: the controller scales mass
+                // (L^3), speed limits (L), spring rates (L^2) and powertrain
+                // torque (L^4) from this single value (see worldScale docs).
+                ctrl.worldScale = CarScale;
                 ctrl.ApplyDef(def, tuning ?? new Tuning());
-                // Suspension travel/compression are absolute metres: scale
-                // them with the car so travel stays below the smaller wheel
-                // radius and the ride height stays proportional. The config
-                // instance is per-controller (VehicleController.config = new).
-                ctrl.config.suspensionDistance *= CarScale;
-                ctrl.config.springCompressionM *= CarScale;
                 ctrl.ConfigureWheels();
                 built.Controller = ctrl;
             }

@@ -173,7 +173,7 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 - `VerifyAll.RunRelevant` (FullMap-only; final re-run after the hills /
   per-tile terrain / 1:1 player-scale pass): **30/30 pass**
   (RoadGroundAudit fullmap 2, Horizon 4 incl. the far-collar mesh/material,
-  Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 4). `MapCheckVerify` and
+  Lighting 6, Minimap 9, Grass 2, CarTuning 3, Camera 6). `MapCheckVerify` and
   the classic quirino/malico RoadGround tests are retired with those tracks and
   log `SKIP`; the shipping tile sweep `RoadGroundAudit.RunTiles` is
   **24/24 PASS**, 1,408 cells, **221.2 s** final run (the `UploadMeshData(true)` foliage/mesh pass cut the 479 s run even as oak trees grew ~10x to 164,241; all 24 tile audits pass) (all `OBJGROUND
@@ -212,7 +212,7 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   fog end (the old plane cut the ground before the 4.2 km fog finished). The
   collar shares `Karera/Lite` and the cell terrain tint (`FmTerrainColor`) to
   avoid a colour seam.
-- **Framing / scale**: chase rig (0, 1.1, -4.8) m, look height 0.32 m, horizontal FOV 100 deg, car visual scale **0.375** (small-world pass matching the 0.36x drawn road width; AE86 4.21 m / Civic FK8 4.56 m at 1:1 before the scale). The camera follows the shrinking car so it stays readable while the delayed chase follow keeps orbiting/following it; CameraVerify gates the offsets against code and saved scenes. Roadside props are 0.20x (`FullMapMapStyle.PropScale`), buildings untouched. Road centreline/length remains Google-Maps accurate (median 0.00 m vs OSM); only the drawn width is scaled.
+- **Framing / scale**: close chase rig (0, 0.70, -2.25) m, look height 0.25 m, horizontal FOV 100 deg, slope-follow/ground-clearance rig (see ScaleAudit), car visual scale **0.2625** (0.375 reduced 30%, small-world pass matching the 0.36x drawn road width; AE86 ~3.39 m / Civic FK8 ~4.56 m at 1:1 after scale). The camera follows the smaller car so it stays readable while the delayed chase follow keeps orbiting/following it; CameraVerify gates the offsets against code and saved scenes. Roadside props are 0.20x (`FullMapMapStyle.PropScale`), buildings untouched. Road centreline/length remains Google-Maps accurate (median 0.00 m vs OSM); only the drawn width is scaled.
 - **Main menu lobby (2026-12-16)**: reference-inspired full-bleed game lobby
   over a tropical 3D diorama (checker-tile plaza, palm trees, flower-bed
   border, stylised rocks, hazy hills, cloud sky). Edge-anchored cards: driver

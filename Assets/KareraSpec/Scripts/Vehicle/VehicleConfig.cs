@@ -22,7 +22,7 @@ namespace KareraSpec
         public float suspensionDistance = 0.28f; // total travel, m: shorter = less full-droop dangling at speed/airborne (was 0.34)
         public float springTargetPosition = 0.62f; // rest travel ≈ (1-target)*suspensionDistance ≈ 0.11 m: wheels tucked closer to the body, lower stance
         public float springCompressionM = 0.06f;  // static compression beyond target at rest (stiff)
-        public float damperRatio = 1.20f;         // slightly overdamped in practice: heave settling was underdamped (susp stayed elevated seconds after bumps = wheel wobble)
+        public float damperRatio = 1.40f;         // overdamped: kills heave ring/wobble over the real road mesh at small world scale (was 1.20)
         public float wheelDampingRate = 0.25f;    // Unity default
         public float forceAppPointDistance = 0f;
         public float frontWeightBias = 0.52f;     // static load fraction on front axle

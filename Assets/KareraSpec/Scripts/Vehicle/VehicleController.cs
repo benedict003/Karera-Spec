@@ -27,6 +27,18 @@ namespace KareraSpec
         public Transform visualRoot;
         public float wheelRadiusM = 0.32f;
         public float massKg = 900f;
+        // World scale of this car (1 = full size). CarVisualFactory sets it to
+        // its CarScale (0.2625) before ApplyDef so every physics constant
+        // follows the visual size with dimensional consistency
+        // (Docs/ScaleAudit.md):
+        //   - speed limits / gear spread / drift speeds: x L   (car-lengths/s
+        //     match a full-size car, and map travel times stay plausible)
+        //   - mass: x L^3 (volume; keeps densities and contact loads sane)
+        //   - spring rate / anti-roll: x L^2 (N/m dimension)
+        //   - powertrain torque: x L^4 (force x lever = mass x accel x r)
+        // Map geometry is untouched: only car-side constants scale, so OSM
+        // road positions/lengths stay Google-Maps accurate.
+        public float worldScale = 1f;
         public Drivetrain drive = Drivetrain.Rear;
         public VehicleConfig config = new VehicleConfig();
 
@@ -162,7 +174,8 @@ namespace KareraSpec
             EnsureComponents();
             CarId = def.id ?? "";
             tuning = tuning ?? new Tuning();
-            massKg = def.mass * tuning.MassMult;
+            float L = Mathf.Max(0.05f, worldScale);
+            massKg = def.mass * tuning.MassMult * L * L * L; // mass follows volume at world scale
             drive = def.drive == "f" ? Drivetrain.Front : def.drive == "a" ? Drivetrain.All : Drivetrain.Rear;
             // Global tyre grip: +32% peak grip (was +20%). The 2026-12-17
             // easier-driving pass adds cornering stability and more forgiving
@@ -170,16 +183,19 @@ namespace KareraSpec
             _grip = Mathf.Max(0.5f, def.grip * tuning.GripMult) * 1.32f;
             _aeroDrag = def.aeroDrag;
             _downforce = def.downforce;
+            // BaseTopSpeedMs stays the catalogue (full-size) value so
+            // speed-effect tiering (engine audio character) is unchanged; the
+            // actual limit follows the world scale.
             _baseTopSpeedMs = def.topSpeed;
-            _topSpeedLimit = def.topSpeed * tuning.TopSpeedMult;
-            _nitroBoostSpeed = def.nitroBoost;
+            _topSpeedLimit = def.topSpeed * tuning.TopSpeedMult * L;
+            _nitroBoostSpeed = def.nitroBoost * L;
             _maxNitroCharges = Mathf.Max(0, def.nitroCharges);
             _nitroCharges = _maxNitroCharges;
             // Drift character from the catalogue: how readily the rear lets go
             // and how hard it is to hold once sliding (see rear-grip shaping).
             _driftStat = Mathf.Clamp01(def.drift);
 
-            config.brakeDecel = def.brake * 1.16f;
+            config.brakeDecel = def.brake * 1.16f * L; // decel follows length so braking distance stays proportional
             config.peakSlipRad = def.peakSlip;
             config.cornerStiffness = def.cornerStiffness;
             config.frontWeightBias = def.drive == "f" ? 0.58f : def.drive == "a" ? 0.53f : 0.50f;
@@ -192,7 +208,7 @@ namespace KareraSpec
             _input.steerResponseRate = config.steerResponseRate;
             _input.steerReturnRate = config.steerReturnRate;
 
-            _powertrain.ConfigureFrom(def, tuning, wheelRadiusM);
+            _powertrain.ConfigureFrom(def, tuning, wheelRadiusM, L);
             if (rb != null)
             {
                 rb.mass = massKg;
@@ -265,8 +281,9 @@ namespace KareraSpec
             // NOTE: no early return here — contacts[0] is often a wheel ground
             // contact (small approach) bundled with a wall contact, and the
             // bounce scan below must still run for those events.
-            if (approach >= 2.5f)
-                PlayImpactFX(col.contacts[0].point, normal, Mathf.Clamp(approach / 16f, 0.25f, 1.4f));
+            float L = Mathf.Max(0.05f, worldScale);
+            if (approach >= 2.5f * L)
+                PlayImpactFX(col.contacts[0].point, normal, Mathf.Clamp(approach / (16f * L), 0.25f, 1.4f));
             // Guardrails: slide surface (no hard wall ricochet / no snagging),
             // but real friction. Impact model: Coulomb friction impulse along
             // the contact tangent driven by the normal closing speed:
@@ -331,7 +348,7 @@ namespace KareraSpec
                 float a = -Vector3.Dot(col.relativeVelocity, c.normal);
                 if (a > bestApproach) { bestApproach = a; bounceNormal = c.normal; hasBounce = true; }
             }
-            if (!hasBounce || bestApproach < 1.5f) return;
+            if (!hasBounce || bestApproach < 1.5f * L) return;
             string tag = col.collider.gameObject.tag;
             if (tag == "SurfaceGrass" || tag == "SurfaceDirt" || tag == "SurfaceDry") return;
             var otherRb = col.collider.attachedRigidbody;
@@ -389,9 +406,12 @@ namespace KareraSpec
             }
         }
 
-        /// <summary>Smoothly shed speed: decelerate by totalMps over duration seconds (queued/merged).</summary>
+        /// <summary>Smoothly shed speed: decelerate by totalMps over duration seconds (queued/merged).
+        /// Amounts are authored for a full-size car and scaled with the car so an impact sheds
+        /// the same fraction of speed at any world scale.</summary>
         public void ApplySlowdown(float totalMps, float duration)
         {
+            totalMps *= Mathf.Max(0.05f, worldScale);
             _slowAmount += totalMps;
             _slowRate = Mathf.Max(_slowRate, totalMps / Mathf.Max(duration, 0.01f));
         }
@@ -400,6 +420,15 @@ namespace KareraSpec
         {
             if (wheels == null || wheels.Length != 4) return;
             EnsureComponents();
+            float L = Mathf.Max(0.05f, worldScale);
+            float suspDist = config.suspensionDistance * L;
+            // Ride-comfort floor: at 0.2625x the pure proportional compression
+            // (0.06 x L) would put the spring at ~4 Hz in absolute terms with a
+            // very stiff N/m number for the tiny wheel - harsh over the real
+            // road mesh. A floor keeps the natural frequency ~3 Hz (a firm
+            // but comfortable car), and the overdamped ratio below kills the
+            // wobble instead of letting it ring.
+            float compression = Mathf.Max(config.springCompressionM * L, 0.022f);
             for (int i = 0; i < 4; i++)
             {
                 var wc = wheels[i];
@@ -407,14 +436,20 @@ namespace KareraSpec
                 bool isFront = i < 2;
                 float bias = isFront ? config.frontWeightBias : 1f - config.frontWeightBias;
                 float cornerMass = massKg * bias / 2f;
-                float springK = cornerMass * 9.81f / Mathf.Max(config.springCompressionM, 0.01f);
+                float springK = cornerMass * 9.81f / compression;
                 _springK[i] = springK;
                 _staticFz[i] = cornerMass * 9.81f;
                 float damper = 2f * Mathf.Sqrt(springK * cornerMass) * config.damperRatio;
+                // Wheel (unsprung) mass follows volume too: Unity's 20 kg
+                // default would outweigh the whole scaled car.
+                wc.mass = Mathf.Clamp(20f * L * L * L, 0.25f, 20f);
                 wc.radius = wheelRadiusM;
-                wc.suspensionDistance = config.suspensionDistance;
+                wc.suspensionDistance = suspDist;
                 wc.forceAppPointDistance = config.forceAppPointDistance;
-                wc.wheelDampingRate = config.wheelDampingRate;
+                // Wheel damping is Nm*s/rad (inertia-like, L^5): the 0.25
+                // default is tuned for a 20 kg / 0.32 m wheel and would act
+                // like a welded brake on a tiny one.
+                wc.wheelDampingRate = config.wheelDampingRate * Mathf.Pow(L, 5f);
                 wc.suspensionSpring = new JointSpring
                 {
                     spring = springK,
@@ -430,7 +465,7 @@ namespace KareraSpec
                 float sideBase = config.cornerStiffness * _grip * config.sidewaysGripScale * sideMult;
                 _baseForward[i] = fwdBase;
                 _baseSide[i] = sideBase;
-                _visualTravel[i] = _lastTravel[i] = config.suspensionDistance * 0.5f;
+                _visualTravel[i] = _lastTravel[i] = suspDist * 0.5f;
                 wc.forwardFriction = new WheelFrictionCurve
                 {
                     extremumSlip = 0.15f, extremumValue = fwdBase,
@@ -449,7 +484,7 @@ namespace KareraSpec
             // the arch (0.12 m at rest, 0.28 m drooped = dangling/broken look).
             if (!_wheelOffsetsApplied)
             {
-                float restTravel = (1f - config.springTargetPosition) * config.suspensionDistance;
+                float restTravel = (1f - config.springTargetPosition) * suspDist;
                 foreach (var wc in wheels)
                     if (wc != null) wc.transform.localPosition += Vector3.up * restTravel;
                 _wheelOffsetsApplied = true;
@@ -487,6 +522,7 @@ namespace KareraSpec
         void UpdateWheelTelemetryOnly()
         {
             if (wheels == null) return;
+            float suspDist = config.suspensionDistance * Mathf.Max(0.05f, worldScale);
             for (int i = 0; i < 4; i++)
             {
                 var wc = wheels[i];
@@ -494,9 +530,9 @@ namespace KareraSpec
                 bool grounded = wc.GetGroundHit(out WheelHit hit);
                 WheelGrounded[i] = grounded;
                 SuspensionTravel[i] = grounded
-                    ? Mathf.Clamp01((Vector3.Distance(wc.transform.position, hit.point) - wc.radius) / Mathf.Max(config.suspensionDistance, 0.01f)) * config.suspensionDistance
-                    : config.suspensionDistance;
-                _compression[i] = config.suspensionDistance - SuspensionTravel[i];
+                    ? Mathf.Clamp01((Vector3.Distance(wc.transform.position, hit.point) - wc.radius) / Mathf.Max(suspDist, 0.01f)) * suspDist
+                    : suspDist;
+                _compression[i] = suspDist - SuspensionTravel[i];
                 if (grounded)
                 {
                     WheelForwardSlip[i] = hit.forwardSlip;
@@ -606,8 +642,9 @@ namespace KareraSpec
             _handbrakeAmount = Mathf.MoveTowards(_handbrakeAmount, hbTarget, hbRate * Time.fixedDeltaTime);
 
             // Hold the brake pedal at a standstill (or while rolling backward slowly) to reverse.
+            float L = Mathf.Max(0.05f, worldScale);
             float localVz = transform.InverseTransformDirection(rb.linearVelocity).z;
-            _reversing = inp.FrontBrake && !rearPedal && !handbrake && localVz < 3f && localVz > -9f;
+            _reversing = inp.FrontBrake && !rearPedal && !handbrake && localVz < 3f * L && localVz > -9f * L;
             if (_reversing) { throttle = 0f; frontPedal = 0f; }
 
             // Nitro state.
@@ -637,7 +674,7 @@ namespace KareraSpec
                 else { _reversing = false; throttle = 0.65f; }
                 _throttle = throttle;
             }
-            else if (tryingToMove && !handbrake && speed < 0.6f
+            else if (tryingToMove && !handbrake && speed < 0.6f * L
                      && Mathf.Abs(rb.angularVelocity.y) < 0.6f && _unstickCooldown <= 0f)
             {
                 // Anchor-based accumulation: a car launching from rest still
@@ -646,7 +683,7 @@ namespace KareraSpec
                 // (Previously speed<1.2 for 1.25s could false-trigger on slow
                 // launches and throw the car BACKWARD off the line.)
                 if (_stuckTimer <= 0f) _stuckAnchor = transform.position;
-                if (Vector3.Distance(transform.position, _stuckAnchor) > 0.4f)
+                if (Vector3.Distance(transform.position, _stuckAnchor) > 0.4f * L)
                 {
                     _stuckTimer = 0f;
                     _stuckAnchor = transform.position;
@@ -704,8 +741,8 @@ namespace KareraSpec
             // smoothly (beta span widens with speed toward the 40 mph
             // equilibrium). Every drift parameter below derives from this
             // clamped factor or is speed-constant.
-            float driftSpeed = Mathf.Min(speed, 18f);
-            float driftSpeed01 = Mathf.SmoothStep(6f, 30f, driftSpeed);
+            float driftSpeed = Mathf.Min(speed, 18f * L);
+            float driftSpeed01 = Mathf.SmoothStep(6f * L, 30f * L, driftSpeed);
             _driftSpeed01 = driftSpeed01;
             float betaSpanRad = Mathf.Lerp(0.30f, 0.48f, driftSpeed01);
             float betaFactorRaw = Mathf.Clamp01((Mathf.Abs(betaEarly) - 0.12f) / betaSpanRad);
@@ -876,11 +913,12 @@ namespace KareraSpec
 
                 bool grounded = wc.GetGroundHit(out WheelHit hit);
                 WheelGrounded[i] = grounded;
+                float suspDist = config.suspensionDistance * L;
                 float travelRemaining = grounded
-                    ? Mathf.Clamp01((Vector3.Distance(wc.transform.position, hit.point) - wc.radius) / Mathf.Max(config.suspensionDistance, 0.01f)) * config.suspensionDistance
-                    : config.suspensionDistance;
+                    ? Mathf.Clamp01((Vector3.Distance(wc.transform.position, hit.point) - wc.radius) / Mathf.Max(suspDist, 0.01f)) * suspDist
+                    : suspDist;
                 SuspensionTravel[i] = travelRemaining;
-                _compression[i] = config.suspensionDistance - travelRemaining;
+                _compression[i] = suspDist - travelRemaining;
                 if (grounded)
                 {
                     WheelForwardSlip[i] = hit.forwardSlip;
@@ -959,8 +997,10 @@ namespace KareraSpec
 
             UpdateFrictionCurves(speed);
             ApplyRollingResistance(speed);
-            ApplyAntiRoll(0, 1, config.antiRollFront);
-            ApplyAntiRoll(2, 3, config.antiRollRear);
+            // Anti-roll stiffness is a spring rate (N/m): scale by L^2 so the
+            // roll response matches the scaled mass and travel.
+            ApplyAntiRoll(0, 1, config.antiRollFront * L * L);
+            ApplyAntiRoll(2, 3, config.antiRollRear * L * L);
 
             // Smooth impact slowdown (e.g. tree hits): shed queued speed loss as a steady decel.
             if (_slowAmount > 0.001f && speed > 0.05f)
@@ -1045,6 +1085,7 @@ namespace KareraSpec
 
         void UpdateFrictionCurves(float speed)
         {
+            float L = Mathf.Max(0.05f, worldScale);
             float df = Mathf.Clamp(1f + _downforce * (speed * speed) / 2500f, 1f, 1.8f);
             for (int i = 0; i < 4; i++)
             {
@@ -1097,7 +1138,7 @@ namespace KareraSpec
                 // Drift shaping: as slide angle builds, rear lateral grip falls off
                 // progressively so the car holds a controllable angle (and recovers
                 // smoothly as beta drops) instead of snapping grip on/off.
-                if (i >= 2 && drive == Drivetrain.Rear && _betaFactor > 0.3f && speed > 7f)
+                if (i >= 2 && drive == Drivetrain.Rear && _betaFactor > 0.3f && speed > 7f * L)
                 {
                     // Restore rear grip while catching the slide — stronger
                     // after a long drift (recovery factor armed past ~1s).
@@ -1200,9 +1241,11 @@ namespace KareraSpec
             // sits lower over the wheels (wheels closer to the body / filled
             // arches) while wheel pivots below are world-positioned every frame,
             // so tyres stay planted and colliders are unaffected.
+            float L = Mathf.Max(0.05f, worldScale);
             if (visualRoot != null)
             {
-                const float bodyDropY = -0.07f;
+                // -0.07 m was tuned at 0.375x; keep the same proportion to the car.
+                float bodyDropY = -0.1867f * L;
                 _impactJiggle *= Mathf.Exp(-5f * Time.deltaTime);
                 if (_impactJiggle > 0.002f)
                 {
@@ -1239,7 +1282,7 @@ namespace KareraSpec
                     // The visual travel is clamped near the rest position: following the
                     // full physics droop put the tyre centre ~0.34 m below the arch at
                     // speed/airborne, so wheels looked dangling/broken under the car.
-                    float restTravel = (1f - config.springTargetPosition) * config.suspensionDistance;
+                    float restTravel = (1f - config.springTargetPosition) * config.suspensionDistance * L;
                     float targetTravel;
                     if (wc.GetGroundHit(out var hit))
                     {
@@ -1248,12 +1291,12 @@ namespace KareraSpec
                     }
                     else
                     {
-                        targetTravel = Mathf.Min(_lastTravel[i] + 0.04f, restTravel + 0.08f);
+                        targetTravel = Mathf.Min(_lastTravel[i] + 0.04f * L, restTravel + 0.08f * L);
                     }
                     float blend = 1f - Mathf.Exp(-9f * Time.deltaTime);
                     _visualTravel[i] = Mathf.Lerp(_visualTravel[i], targetTravel, blend);
                     _visualTravel[i] = Mathf.Clamp(_visualTravel[i],
-                        Mathf.Max(0.02f, restTravel - 0.09f), restTravel + 0.12f);
+                        Mathf.Max(0.02f * L, restTravel - 0.09f * L), restTravel + 0.12f * L);
                     steerPivots[i].position = wc.transform.position - wc.transform.up * _visualTravel[i];
                     steerPivots[i].localRotation = Quaternion.Euler(0f, steer, 0f);
                     spinPivots[i].localRotation = Quaternion.Euler(_spinDeg[i], 0f, 0f);

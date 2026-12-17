@@ -140,7 +140,11 @@ Unity batchmode (Windows):
   project-settings churn), together with `Karera/Foliage` (GUID
   `0df2a0f3d7a3d8e4a84f362fa58712d0`, loaded only by `Shader.Find` from
   `OakFactory`; without it the player build renders oak leaf cards as opaque
-  black quads). Cookbook notes: `Docs/AgentsCookbook.md`.
+  black quads). Runtime URP Lit alpha-clip materials (mango leaves, banana
+  plants, yellow barrier chevrons) are kept working in builds by the
+  `Resources/Materials/AlphaClipKeepAlive.mat` keep-alive asset (URP strips
+  unused `_ALPHATEST_ON` variants otherwise). Cookbook notes:
+  `Docs/AgentsCookbook.md`.
 - Oak trees (Blender oak pack, all 24 quadrants): assets generated from the
   attached `Oak+trees+ZIP.zip` / `oak+tree+files+1.blend` using the live
   Blender session: `Models/TreesPack/oak_tree_0..2.fbx` (thick/round/thin oak,
@@ -182,11 +186,20 @@ Unity batchmode (Windows):
   stay Google-Maps accurate - public median 0.00 m, 99.9% <= 10 m) and
   roadside props at 0.20x (`FullMapMapStyle.PropScale`: lamps, poles, signs,
   delineators, railings, avenue trees, sheds, road-works, parked-car
-  fallbacks) - **buildings are never scaled**. Cars are 0.375x
-  (`CarVisualFactory` `CarScale`, AE86 4.21 m / Civic FK8 4.56 m at 1:1,
-  suspension scaled too); close chase camera `(0, 0.70, -2.25)` m, look
+  fallbacks) - **buildings are never scaled**. Cars are 0.2625x (0.375x reduced 30%)
+  (`CarVisualFactory` `CarScale`, AE86 4.21 m / Civic FK8 4.56 m at 1:1)
+  and the car PHYSICS follows that size (`VehicleController.worldScale`):
+  speed limits x L (~57.6 km/h top for a 220 km/h catalogue car), mass x L³
+  (~17 kg), spring rates / anti-roll x L², powertrain torque x L⁴, with an
+  overdamped 1.40 ride. Map data is untouched (`fullmap.bytes` unchanged).
+  Close chase camera `(0, 0.70, -2.25)` m, look
   0.25 m, hFOV 100, delayed follow unchanged (`Docs/ScaleAudit.md`).
-  CameraVerify bounds and saved scene synced.
+  Slope-aware rig: camera pitch follows the car/road grade (smoothed, clamped
+  ±35°, no roll) so descents lift the camera up-behind the car instead of
+  leaving a flat rig blocked by the car; camera and car→camera sight-line are
+  lifted clear of `SurfaceGrass`/`SurfaceDry` terrain/road colliders (fixed
+  orbit XZ, never pulls in, snaps up/eases down). CameraVerify bounds and
+  saved scene synced (6/6 including slope-follow and ground-clearance tests).
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into
