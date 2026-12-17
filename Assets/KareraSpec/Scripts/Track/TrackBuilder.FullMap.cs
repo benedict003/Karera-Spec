@@ -1376,7 +1376,9 @@ namespace KareraSpec
             // Flat shoulder apron: extends 2.6 m outward from the road edge at
             // the road-edge grade (emitted in AddFmShoulders), then the earth
             // skirt bank continues beyond it.
-            const float shoulderW = 2.6f;
+            // Scale the apron with the drawn carriageway (roads are 0.36x of
+            // their real OSM width, FullMapMapStyle.VisualWidthScale).
+            float shoulderW = 2.6f * FullMapMapStyle.VisualWidthScale;
             float sAx = ax + ox * shoulderW, sAz = az + oz * shoulderW;
             float sBx = bx + ox * shoulderW, sBz = bz + oz * shoulderW;
             var sh = _fmCellData[id].roadShoulder;

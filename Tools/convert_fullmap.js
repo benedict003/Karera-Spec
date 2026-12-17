@@ -59,7 +59,7 @@ const ROAD_WIDTH_MIN = 3.5, ROAD_WIDTH_MAX = 16.0;
 // scaled so the world reads at a smaller scale next to the scaled-down cars.
 // Every cross-section pair is scaled symmetrically around its midpoint, so
 // the centreline is unchanged. Tune with ROAD_WIDTH_SCALE=0.8 node ...
-const ROAD_WIDTH_SCALE = Math.max(0.3, Math.min(1.5, parseFloat(process.env.ROAD_WIDTH_SCALE || '0.72') || 0.72));
+const ROAD_WIDTH_SCALE = Math.max(0.3, Math.min(1.5, parseFloat(process.env.ROAD_WIDTH_SCALE || '0.36') || 0.36));
 function fallbackRoadWidth(rawM) {
   if (rawM <= 11.8) return 4.0;   // service / alleys
   if (rawM <= 13.4) return 5.4;   // residential / unclassified

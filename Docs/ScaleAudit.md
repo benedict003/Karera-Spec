@@ -260,20 +260,28 @@ streetlights, houses and parked traffic.
 
 The user asked for smaller roads and cars while keeping road LENGTH accurate
 to Google Maps. Scale is a visual choice, so both sides were scaled together:
-- **Roads drawn at 0.72x width** (`ROAD_WIDTH_SCALE` in
-  `Tools/convert_fullmap.js`): every cross-section pair is scaled
-  symmetrically around its midpoint, so the OSM/TerraPrinter centreline and
-  road length are untouched. `node Tools/verify_fullmap_osm.js` still reports
-  public roads median 0.00 m, p99 0.22 m, 99.9% <= 10 m (identical to the 1:1
-  baseline). `FullMapMapStyle.KindOfWidth` divides measured widths by the
-  same factor so lane-count map classes and kit lane patterns stay correct
+- **Roads drawn at 0.36x width** (`ROAD_WIDTH_SCALE` in
+  `Tools/convert_fullmap.js`; first 0.72x, then halved again): every
+  cross-section pair is scaled symmetrically around its midpoint, so the
+  OSM/TerraPrinter centreline and road length are untouched.
+  `node Tools/verify_fullmap_osm.js` still reports public roads median
+  0.00 m, p99 ~0.2-0.3 m, 99.9% <= 10 m (identical to the 1:1 baseline).
+  `FullMapMapStyle.KindOfWidth` divides measured widths by the same factor
+  so lane-count map classes and kit lane patterns stay correct
   (`verify_fullmap_road_classes.js` ROADCLASS AUDIT PASS).
-- **Cars at 0.75x** (`CarScale` in `CarVisualFactory`, single hook for
-  visual rig / wheel rig / body collider / WheelColliders); suspension
-  travel and static compression are scaled with it so travel stays below the
-  smaller wheel radius. Parked traffic props use the same 0.75
-  (`ParkedCarScale` in `TrackBuilder.FullMapProps.cs`) so all cars match.
-- Chase camera unchanged (0, 2.9, -7.6): the smaller car reads ~7-8% of
-  screen width, and `CameraVerify` (4/4) still passes because the camera
-  itself is untouched. `KareraSceneSetup.BuildGameScene` was writing the old
-  (0, 2.25, -5.4) offset and is now synced.
+- **Cars at 0.375x** (`CarScale` in `CarVisualFactory`, single hook for
+  visual rig / wheel rig / body collider / WheelColliders; was 1.0 then
+  0.75); suspension travel and static compression are scaled with it so
+  travel stays below the smaller wheel radius. Parked traffic props use the
+  same scale (`ParkedCarScale` in `TrackBuilder.FullMapProps.cs`).
+- **Roadside props at 0.20x** (`FullMapMapStyle.PropScale`, 80% smaller):
+  streetlights, utility poles + wires, signs, delineators, railings, avenue
+  trees, bus sheds, road-works cones/barriers and parked-car fallback boxes
+  in `TrackBuilder.FullMapProps.cs`; the LOD0 railing FBX height in
+  `TrackBuilder.FullMapDressing.cs`. Grounding embeds stay in real metres so
+  posts remain buried under the drawn skirt. **Buildings are not touched**
+  (FmPlanBuilding / city models / house atlas / brand signs keep their real
+  scale).
+- Chase camera pulled in to (0, 2.4, -6.6) with look height 0.55 m (inside
+  the CameraVerify ranges), so the tiny car stays readable; CameraVerify
+  4/4. `KareraSceneSetup.BuildGameScene` writes the same offset.

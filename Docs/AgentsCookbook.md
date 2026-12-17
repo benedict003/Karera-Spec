@@ -155,7 +155,7 @@ placement philosophy, then anchor every object to its real-world location:
   move road/OSM geometry to chase a hill shape. Full 24-tile table:
   `Docs/FullMapHillsPerTile.md`.
 - **Carriageway width scale**: `Tools/convert_fullmap.js` draws every road at
-  `ROAD_WIDTH_SCALE` (default 0.72) of its real OSM width. Each cross-section
+  `ROAD_WIDTH_SCALE` (default 0.36) of its real OSM width. Each cross-section
   pair is scaled symmetrically around its midpoint, so the road CENTRELINE
   and length stay exactly the OSM/TerraPrinter geometry -
   `node Tools/verify_fullmap_osm.js` still reports public median 0.00 m,
@@ -369,10 +369,11 @@ placement philosophy, then anchor every object to its real-world location:
   budgets; per-tile knob tuning isolated per cell seed; audit-driven
   verification (`TILEAUDIT OAK`, PERF hop timings, player FPS check);
   live-Blender MCP asset generation + validation.
-- Chase camera (smaller car in frame): `ChaseCamera.offset = (0, 2.9, -7.6)`
-  (was 2.25 / 5.4) with look height 1.05 m, hFOV 100 and the same delayed
+- Chase camera (follows the small-world scale): `ChaseCamera.offset =
+  (0, 2.4, -6.6)` with look height 0.55 m, hFOV 100 and the same delayed
   yaw follow; `KareraSpec.unity` serialized offset + `CameraVerify` bounds
-  updated. Car reads ~9–11% screen width (~5.5 m lens-to-rear-bumper).
+  synced. Roads draw at 0.36x width (centreline exact), cars at 0.375x,
+  roadside props at 0.20x (`FullMapMapStyle.PropScale`) - buildings untouched.
 - Kit street furniture (benches/lights) around town plazas, cleared with
   `Free(...)` and merged into the same batch.
 
@@ -385,10 +386,11 @@ placement philosophy, then anchor every object to its real-world location:
   needed beyond simple slopes).
 - Ridge-top tree lines: seed extra canopy clusters along the high-ground
   shoulder in highland/ridge tiles using `hillSteep` to scale density.
-- Player-scale guard: cars are 1:1 real size (AE86 4.21 x 1.63 x 1.34 m,
-  Civic FK8 4.56 x 1.88 x 1.43 m); chase camera (0, 2.9, -7.6) m / look 1.05
-  / hFOV 100 so the car reads ~9-11% of screen width and road furniture
-  (7 m streetlights, 3.2-9 m buildings) gives true human-scale depth cues.
+- Small-world scale guard: the 1:1 car data stays in `CarVisualFactory`
+  (AE86 4.21 x 1.63 x 1.34 m, Civic FK8 4.56 x 1.88 x 1.43 m) but is drawn at
+  0.375x; chase camera (0, 2.4, -6.6) m / look 0.55 / hFOV 100. Road length
+  stays OSM-accurate while widths draw at 0.36x and props at 0.20x;
+  buildings stay 1:1 (the user explicitly asked not to touch them).
 - Optional 140-260 m far-LOD hill skirt/proxy if the fog end is ever pushed
   past 4.2 km; budget one new draw call only.
 

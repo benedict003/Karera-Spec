@@ -50,7 +50,12 @@ namespace KareraSpec
         /// the REAL road (lane count), so a measured width is divided by it
         /// before thresholding - otherwise narrowing the carriageway would
         /// downgrade every road's map class and road-skin lane pattern.</summary>
-        public const float VisualWidthScale = 0.72f;
+        public const float VisualWidthScale = 0.36f;
+
+        /// <summary>Roadside props (lamps, poles, signs, railings, sheds,
+        /// road-works, parked-car fallbacks) are drawn 80% smaller than 1:1
+        /// to match the small-world scale. Buildings are never scaled.</summary>
+        public const float PropScale = 0.20f;
 
         /// <summary>Classify a measured (drawn) road width into the four map types.</summary>
         public static FullMapRoadKind KindOfWidth(float widthM)

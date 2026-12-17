@@ -141,11 +141,16 @@ Unity batchmode (Windows):
   24/16/12/8; steep faces get forest/rock colour and denser tree belts.
   Audit: `node Tools/verify_fullmap_hills.js` (24/24); per-tile table:
   `Docs/FullMapHillsPerTile.md`.
-- Player scale: cars are true 1:1 real size (`CarVisualFactory` `CarScale=1`,
-  AE86 4.21 m / Civic FK8 4.56 m); chase camera `(0, 2.9, -7.6)` m (pulled
-  back/up so the car reads ~9–11% screen width), look 1.05 m, hFOV 100,
-  delayed follow unchanged (`Docs/ScaleAudit.md`). CameraVerify bounds and
-  saved scene updated.
+- Small-world scale: roads are drawn at 0.36x of their real OSM width
+  (`ROAD_WIDTH_SCALE` in `Tools/convert_fullmap.js`; centreline and length
+  stay Google-Maps accurate - public median 0.00 m, 99.9% <= 10 m) and
+  roadside props at 0.20x (`FullMapMapStyle.PropScale`: lamps, poles, signs,
+  delineators, railings, avenue trees, sheds, road-works, parked-car
+  fallbacks) - **buildings are never scaled**. Cars are 0.375x
+  (`CarVisualFactory` `CarScale`, AE86 4.21 m / Civic FK8 4.56 m at 1:1,
+  suspension scaled too); chase camera `(0, 2.4, -6.6)` m, look 0.55 m,
+  hFOV 100, delayed follow unchanged (`Docs/ScaleAudit.md`). CameraVerify
+  bounds and saved scene synced.
 - Railings: `RailingBarrierFactory` loads the attached 11-FBX barrier pack;
   FullMap places contiguous spans only on high/dangerous edges (steep drops,
   sharp bend-outs, water edges) every 2.4 m, with LOD0 FBX models merged into

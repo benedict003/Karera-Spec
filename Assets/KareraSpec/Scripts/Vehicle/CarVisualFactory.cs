@@ -94,13 +94,13 @@ namespace KareraSpec
             else BuildProcedural(visualRoot, def, paint, built);
 
             // Small-world scale (Docs/ScaleAudit.md): the roads are drawn at
-            // 0.72x of their real OSM width (ROAD_WIDTH_SCALE in
+            // 0.36x of their real OSM width (ROAD_WIDTH_SCALE in
             // convert_fullmap.js, centreline/length untouched), so cars use
-            // 0.75x to keep the car/road proportion and read smaller in the
+            // 0.375x to keep the car/road proportion and read smaller in the
             // chase camera. CarScale is the single alignment hook for visual
             // rig / wheel rig / collider; suspension travel is scaled below
             // so it stays proportional to the smaller wheels.
-            const float CarScale = 0.75f;
+            const float CarScale = 0.375f;
             visualRoot.transform.localScale *= CarScale;
             if (built.WheelPositions != null)
                 for (int i = 0; i < built.WheelPositions.Length; i++) built.WheelPositions[i] *= CarScale;

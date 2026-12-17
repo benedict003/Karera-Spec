@@ -15,13 +15,13 @@ namespace KareraSpec
         public enum CamMode { Chase, PodiumOrbit }
 
         public Transform target;
-        // Chase framing at 1:1 car scale: 2.9 m up and 7.6 m back (pulled
-        // back/up from 2.25 m / 5.4 m) so the car reads smaller in frame
-        // (~9-11% of screen width at hFOV 100, rear bumper ~5.5 m from the
-        // lens) while the delayed chase follow keeps orbiting/following the
-        // car smoothly. The scene asset stores this same offset - keep the two
-        // in sync (see CameraVerify).
-        public Vector3 offset = new Vector3(0f, 2.9f, -7.6f);
+        // Chase framing at the small-world car scale (0.375x): 2.4 m up and
+        // 6.6 m back (pulled in from 2.9 / 7.6 to follow the smaller car; the
+        // lower bound of the CameraVerify range) so the car stays readable in
+        // frame while the delayed chase follow keeps orbiting/following it.
+        // The scene asset stores this same offset - keep the two in sync
+        // (see CameraVerify).
+        public Vector3 offset = new Vector3(0f, 2.4f, -6.6f);
         public float positionDamp = 6f;   // legacy field (kept for scene compatibility)
         public float lookDamp = 10f;      // legacy field
         public CamMode mode = CamMode.Chase;
@@ -38,7 +38,7 @@ namespace KareraSpec
         // Look target sits at the car's roofline; from the higher camera this
         // pitches the view down gently so the car occupies the lower part of
         // the frame and the road ahead stays clear.
-        const float LookHeight = 1.05f;      // real 1.3-1.5 m car body / beltline
+        const float LookHeight = 0.55f;      // 0.375x car roof/beltline (~0.5 m)
         const float MenuLookHeight = 0.58f; // aim at the car's body centre, not its roof
         const float MenuFovDeg = 46f;       // tighter hero lens for the lobby showcase
         // Follow delay: exponential rate (1/s) of the camera's orbit yaw around

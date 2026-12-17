@@ -2233,7 +2233,9 @@ namespace KareraSpec
                     // chain tangent and stretch X to fill the 2.4 m station.
                     float yaw = Mathf.Atan2(-tz, tx) * Mathf.Rad2Deg;
                     float xscale = (a.railLen * 1.04f) / rv.Length;
-                    const float vy = 2.10f;
+                    // Height follows the small-world prop scale (X stays
+                    // station-tied so barrier spans stay gap-free).
+                    float vy = 2.10f * FullMapMapStyle.PropScale;
                     Vector3 pos = new Vector3(a.x, surfY - 0.05f, a.z);
                     var mtx = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f), new Vector3(xscale, vy, vy));
                     for (int pi = 0; pi < rv.Variant.Parts.Length; pi++)
