@@ -770,19 +770,220 @@ function finalizeRoadNetwork(tiles) {
       comp.scaled[st.ia][2] = zmm; comp.scaled[st.ib][2] = zmm;
     }
   }
+  const worldOf = (comp, idx) => {
+    const q = comp.scaled[idx];
+    return [(comp.cx + q[0]) * MM_H, elevOf(q[2]), (comp.cy + q[1]) * MM_H];
+  };
+  const attrOf = (comp, idx) => ROAD_VERTEX_ATTR[comp.tileIdx].get(idx);
+  const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
-  // ---- 6) materialize road top meshes (+ per-triangle skin attributes) ----
-  for (const t of tiles) {
-    const b = t.roadBuild;
-    if (!b || b.empty) {
-      t.layers.Roads = { verts: new Float32Array(0), tris: new Uint32Array(0) };
-      t.roadSkin = [];
-      continue;
+  // ---- 6) materialize road top meshes from spline-densified ribbons ----
+  // The TerraPrinter stations are sparse (median chord 16-35 m), so bends
+  // rendered as angular polylines. Rebuild every parsed ribbon from a
+  // centripetal Catmull-Rom curve through the elevation-solved stations:
+  // straight chords stay 1 quad, bends are adaptively split into short
+  // cross-sections whose offset follows the smooth tangent (adds polygons
+  // exactly where the road curves, keeping the OSM alignment: the curve
+  // passes through every original station, so widths/seams/junctions/bridges
+  // stay exact at the station positions).
+  const denseStats = { comps: 0, srcSegs: 0, curvySegs: 0, outSegs: 0, skippedTris: 0 };
+  {
+    const tileRoads = tiles.map(() => ({ verts: [], tris: [], skin: [], ctrl: [], denseMap: [] }));
+    const compVertSets = tiles.map(() => new Set());
+    for (const comp of comps) {
+      const cs = compVertSets[comp.tileIdx];
+      for (const st of comp.stations) { cs.add(st.ia); cs.add(st.ib); }
     }
-    const m = extractTopMeshFromVerts(b.vs, b.topTris, b.cx, b.cy, b.scaled, true, ROAD_VERTEX_ATTR[t.idx]);
-    t.layers.Roads = { verts: m.verts, tris: m.tris };
-    t.roadSkin = m.skin;
-    t.roadSkinFallback = extractTopMeshFromVerts.lastSkinFallback || 0;
+    for (const comp of comps) {
+      const S = comp.stations.length;
+      if (S < 2) continue;
+      const dst = tileRoads[comp.tileIdx];
+      const P = new Array(S), WL = new Array(S), WR = new Array(S), Y = new Array(S);
+      const HW = new Array(S), W0 = new Array(S), LON = new Array(S), KIND = new Array(S);
+      for (let i = 0; i < S; i++) {
+        const st = comp.stations[i];
+        const L = worldOf(comp, st.ia), R = worldOf(comp, st.ib);
+        WL[i] = L; WR[i] = R;
+        const a = attrOf(comp, st.ia), b = attrOf(comp, st.ib);
+        const w = Math.hypot(R[0] - L[0], R[2] - L[2]);
+        HW[i] = Math.max(0.25, w * 0.5);
+        W0[i] = w > 0.5 ? w : (a ? a.width : 2);
+        P[i] = [(L[0] + R[0]) * 0.5, (L[2] + R[2]) * 0.5];
+        Y[i] = (L[1] + R[1]) * 0.5;
+        LON[i] = a ? a.lon : (b ? b.lon : 0);
+        KIND[i] = a ? a.kind : 0;
+      }
+      const extP = i => {
+        if (i < 0) return [2 * P[0][0] - P[1][0], 2 * P[0][1] - P[1][1]];
+        if (i >= S) return [2 * P[S - 1][0] - P[S - 2][0], 2 * P[S - 1][1] - P[S - 2][1]];
+        return P[i];
+      };
+      // centripetal Catmull-Rom evaluation on segment i (between P[i], P[i+1])
+      const evalSeg = (i, u) => {
+        const p0 = extP(i - 1), p1 = P[i], p2 = P[i + 1], p3 = extP(i + 2);
+        const d01 = Math.max(0.05, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]));
+        const d12 = Math.max(0.05, Math.hypot(p2[0] - p1[0], p2[1] - p1[1]));
+        const d23 = Math.max(0.05, Math.hypot(p3[0] - p2[0], p3[1] - p2[1]));
+        const t0 = 0, t1 = Math.sqrt(d01), t2 = t1 + Math.sqrt(d12), t3 = t2 + Math.sqrt(d23);
+        const t = t1 + Math.max(0, Math.min(1, u)) * (t2 - t1);
+        const A1x = ((t1 - t) * p0[0] + (t - t0) * p1[0]) / (t1 - t0);
+        const A1z = ((t1 - t) * p0[1] + (t - t0) * p1[1]) / (t1 - t0);
+        const A2x = ((t2 - t) * p1[0] + (t - t1) * p2[0]) / (t2 - t1);
+        const A2z = ((t2 - t) * p1[1] + (t - t1) * p2[1]) / (t2 - t1);
+        const A3x = ((t3 - t) * p2[0] + (t - t2) * p3[0]) / (t3 - t2);
+        const A3z = ((t3 - t) * p2[1] + (t - t2) * p3[1]) / (t3 - t2);
+        const B1x = ((t2 - t) * A1x + (t - t0) * A2x) / (t2 - t0);
+        const B1z = ((t2 - t) * A1z + (t - t0) * A2z) / (t2 - t0);
+        const B2x = ((t3 - t) * A2x + (t - t1) * A3x) / (t3 - t1);
+        const B2z = ((t3 - t) * A2z + (t - t1) * A3z) / (t3 - t1);
+        return [((t2 - t) * B1x + (t - t1) * B2x) / (t2 - t1), ((t2 - t) * B1z + (t - t1) * B2z) / (t2 - t1)];
+      };
+      const ptSegDist = (px, pz, ax, az, bx, bz) => {
+        const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz;
+        let t = L > 1e-9 ? ((px - ax) * vx + (pz - az) * vz) / L : 0;
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
+      };
+      const out = [];
+      for (let i = 0; i < S; i++) {
+        out.push({ L: WL[i], R: WR[i], w: W0[i], lon: LON[i], kind: KIND[i], ctrl: true, st: i });
+        if (i >= S - 1) break;
+        const p1 = P[i], p2 = P[i + 1];
+        const chord = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+        denseStats.srcSegs++;
+        if (chord < 0.3) continue;
+        let sag = 0;
+        for (const u of [0.25, 0.5, 0.75]) {
+          const q = evalSeg(i, u);
+          const d = ptSegDist(q[0], q[1], p1[0], p1[1], p2[0], p2[1]);
+          if (d > sag) sag = d;
+        }
+        const hIn = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]);
+        const angL = i > 0 ? Math.abs(angDiff(hIn, Math.atan2(p1[1] - P[i - 1][1], p1[0] - P[i - 1][0]))) : 0;
+        const angR = i < S - 2 ? Math.abs(angDiff(Math.atan2(P[i + 2][1] - p2[1], P[i + 2][0] - p2[0]), hIn)) : 0;
+        const angDeg = 0.5 * (angL + angR) * 180 / Math.PI;
+        let nSub = 1;
+        if (sag > 0.10 || angDeg > 7) {
+          nSub = Math.max(2, Math.min(10, Math.ceil(Math.max(sag / 0.28, angDeg / 16, chord / 32))));
+          denseStats.curvySegs++;
+        }
+        denseStats.outSegs += nSub;
+        if (nSub < 2) continue;
+        const ex = WR[i][0] - WL[i][0], ez = WR[i][2] - WL[i][2];
+        const ex2 = WR[i + 1][0] - WL[i + 1][0], ez2 = WR[i + 1][2] - WL[i + 1][2];
+        for (let k = 1; k < nSub; k++) {
+          const u = k / nSub;
+          const c = evalSeg(i, u);
+          const a0 = evalSeg(i, Math.max(0, u - 0.02)), a1 = evalSeg(i, Math.min(1, u + 0.02));
+          let tx = a1[0] - a0[0], tz = a1[1] - a0[1];
+          if (Math.hypot(tx, tz) < 1e-6) { tx = p2[0] - p1[0]; tz = p2[1] - p1[1]; }
+          let nx = tz, nz = -tx;
+          const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+          const refx = ex * (1 - u) + ex2 * u, refz = ez * (1 - u) + ez2 * u;
+          if (nx * refx + nz * refz < 0) { nx = -nx; nz = -nz; }
+          const hw = HW[i] * (1 - u) + HW[i + 1] * u;
+          const y = Y[i] * (1 - u) + Y[i + 1] * u;
+          out.push({
+            L: [c[0] - nx * hw, y, c[1] - nz * hw],
+            R: [c[0] + nx * hw, y, c[1] + nz * hw],
+            w: W0[i] * (1 - u) + W0[i + 1] * u,
+            lon: LON[i] * (1 - u) + LON[i + 1] * u,
+            kind: KIND[i],
+            ctrl: false, seg: i, u,
+          });
+        }
+      }
+      const baseV = dst.verts.length / 3;
+      for (const s of out) {
+        dst.verts.push(s.L[0], s.L[1], s.L[2], s.R[0], s.R[1], s.R[2]);
+        dst.ctrl.push(s.ctrl ? 1 : 0, s.ctrl ? 1 : 0);
+      }
+      // map intermediate station vertices to their surrounding original
+      // station control vertices (terrain feedback / road lift only runs on
+      // control verts; intermediates follow the lifted control heights)
+      const ctrlL = new Array(S), ctrlR = new Array(S);
+      for (let j = 0; j < out.length; j++) {
+        const s = out[j];
+        s._viL = baseV + j * 2; s._viR = s._viL + 1;
+        if (s.ctrl) { ctrlL[s.st] = s._viL; ctrlR[s.st] = s._viR; }
+      }
+      for (let j = 0; j < out.length; j++) {
+        const s = out[j];
+        if (s.ctrl) continue;
+        dst.denseMap.push({ li: s._viL, ri: s._viR, l0: ctrlL[s.seg], r0: ctrlR[s.seg], l1: ctrlL[s.seg + 1], r1: ctrlR[s.seg + 1], u: s.u });
+      }
+      const corner = (s, lf) => ({ lf, lon: s.lon, width: Math.max(0.2, Math.min(8, s.w)), kind: s.kind });
+      const tri = (ia, ib, ic, pa, pb, pc, ca, cb, cc) => {
+        const e1x = pb[0] - pa[0], e1z = pb[2] - pa[2];
+        const e2x = pc[0] - pa[0], e2z = pc[2] - pa[2];
+        const cy = e1z * e2x - e1x * e2z;
+        if (Math.abs(cy) < 1e-6) return;
+        // drop needle slivers (a few cape/tip stations collapse the ribbon
+        // width to ~3 cm; audit rejects triangles with an edge <= 0.05 m)
+        const ebc = Math.hypot(pc[0] - pb[0], pc[2] - pb[2]);
+        const eca = Math.hypot(pa[0] - pc[0], pa[2] - pc[2]);
+        const eab = Math.hypot(pb[0] - pa[0], pb[2] - pa[2]);
+        if (Math.min(ebc, Math.min(eca, eab)) < 0.06) return;
+        // converter top faces must have world cross.y < 0 (runtime flips them up)
+        if (cy < 0) {
+          dst.tris.push(ia, ib, ic);
+          dst.skin.push({ kind: ca.kind, corners: [ca, cb, cc] });
+        } else {
+          dst.tris.push(ia, ic, ib);
+          dst.skin.push({ kind: ca.kind, corners: [ca, cc, cb] });
+        }
+      };
+      for (let j = 0; j + 1 < out.length; j++) {
+        const s0 = out[j], s1 = out[j + 1];
+        const iL0 = baseV + j * 2, iR0 = iL0 + 1, iL1 = iL0 + 2, iR1 = iL0 + 3;
+        tri(iL0, iL1, iR1, s0.L, s1.L, s1.R, corner(s0, 0), corner(s1, 0), corner(s1, 1));
+        tri(iL0, iR1, iR0, s0.L, s1.R, s0.R, corner(s0, 0), corner(s1, 1), corner(s0, 1));
+      }
+      comp._smoothPts = out.map(s => [(s.L[0] + s.R[0]) * 0.5, (s.L[1] + s.R[1]) * 0.5, (s.L[2] + s.R[2]) * 0.5]);
+      denseStats.comps++;
+    }
+    // skipped/unparsed tiny components keep their original triangles + fallback frame
+    for (const t of tiles) {
+      const b = t.roadBuild;
+      if (!b || b.empty) continue;
+      const cs = compVertSets[t.idx];
+      const extraTris = b.topTris.filter(([a, b2, c]) => !cs.has(a) && !cs.has(b2) && !cs.has(c));
+      if (!extraTris.length) continue;
+      const m = extractTopMeshFromVerts(b.vs, extraTris, b.cx, b.cy, b.scaled, true, null);
+      const dst = tileRoads[t.idx];
+      const baseV = dst.verts.length / 3;
+      for (let i = 0; i < m.verts.length; i++) dst.verts.push(m.verts[i]);
+      for (let i = 0; i < m.verts.length / 3; i++) dst.ctrl.push(1);
+      for (let ti = 0; ti < m.tris.length / 3; ti++) {
+        const a = m.tris[ti * 3], b2 = m.tris[ti * 3 + 1], c = m.tris[ti * 3 + 2];
+        const ax = m.verts[a * 3], az = m.verts[a * 3 + 2], bx = m.verts[b2 * 3], bz = m.verts[b2 * 3 + 2], cxw = m.verts[c * 3], czw = m.verts[c * 3 + 2];
+        const l01 = Math.hypot(bx - ax, bz - az), l12 = Math.hypot(cxw - bx, czw - bz), l20 = Math.hypot(ax - cxw, az - czw);
+        let e0, e1, e2, sl;
+        if (l01 <= l12 && l01 <= l20) { e0 = 0; e1 = 1; e2 = 2; sl = l01; }
+        else if (l12 <= l01 && l12 <= l20) { e0 = 1; e1 = 2; e2 = 0; sl = l12; }
+        else { e0 = 2; e1 = 0; e2 = 1; sl = l20; }
+        const px = [ax, bx, cxw], pz = [az, bz, czw];
+        const nlx = sl > 1e-6 ? (px[e1] - px[e0]) / sl : 1, nlz = sl > 1e-6 ? (pz[e1] - pz[e0]) / sl : 0;
+        const lfs = [0, 0, 0]; lfs[e0] = 0; lfs[e1] = 1;
+        lfs[e2] = sl > 1e-6 ? ((px[e2] - px[e0]) * nlx + (pz[e2] - pz[e0]) * nlz) / sl : 0;
+        let tx = -nlz, tz = nlx;
+        if (tx < -1e-5 || (Math.abs(tx) <= 1e-5 && tz < 0)) { tx = -tx; tz = -tz; }
+        const w = Math.max(0.5, Math.min(8, sl));
+        const corners = [0, 1, 2].map(k => ({ lf: Math.max(0, Math.min(1, lfs[k])), lon: px[k] * tx + pz[k] * tz, width: w, kind: 0 }));
+        dst.tris.push(baseV + a, baseV + b2, baseV + c);
+        dst.skin.push({ kind: 0, corners });
+        denseStats.skippedTris++;
+      }
+    }
+    for (const t of tiles) {
+      const r = tileRoads[t.idx];
+      t.layers.Roads = { verts: new Float32Array(r.verts), tris: new Uint32Array(r.tris) };
+      t.roadSkin = r.skin;
+      t.roadSkinFallback = 0;
+      t.roadCtrl = new Uint8Array(r.ctrl);
+      t._roadDenseMap = r.denseMap;
+    }
+    console.log(`road spline densify: comps=${denseStats.comps} srcSegs=${denseStats.srcSegs} curvySegs=${denseStats.curvySegs} outSegs=${denseStats.outSegs} roadTris=${tiles.reduce((a, t) => a + t.layers.Roads.tris.length / 3, 0)} skippedTris=${denseStats.skippedTris}`);
   }
 
   // ---- 7) stitch seam gaps with bridge quads + extra conform samples ----
@@ -790,11 +991,6 @@ function finalizeRoadNetwork(tiles) {
   const bridgeTris = Array.from({ length: 24 }, () => []);
   const bridgeSkin = Array.from({ length: 24 }, () => []);
   const extraSamples = [];
-  const worldOf = (comp, idx) => {
-    const q = comp.scaled[idx];
-    return [(comp.cx + q[0]) * MM_H, elevOf(q[2]), (comp.cy + q[1]) * MM_H];
-  };
-  const attrOf = (comp, idx) => ROAD_VERTEX_ATTR[comp.tileIdx].get(idx);
   let bridged = 0;
   for (const p of seamPairs) {
     const sa = p.a.comp.stations[p.a.si], sb = p.b.comp.stations[p.b.si];
@@ -853,6 +1049,11 @@ function finalizeRoadNetwork(tiles) {
     for (let i = 0; i < bridgeTris[ti].length; i++) tris[m.tris.length + i] = bridgeTris[ti][i] + nv;
     tiles[ti].layers.Roads = { verts, tris };
     tiles[ti].roadSkin = (tiles[ti].roadSkin || []).concat(bridgeSkin[ti]);
+    const oldCtrl = tiles[ti].roadCtrl || new Uint8Array(nv);
+    const ctrl = new Uint8Array(nv + addV);
+    ctrl.set(oldCtrl.subarray(0, nv), 0);
+    ctrl.fill(1, nv);
+    tiles[ti].roadCtrl = ctrl;
   }
   // expose data for terrain conformity
   finalizeRoadNetwork.seamPairs = seamPairs;
@@ -884,10 +1085,15 @@ function conformTerrainToRoads(tiles) {
   };
   for (const comp of ROAD_COMPONENTS) addPolyline(comp.stations.map(st => st.pt));
   for (const s of (finalizeRoadNetwork.extraSamples || [])) samples.push(s);
-  // include road top-surface vertices for skipped/odd components and edge coverage
+  // include road top-surface control vertices (original stations + skipped
+  // comps + bridges) for edge coverage; dense spline intermediates are skipped
+  // so the 30 m terrain bench stays identical to the station-level pipeline
   for (const t of tiles) {
-    const v = t.layers.Roads.verts;
-    for (let i = 0; i < v.length; i += 3) samples.push([v[i], v[i + 1], v[i + 2]]);
+    const v = t.layers.Roads.verts, ctrl = t.roadCtrl;
+    for (let vi = 0; vi < v.length / 3; vi++) {
+      if (ctrl && !ctrl[vi]) continue;
+      samples.push([v[vi * 3], v[vi * 3 + 1], v[vi * 3 + 2]]);
+    }
   }
   const hash = buildHash(samples, 32);
   let changed = 0, maxRise = 0, maxDrop = 0;
@@ -1264,8 +1470,10 @@ for (let pass = 0; pass < 4; pass++) {
   const buriedByTile = tiles.map(() => []);
   let count = 0;
   for (const t of tiles) {
-    const rv = t.layers.Roads.verts;
-    for (let i = 0; i < rv.length; i += 3) {
+    const rv = t.layers.Roads.verts, ctrl = t.roadCtrl;
+    for (let vi = 0; vi < rv.length / 3; vi++) {
+      if (ctrl && !ctrl[vi]) continue;
+      const i = vi * 3;
       const ty = sampleGrid(t, rv[i], rv[i + 2]);
       if (!isNaN(ty) && rv[i + 1] < ty - 0.05) { buriedByTile[t.idx].push([rv[i], rv[i + 1], rv[i + 2]]); count++; }
     }
@@ -1288,8 +1496,10 @@ console.log('buried-road carve passes done; remaining buried vertices:', buriedL
     const floatByTile = tiles.map(() => []);
     floatVerts = 0;
     for (const t of tiles) {
-      const rv = t.layers.Roads.verts;
-      for (let i = 0; i < rv.length; i += 3) {
+      const rv = t.layers.Roads.verts, ctrl = t.roadCtrl;
+      for (let vi = 0; vi < rv.length / 3; vi++) {
+        if (ctrl && !ctrl[vi]) continue;
+        const i = vi * 3;
         const ty = sampleGrid(t, rv[i], rv[i + 2]);
         if (!isNaN(ty) && rv[i + 1] > ty + 0.6) { floatByTile[t.idx].push([rv[i], rv[i + 1], rv[i + 2]]); floatVerts++; }
       }
@@ -1303,14 +1513,26 @@ console.log('buried-road carve passes done; remaining buried vertices:', buriedL
 }
 
 // ---------------- conform overlays to the terrain ----------------
+// Road control vertices (original stations, skipped comps, bridges) are lifted
+// if the 30 m terrain pokes above them (same rule as the station-level
+// pipeline); dense spline intermediates then follow the lifted control
+// heights along their segment so the curved ribbon grade stays continuous.
 let roadLifted = 0, roadMaxLift = 0, waterLifted = 0, waterMaxLift = 0;
 for (const t of tiles) {
-  const rv = t.layers.Roads.verts;
-  for (let i = 0; i < rv.length; i += 3) {
+  const rv = t.layers.Roads.verts, ctrl = t.roadCtrl;
+  for (let vi = 0; vi < rv.length / 3; vi++) {
+    if (ctrl && !ctrl[vi]) continue;
+    const i = vi * 3;
     const ty = sampleGrid(t, rv[i], rv[i + 2]);
     if (!isNaN(ty) && rv[i + 1] < ty + 0.12) {
       roadMaxLift = Math.max(roadMaxLift, ty + 0.12 - rv[i + 1]);
       rv[i + 1] = ty + 0.12; roadLifted++;
+    }
+  }
+  if (t._roadDenseMap) {
+    for (const e of t._roadDenseMap) {
+      rv[e.li * 3 + 1] = rv[e.l0 * 3 + 1] + (rv[e.l1 * 3 + 1] - rv[e.l0 * 3 + 1]) * e.u;
+      rv[e.ri * 3 + 1] = rv[e.r0 * 3 + 1] + (rv[e.r1 * 3 + 1] - rv[e.r0 * 3 + 1]) * e.u;
     }
   }
   // Water is a flat colour surface overlay -> drape onto terrain (rivers/lakes

@@ -99,27 +99,42 @@ Unity batchmode (Windows):
   emits the runtime road mesh into `FmTex_*` using `Karera/RoadSkin`
   (`CityKitFactory.RoadMat()`); collision/OSM road geometry untouched. The
   converter bakes per-ribbon skin attributes into
-  `Resources/Data/fullmap_roadskin.bytes` (KRS1, 1.51 MB, 19 B/tri): road kind
+  `Resources/Data/fullmap_roadskin.bytes` (KRS1, 3.51 MB, 19 B/tri): road kind
   (0 Lane1 plain, 1 TwoLane white edges + dashed centre, 2 TwoLaneBike yellow
   centre + white edges, 3 FourLane yellow centre + dashed dividers + white
   edges), corner `lf` 0..1 across the drawn carriageway, drawn width (m) and
   centreline arc length `lon` (m), aligned 1:1 with the converter's road
-  triangles. `TrackBuilder` loads the sidecar (`LoadFmRoadSkin`), Loop
-  subdivision interpolates `skinLf/skinLon/skinWidth`, and `FmEmitCityKitRoads`
-  writes UV=(lf, lon) + vertex colour (width, kind) — no atlas panels. The
-  shader samples `cement_road` in world XZ (seamless grain) and draws
-  anti-aliased lane lines from `lf`/`lon`/width/kind. `BuildFmRoadSkinSource`
-  keeps a geometric fallback if the sidecar is missing/out of sync. Skin
-  triangles get a single constant +0.045 m lift (never per-triangle random
-  lifts: even 1 cm steps opened camera-facing slivers along shared triangle
-  edges that exposed the dark cell road layer as seams); `FmRefY` always uses
-  the owning cell's conformed grid so road/skin/shoulder vertices shared by
-  two cells lift identically (no cell-border step). Drape layers
-  (water/parks/trails) are subdivided to <=1.4 m edges near roads and each
-  leaf triangle that overlaps a lifted road-top triangle below its surface is
-  tucked whole to min(gridY-0.40, roadTopY-0.30), so overlapping river/trail
-  polygons never cover the carriageway (bridges above the drape stay clear).
-  The
+  triangles. **Road geometry is spline-densified**: the converter rebuilds
+  every TerraPrinter ribbon from a centripetal Catmull-Rom curve through the
+  elevation-solved stations, adaptively splitting bends into short
+  cross-sections (`curvySegs`/`outSegs`, 193,430 road tris vs 83,420
+  station-chord tris) while keeping every original station exact (widths,
+  seams, junctions, bridges) — curves read smooth and follow the OSM/Google
+  Maps alignment (median 0.00 m, p99 0.71 m, 99.8% <=5 m in
+  `verify_fullmap_osm.js`). The terrain feedback stages (conform, buried
+  carve, floating raise, road lift) only run on station-control vertices and
+  the spline intermediates follow the lifted control heights.
+  `TrackBuilder` loads the sidecar (`LoadFmRoadSkin`), Loop subdivision
+  interpolates `skinLf/skinLon/skinWidth`, and `FmEmitCityKitRoads` writes
+  UV=(lf, lon) + vertex colour (width, kind) — no atlas panels. The shader
+  samples `cement_road` in world XZ (seamless grain) and draws thin
+  anti-aliased lane lines from `lf`/`lon`/width/kind (edges 0.024 m half-width
+  inset 0.12 m, yellow centre 0.028, dashed white centre 0.024, dividers
+  0.022). `BuildFmRoadSkinSource` keeps a geometric fallback if the sidecar is
+  missing/out of sync. Skin triangles get a single constant +0.045 m lift
+  (never per-triangle random lifts: even 1 cm steps opened camera-facing
+  slivers along shared triangle edges that exposed the dark cell road layer as
+  seams); `FmRefY` always uses the owning cell's conformed grid so
+  road/skin/shoulder vertices shared by two cells lift identically (no
+  cell-border step), and at LOD0 returns the bench-conformed grid directly (no
+  raw-DEM floor floating roads above the drawn terrain). The old route-spine
+  cream dash mesh (`FullMapRoadLines`) is removed — the shader draws all lane
+  markings. Drape layers (water/parks/trails) are subdivided to <=1.4 m edges
+  near roads and each leaf triangle overlapping a road-top triangle (3x3
+  neighbour cells' roadTop merged so spill-over carriageway counts) above the
+  converter road-top elevation is tucked whole to min(gridY-0.40,
+  rawRoadY-0.30), so overlapping river/lake/trail polygons never cover the
+  carriageway at any LOD (bridges above the drape stay clear). The
   road shader GUID is listed in `GraphicsSettings.asset`
   `m_AlwaysIncludedShaders` (keep that line when reverting Unity's
   project-settings churn). Cookbook notes: `Docs/AgentsCookbook.md`.

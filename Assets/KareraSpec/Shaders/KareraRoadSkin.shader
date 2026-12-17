@@ -118,29 +118,32 @@ Shader "Karera/RoadSkin"
 
                 if (kind >= 1 && halfW > 0.5)
                 {
-                    // Solid white edge lines inset ~0.16 m from the drawn edge.
-                    float edgeC = halfW - 0.16;
-                    float he = 0.042;
+                    // Solid white edge lines inset ~0.12 m from the drawn edge.
+                    // Half-widths are deliberately slim (~5 cm painted lines at
+                    // the 0.36x small-world road scale) so the road reads clean
+                    // instead of toylike/thick.
+                    float edgeC = halfW - 0.12;
+                    float he = 0.024;
                     whiteMask = max(LineMask(lat - edgeC, he, fwLat), LineMask(lat + edgeC, he, fwLat));
 
                     if (kind == 1)
                     {
                         // Two-lane rural road: dashed white centre line.
                         float dash = DashMask(lon, 2.6, 3.4, fwLon);
-                        whiteMask = max(whiteMask, LineMask(lat, 0.040, fwLat) * dash);
+                        whiteMask = max(whiteMask, LineMask(lat, 0.024, fwLat) * dash);
                     }
                     else if (kind == 2)
                     {
                         // Two-lane + bike/shoulder: solid yellow centre line.
-                        yellowMask = LineMask(lat, 0.046, fwLat);
+                        yellowMask = LineMask(lat, 0.028, fwLat);
                     }
                     else
                     {
                         // Four-lane main road: yellow centre + dashed white
                         // lane dividers at lf 0.25 / 0.75.
-                        yellowMask = LineMask(lat, 0.046, fwLat);
+                        yellowMask = LineMask(lat, 0.028, fwLat);
                         float laneOff = wM * 0.25;
-                        float he2 = 0.036;
+                        float he2 = 0.022;
                         float dash = DashMask(lon, 2.6, 3.4, fwLon);
                         float div = max(LineMask(lat - laneOff, he2, fwLat), LineMask(lat + laneOff, he2, fwLat));
                         whiteMask = max(whiteMask, div * dash);

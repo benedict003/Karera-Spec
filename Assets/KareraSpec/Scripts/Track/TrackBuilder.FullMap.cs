@@ -202,7 +202,6 @@ namespace KareraSpec
         FmCell[] _fmCells;
         Material _fmWorldMat;
         Mesh _fmMarkerMesh;
-        Mesh _fmRoadLinesMesh;
         Mesh _fmFarTerrainMesh;   // always-on distant collar (fills the streamed-ring horizon)
         GameObject _fmFarTerrainGo;
         bool _fmReady;
@@ -276,7 +275,6 @@ namespace KareraSpec
             _fmNextRefresh = 0f;
             FullMapSnap(spawn);
             BuildFullMapStartFinish();
-            BuildFullMapRoadLines();
             BuildFullMapFarTerrain();
             BuildLightingProbes();
             int roadTris = 0, blds = 0, load = 0;
@@ -304,7 +302,6 @@ namespace KareraSpec
             _fmRoadDist = null;
             _fmDataLoaded = false;
             if (_fmMarkerMesh != null) { DestroyFmObj(_fmMarkerMesh, false); _fmMarkerMesh = null; }
-            if (_fmRoadLinesMesh != null) { DestroyFmObj(_fmRoadLinesMesh, false); _fmRoadLinesMesh = null; }
             if (_fmFarTerrainGo != null) { DestroyFmObj(_fmFarTerrainGo, false); _fmFarTerrainGo = null; }
             if (_fmFarTerrainMesh != null) { DestroyFmObj(_fmFarTerrainMesh, false); _fmFarTerrainMesh = null; }
             _fmWorldMat = null;
@@ -721,7 +718,12 @@ namespace KareraSpec
             var thinSeen = new HashSet<long>();
             void AddSample(float x, float y, float z)
             {
-                long tk = ((long)(Mathf.FloorToInt(x / 10f) + 20000) << 32) | (uint)(Mathf.FloorToInt(z / 10f) + 20000);
+                // 4 m thinning buckets (was 10 m): the denser curved road mesh
+                // has road samples spaced ~2-8 m; 4 m buckets keep both arms'
+                // samples where two roads cross/run close (overpasses, steep
+                // switchbacks) so bench-conform doesn't drop one arm and
+                // excavate the terrain under the other (ROADGAP >5 m spikes).
+                long tk = ((long)(Mathf.FloorToInt(x / 4f) + 40000) << 32) | (uint)(Mathf.FloorToInt(z / 4f) + 40000);
                 if (!thinSeen.Add(tk)) return;
                 int idx = samples.Count;
                 samples.Add(new Vector3(x, y, z));
@@ -2572,7 +2574,12 @@ namespace KareraSpec
             else return bilinY; // spill vertex without an owning grid: raw DEM
             if (!inside) return gridY;
             float cap = _fmLiftCap;
-            if (cap > 1e5f) return Mathf.Max(gridY, bilinY);
+            // LOD0: the bench-conformed grid is the terrain mesh actually
+            // drawn, so the road reference is that grid (no raw-DEM floor:
+            // where bench-conform cut the terrain below the converted DEM,
+            // max(grid, DEM) floated the road collider many metres above the
+            // visible ground -> ROADGAP >5 m spikes).
+            if (cap > 1e5f) return gridY;
             return Mathf.Clamp(gridY, bilinY, bilinY + cap);
         }
 
@@ -2850,15 +2857,41 @@ namespace KareraSpec
             // carriageway. Subdivide drape triangles only inside the road
             // corridor and tuck vertices near the road under the terrain
             // (hidden by the road shoulder apron), so roads always stay clean.
-            bool hasRoads = roadTop != null && roadTop.Count >= 9;
+            // Road-top triangles are bucketed by centroid, so a road crossing a
+            // cell border has triangles stored in the neighbouring cell. Merge
+            // the 3x3 neighbour cells' roadTop so drape leaves on this side of
+            // a border are still tucked under spill-over carriageway.
+            List<float> rRoad = roadTop;
+            if (_fmCellData != null && roadTop != null)
+            {
+                int rci = Mathf.RoundToInt((x0 - FM_MIN_X) / FM_CELL);
+                int rcz = Mathf.RoundToInt((z0 - FM_MIN_Z) / FM_CELL);
+                if (rci >= 0 && rci < FM_COLS && rcz >= 0 && rcz < FM_ROWS
+                    && Mathf.Abs(FM_MIN_X + rci * FM_CELL - x0) < 1f && Mathf.Abs(FM_MIN_Z + rcz * FM_CELL - z0) < 1f)
+                {
+                    var merged = new List<float>(roadTop.Count * 5);
+                    merged.AddRange(roadTop);
+                    for (int dz = -1; dz <= 1; dz++)
+                    for (int di = -1; di <= 1; di++)
+                    {
+                        if (di == 0 && dz == 0) continue;
+                        int ni = rci + di, nz = rcz + dz;
+                        if (ni < 0 || ni >= FM_COLS || nz < 0 || nz >= FM_ROWS) continue;
+                        var nd = _fmCellData[nz * FM_COLS + ni];
+                        if (nd != null && nd.roadTop != null && nd.roadTop.Count >= 9) merged.AddRange(nd.roadTop);
+                    }
+                    rRoad = merged;
+                }
+            }
+            bool hasRoads = rRoad != null && rRoad.Count >= 9;
             float rMinX = float.MaxValue, rMaxX = float.MinValue, rMinZ = float.MaxValue, rMaxZ = float.MinValue;
             if (hasRoads)
             {
-                for (int ri = 0; ri + 8 < roadTop.Count; ri += 9)
+                for (int ri = 0; ri + 8 < rRoad.Count; ri += 9)
                 {
-                    float ax0 = roadTop[ri], az0 = roadTop[ri + 2];
-                    float bx0 = roadTop[ri + 3], bz0 = roadTop[ri + 5];
-                    float cx0 = roadTop[ri + 6], cz0 = roadTop[ri + 8];
+                    float ax0 = rRoad[ri], az0 = rRoad[ri + 2];
+                    float bx0 = rRoad[ri + 3], bz0 = rRoad[ri + 5];
+                    float cx0 = rRoad[ri + 6], cz0 = rRoad[ri + 8];
                     float tmnx = Mathf.Min(ax0, Mathf.Min(bx0, cx0)), tmxx = Mathf.Max(ax0, Mathf.Max(bx0, cx0));
                     float tmnz = Mathf.Min(az0, Mathf.Min(bz0, cz0)), tmxz = Mathf.Max(az0, Mathf.Max(bz0, cz0));
                     if (tmnx < rMinX) rMinX = tmnx; if (tmxx > rMaxX) rMaxX = tmxx;
@@ -2869,11 +2902,11 @@ namespace KareraSpec
             {
                 const float pad = 1.15f;
                 if (maxx + pad < rMinX || minx - pad > rMaxX || maxz + pad < rMinZ || minz - pad > rMaxZ) return false;
-                for (int ri = 0; ri + 8 < roadTop.Count; ri += 9)
+                for (int ri = 0; ri + 8 < rRoad.Count; ri += 9)
                 {
-                    float ax0 = roadTop[ri], az0 = roadTop[ri + 2];
-                    float bx0 = roadTop[ri + 3], bz0 = roadTop[ri + 5];
-                    float cx0 = roadTop[ri + 6], cz0 = roadTop[ri + 8];
+                    float ax0 = rRoad[ri], az0 = rRoad[ri + 2];
+                    float bx0 = rRoad[ri + 3], bz0 = rRoad[ri + 5];
+                    float cx0 = rRoad[ri + 6], cz0 = rRoad[ri + 8];
                     float tmnx = Mathf.Min(ax0, Mathf.Min(bx0, cx0)) - pad, tmxx = Mathf.Max(ax0, Mathf.Max(bx0, cx0)) + pad;
                     if (maxx < tmnx || minx > tmxx) continue;
                     float tmnz = Mathf.Min(az0, Mathf.Min(bz0, cz0)) - pad, tmxz = Mathf.Max(az0, Mathf.Max(bz0, cz0)) + pad;
@@ -2885,7 +2918,7 @@ namespace KareraSpec
             // edges count as overlap) used to tuck drape leaves under roads.
             // A coarse 32 m bucket grid keeps leaf-vs-road tests local.
             const float rInflate = 0.15f;
-            int rTriN = hasRoads ? roadTop.Count / 9 : 0;
+            int rTriN = hasRoads ? rRoad.Count / 9 : 0;
             var rP = rTriN > 0 ? new float[rTriN * 9] : null;
             var rMaxY = rTriN > 0 ? new float[rTriN] : null;
             var rBB = rTriN > 0 ? new float[rTriN * 4] : null;
@@ -2898,12 +2931,13 @@ namespace KareraSpec
                 for (int k = 0; k < rTriN; k++)
                 {
                     int ri = k * 9;
-                    float ax0 = roadTop[ri], ay0 = roadTop[ri + 1], az0 = roadTop[ri + 2];
-                    float bx0 = roadTop[ri + 3], by0 = roadTop[ri + 4], bz0 = roadTop[ri + 5];
-                    float cx0 = roadTop[ri + 6], cy0 = roadTop[ri + 7], cz0 = roadTop[ri + 8];
-                    float ryA = FmRoadLiftY(new Vector3(ax0, ay0, az0), gh, n, invX, invZ, x0, z0, spanX, spanZ);
-                    float ryB = FmRoadLiftY(new Vector3(bx0, by0, bz0), gh, n, invX, invZ, x0, z0, spanX, spanZ);
-                    float ryC = FmRoadLiftY(new Vector3(cx0, cy0, cz0), gh, n, invX, invZ, x0, z0, spanX, spanZ);
+                    float ax0 = rRoad[ri], ay0 = rRoad[ri + 1], az0 = rRoad[ri + 2];
+                    float bx0 = rRoad[ri + 3], by0 = rRoad[ri + 4], bz0 = rRoad[ri + 5];
+                    float cx0 = rRoad[ri + 6], cy0 = rRoad[ri + 7], cz0 = rRoad[ri + 8];
+                    // Tuck against the converter road-top elevation (same at every
+                    // LOD), not the LOD-lifted height: a coarse-LOD lifted road
+                    // could hide a water leaf above the fine-LOD road, spilling it
+                    // over the carriageway at cell borders.
                     float gx = (ax0 + bx0 + cx0) / 3f, gz = (az0 + bz0 + cz0) / 3f;
                     float iax, iaz, ibx, ibz, icx, icz;
                     float dax = ax0 - gx, daz = az0 - gz, dal = Mathf.Sqrt(dax * dax + daz * daz);
@@ -2913,10 +2947,10 @@ namespace KareraSpec
                     float dcx = cx0 - gx, dcz = cz0 - gz, dcl = Mathf.Sqrt(dcx * dcx + dcz * dcz);
                     if (dcl > 1e-4f) { icx = cx0 + dcx / dcl * rInflate; icz = cz0 + dcz / dcl * rInflate; } else { icx = cx0; icz = cz0; }
                     int o = k * 9;
-                    rP[o] = iax; rP[o + 1] = ryA; rP[o + 2] = iaz;
-                    rP[o + 3] = ibx; rP[o + 4] = ryB; rP[o + 5] = ibz;
-                    rP[o + 6] = icx; rP[o + 7] = ryC; rP[o + 8] = icz;
-                    rMaxY[k] = Mathf.Max(ryA, Mathf.Max(ryB, ryC));
+                    rP[o] = iax; rP[o + 1] = 0f; rP[o + 2] = iaz;
+                    rP[o + 3] = ibx; rP[o + 4] = 0f; rP[o + 5] = ibz;
+                    rP[o + 6] = icx; rP[o + 7] = 0f; rP[o + 8] = icz;
+                    rMaxY[k] = Mathf.Max(ay0, Mathf.Max(by0, cy0));
                     int bo = k * 4;
                     float tmnx = Mathf.Min(iax, Mathf.Min(ibx, icx)), tmxx = Mathf.Max(iax, Mathf.Max(ibx, icx));
                     float tmnz = Mathf.Min(iaz, Mathf.Min(ibz, icz)), tmxz = Mathf.Max(iaz, Mathf.Max(ibz, icz));
@@ -3452,8 +3486,7 @@ namespace KareraSpec
                         Vector3 p1 = f.Position + right * l1 + fwd * s0;
                         Vector3 p2 = f.Position + right * l1 + fwd * s1;
                         Vector3 p3 = f.Position + right * l0 + fwd * s1;
-                        // On the lifted road surface, like the dashes (see
-                        // BuildFullMapRoadLines), not the bare profile Y.
+                        // On the lifted road surface, not the bare profile Y.
                         p0.y = FullMapLiftedY(p0.x, p0.z, f.Position.y) + 0.20f;
                         p1.y = FullMapLiftedY(p1.x, p1.z, f.Position.y) + 0.20f;
                         p2.y = FullMapLiftedY(p2.x, p2.z, f.Position.y) + 0.20f;
@@ -3479,61 +3512,6 @@ namespace KareraSpec
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateBounds();
             var go = new GameObject("FullMapStartFinish");
-            go.transform.SetParent(Root.transform, false);
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = _fmWorldMat;
-            mr.shadowCastingMode = ShadowCastingMode.Off;
-            mr.receiveShadows = true;
-            mr.lightProbeUsage = LightProbeUsage.Off;
-            mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
-        }
-
-        // Dashed centre line along the full road-trip spine: gives the 47 km
-        // real-road route readable lane structure at driving speed.
-        void BuildFullMapRoadLines()
-        {
-            if (Profile == null || Root == null || _fmWorldMat == null) return;
-            if (_fmRoadLinesMesh != null) DestroyFmObj(_fmRoadLinesMesh, false);
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var cols = new List<Color32>();
-            var tris = new List<int>();
-            Color32 lineCol = FmCol(0.42f, 0.42f, 0.35f);
-            float len = Profile.Length;
-            if (len < 20f) return;
-            const float dash = 4.0f, period = 10.0f, halfW = 0.08f;
-            for (float s = 8f; s + dash < len - 2f; s += period)
-            {
-                var f0 = Profile.FrameAt(s);
-                var f1 = Profile.FrameAt(s + dash);
-                Vector3 right = f0.Right;
-                Vector3 up = Vector3.up;
-                Vector3 p0 = f0.Position - right * halfW;
-                Vector3 p1 = f0.Position + right * halfW;
-                Vector3 p2 = f1.Position + right * halfW;
-                Vector3 p3 = f1.Position - right * halfW;
-                // Sit on the LIFTED road surface (the bare profile Y can be
-                // buried where the mesh lift fires): per-corner bilinear lift.
-                p0.y = FullMapLiftedY(p0.x, p0.z, f0.Position.y) + 0.19f;
-                p1.y = FullMapLiftedY(p1.x, p1.z, f0.Position.y) + 0.19f;
-                p2.y = FullMapLiftedY(p2.x, p2.z, f1.Position.y) + 0.19f;
-                p3.y = FullMapLiftedY(p3.x, p3.z, f1.Position.y) + 0.19f;
-                int b = verts.Count;
-                verts.Add(p0); verts.Add(p1); verts.Add(p2); verts.Add(p3);
-                for (int k = 0; k < 4; k++) { norms.Add(up); cols.Add(lineCol); }
-                tris.Add(b); tris.Add(b + 2); tris.Add(b + 1);
-                tris.Add(b); tris.Add(b + 3); tris.Add(b + 2);
-            }
-            if (verts.Count == 0) return;
-            var mesh = new Mesh { name = "FullMapRoadLines" };
-            _fmRoadLinesMesh = mesh;
-            mesh.SetVertices(verts);
-            mesh.SetNormals(norms);
-            mesh.SetColors(cols);
-            mesh.SetTriangles(tris, 0);
-            mesh.RecalculateBounds();
-            var go = new GameObject("FullMapRoadLines");
             go.transform.SetParent(Root.transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();

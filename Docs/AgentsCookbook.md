@@ -190,39 +190,60 @@ placement philosophy, then anchor every object to its real-world location:
   - `TwoLaneBike` (2): solid yellow centre + solid white edge lines
   - `FourLane` (3): solid yellow centre + dashed white dividers at lf 0.25/0.75
     + solid white edge lines
-- **Converter-baked ribbon attributes (KRS1 sidecar)**:
-  `Tools/convert_fullmap.js` writes `Resources/Data/fullmap_roadskin.bytes`
-  (magic `KRS1`, ver 1, 24 tiles; per tile int32 triCount; per tri 1 kind byte
-  + 3 corners × {uint8 lf*255, uint8 width/8*255, float32 lon}; 19 B/tri,
-  tri order identical to `fullmap.bytes` road layers). Stations come from the
-  original ribbon component (drawn edge A = lf 0, edge B = lf 1, orientation
-  fixed along the ribbon; `lon` = cumulative centreline arc length; `width` =
-  drawn station width; bridge quads inherit comp A attributes and match comp B
-  by distance). `fullmap.bytes` itself stays byte-identical. `TrackBuilder`
-  loads it in `LoadFmRoadSkin`; `SmoothFmRoadMesh` Loop 1→4 interpolates
-  width alongside lf/lon; `BucketLayerTriangles` copies them into
-  `FmCellData.roadSkin*` parallel to `roadTop`. If the sidecar is missing or
-  the tri count mismatches, `BuildFmRoadSkinSource` generates a geometric
-  fallback.
+- **Converter-baked ribbon attributes (KRS1 sidecar) + spline-densified road
+  geometry**: `Tools/convert_fullmap.js` writes
+  `Resources/Data/fullmap_roadskin.bytes` (magic `KRS1`, ver 1, 24 tiles; per
+  tile int32 triCount; per tri 1 kind byte + 3 corners × {uint8 lf*255, uint8
+  width/8*255, float32 lon}; 19 B/tri, tri order identical to `fullmap.bytes`
+  road layers, 193,430 tris). Stations come from the original ribbon component
+  (drawn edge A = lf 0, edge B = lf 1, orientation fixed along the ribbon;
+  `lon` = cumulative centreline arc length; `width` = drawn station width;
+  bridge quads inherit comp A attributes and match comp B by distance). The
+  original TerraPrinter stations are sparse (median chord 16–35 m), so step 6
+  rebuilds every parsed ribbon from a centripetal Catmull-Rom curve through
+  the elevation-solved stations, adaptively splitting bends (`sag > 0.10 m`
+  or `bend > 7°`; sub-quads sized by sag/angle/chord, max 10 pieces) and
+  offsetting intermediate cross-sections along the smooth tangent; straight
+  chords stay 1 quad. Original stations stay exact (widths, seams, junctions,
+  bridges). Skipped tiny comps keep their original triangles (needle slivers
+  with an edge < 0.06 m dropped). The terrain stages (conform, carved/floating
+  road, road lift) run only on station-control verts (`roadCtrl`); dense
+  intermediates follow the lifted control heights (`_roadDenseMap`).
+  `TrackBuilder` loads the sidecar in `LoadFmRoadSkin`; `SmoothFmRoadMesh`
+  Loop 1→4 interpolates width alongside lf/lon; `BucketLayerTriangles` copies
+  them into `FmCellData.roadSkin*` parallel to `roadTop`. If the sidecar is
+  missing or the tri count mismatches, `BuildFmRoadSkinSource` generates a
+  geometric fallback. `fullmap_roadskin.bytes` was regenerated with
+  `fullmap.bytes`; `node Tools/verify_fullmap_road_classes.js` PASS (0 invalid
+  widths) and `node Tools/verify_fullmap_osm.js` keeps public median 0.00 m,
+  p99 0.71 m, 99.8% ≤5 m.
 - **Shader line drawing**: `FmEmitCityKitRoads` writes UV = (lf, lon metres)
   and vertex colour r = width/8, g = kind*64+32, b = 255. `Karera/RoadSkin`
-  samples `cement_road` in world XZ (`_TileM` = 9 m, repeat) and paints lines
-  in metres from the encoded width using `smoothstep` + `fwidth` anti-aliasing
-  (solid ~0.09 m edges inset 0.16 m, dashed 2.6 m / 3.4 m period). Skin
-  vertices ride on `FmRoadLiftY` + a **constant 0.045 m** above the drawn road
-  (constant is essential: a former per-triangle 0–10.5 mm hash offset opened
-  camera-facing slivers at shared triangle edges on low-angle views, showing
-  the dark cell road layer as seams along the carriageway centre). `FmRefY`
-  always samples the owning cell's conformed grid (`FmOwnGridY`) so road/skin/
-  shoulder vertices shared across a cell border evaluate the same reference
-  height on both sides (no cell-boundary step). Collision, `roadTop`, route
-  spine dashes and checkered start strips are untouched; all 24 quadrants get
-  the skin. Drape layers (water/parks/trails) are subdivided to ≤1.4 m edges
-  near roads; each leaf triangle that overlaps a lifted road-top triangle and
-  would sit at/above it is tucked whole to `min(gridY-0.40, roadTopY-0.30)`
-  (a 32 m bucket grid keeps the 2D triangle-overlap tests local), so
-  overlapping river/trail/water polygons never cover a road while bridges well
-  above the drape stay untouched.
+  samples `cement_road` in world XZ (`_TileM` = 9 m, repeat) and paints thin
+  lines in metres from the encoded width using `smoothstep` + `fwidth`
+  anti-aliasing (edges half-width 0.024 m inset 0.12 m, yellow centre 0.028,
+  dashed white centre 0.024, four-lane dividers 0.022; dash 2.6 m / 3.4 m
+  period). Skin vertices ride on `FmRoadLiftY` + a **constant 0.045 m** above
+  the drawn road (constant is essential: a former per-triangle 0–10.5 mm hash
+  offset opened camera-facing slivers at shared triangle edges on low-angle
+  views, showing the dark cell road layer as seams along the carriageway
+  centre). `FmRefY` always samples the owning cell's conformed grid
+  (`FmOwnGridY`) so road/skin/shoulder vertices shared across a cell border
+  evaluate the same reference height on both sides (no cell-boundary step);
+  at LOD0 it returns the bench-conformed grid directly (no raw-DEM floor that
+  floated roads above the drawn terrain; LOD1+ keeps the lift cap clamp).
+  Collision, `roadTop` and checkered start strips are untouched; all 24
+  quadrants get the skin. The old cream floating route-spine dashes
+  (`FullMapRoadLines` mesh) are removed — the shader draws every lane marking.
+  Drape layers (water/parks/trails) are subdivided to ≤1.4 m edges near roads;
+  road-top triangles from the cell and its 3×3 neighbour cells are merged, and
+  each leaf triangle overlapping one that would sit above the converter road
+  elevation (`rawRoadY`, LOD-independent) is tucked whole to
+  `min(gridY-0.40, rawRoadY-0.30)` (32 m bucket grid keeps the 2D tests
+  local), so river/lake/trail polygons never cover a road at any LOD while
+  bridges well above the drape stay untouched. Bench-conform sample thinning
+  uses 4 m buckets (was 10 m) so steep curves and overpasses keep both arms'
+  samples.
 - **Plazas**: a deterministic 2×2 cluster of kit slabs is placed in LOD0 cells
   across all quadrants, weighted by `houses` + town/farmland themes, terrain-
   conformed and rejected unless clear of roads/water/trails/buildings.

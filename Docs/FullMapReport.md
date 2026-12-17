@@ -373,36 +373,53 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   ~2 px wide in the 1024² atlas, stretched at 0.36x road width, wobbly from
   per-triangle lateral flips) are retired. `Tools/convert_fullmap.js` now bakes
   ribbon attributes into `Resources/Data/fullmap_roadskin.bytes` (KRS1, 19
-  B/tri, 83,420 tris): road kind (0 Lane1 plain, 1 TwoLane white edges +
+  B/tri, 193,430 tris): road kind (0 Lane1 plain, 1 TwoLane white edges +
   dashed centre, 2 TwoLaneBike yellow centre + white edges, 3 FourLane yellow
   centre + dashed lane dividers + white edges), lateral `lf` 0..1 across the
   drawn carriageway, drawn width in metres, and cumulative centreline arc
   length `lon` — from the original converter ribbon stations, so coordinates
   stay continuous along every road (no mirror flips on the quad diagonal).
+  Road geometry is **spline-densified**: the old TerraPrinter station chords
+  (median 16–35 m) rendered bends as angular polylines, so step 6 rebuilds
+  each parsed ribbon from a centripetal Catmull-Rom curve through the
+  elevation-solved stations, adaptively splitting curved spans into short
+  cross-sections (sag > 0.10 m or bend > 7°; 34,027 of 41,563 spans split,
+  96,438 out-segments) while keeping every original station exact (widths,
+  seams, junction heights, bridges). Curves now read smooth and follow the
+  OSM/Google-Maps alignment (public OSM nodes: median 0.00 m, p95 0.00,
+  p99 0.71 m, 99.8% within 5 m of the road surface).
   `TrackBuilder` loads the sidecar (`LoadFmRoadSkin`), Loop subdivision
   interpolates `FmMesh.skinLf/skinLon/skinWidth`, and `FmEmitCityKitRoads`
   writes UV=(lf, lon) and vertex colour (width/8, kind) instead of atlas UVs.
   The shader samples `cement_road` in world XZ (seamless concrete/asphalt
-  grain) and draws anti-aliased `fwidth` lane lines in road space (solid edges
-  ~0.09 m wide, dashed 2.6 m / 3.4 m period, lines placed by real metres from
-  the encoded width). A geometric fallback in `BuildFmRoadSkinSource` still
-  works if the sidecar is missing or out of sync. Each runtime road triangle
-  is lifted/subdivided with the same rules as `AddFmOverlay`/`EmitRoad` and
-  sits a constant +0.045 m above the drawn road so cell road never pokes
-  through and the checkered start strips (+0.20 m) and route dashes (+0.19 m)
-  remain on top. The lift must be constant (a former per-triangle 0–10.5 mm
-  hash offset opened camera-facing slivers along shared triangle edges, which
-  read as dark seams down the yellow centre line); `FmRefY` also always uses
-  the owning cell's conformed grid so shared cell-border vertices get the same
-  lift on both sides. The skin rides in the existing `FmTex_*` merged mesh (one
-  extra submesh / draw call on road cells); no new GameObjects or colliders.
-  Drape layers (water/parks/trails) are subdivided to ≤1.4 m edges near roads
-  and each leaf triangle overlapping a lifted road-top triangle that would sit
-  at/above it is tucked whole under the grid/road (`min(gridY-0.40,
-  roadTopY-0.30)`, 32 m bucket-grid accelerated), so river/lake/trail planes
-  no longer paint over roads at teleport points (E2 trail, D1 lakeside road)
-  while bridges high above the drape stay untouched. The road shader is
-  listed in `ProjectSettings/GraphicsSettings.asset` `m_AlwaysIncludedShaders`.
+  grain) and draws thin anti-aliased `fwidth` lane lines in road space
+  (edges half-width 0.024 m inset 0.12 m, yellow centre 0.028, dashed white
+  centre 0.024, dividers 0.022; dashed 2.6 m / 3.4 m period, lines placed by
+  real metres from the encoded width). A geometric fallback in
+  `BuildFmRoadSkinSource` still works if the sidecar is missing or out of
+  sync. The old full-map route-spine cream dash mesh (`BuildFullMapRoadLines`)
+  is removed: its dashes sat on the 47 km route profile rather than the road
+  surface, showing as floating white/cream broken lines; the shader now owns
+  every lane marking. Each runtime road triangle is lifted/subdivided with the
+  same rules as `AddFmOverlay`/`EmitRoad` and sits a constant +0.045 m above
+  the drawn road so cell road never pokes through and the checkered start
+  strips (+0.20 m) remain on top. The lift must be constant (a former
+  per-triangle 0–10.5 mm hash offset opened camera-facing slivers along shared
+  triangle edges, which read as dark seams down the yellow centre line);
+  `FmRefY` always uses the owning cell's conformed grid so shared cell-border
+  vertices get the same lift on both sides, and at LOD0 returns the conformed
+  grid directly (no raw-DEM floor lifting roads above the drawn terrain;
+  VerifyAll route gap min -0.28 m, roadAboveTerrain p95 0.20 m). The skin
+  rides in the existing `FmTex_*` merged mesh (one extra submesh / draw call on
+  road cells); no new GameObjects or colliders. Drape layers
+  (water/parks/trails) are subdivided to ≤1.4 m edges near roads; road-top
+  triangles from the cell + 3×3 neighbour cells are merged and each leaf
+  overlapping one that sits above the converter road-top elevation is tucked
+  whole to `min(gridY-0.40, rawRoadY-0.30)` (32 m bucket-grid accelerated), so
+  river/lake/trail planes no longer paint over roads at teleport points (E2
+  trail, D1 lakeside road) at any LOD while bridges high above the drape stay
+  untouched. The road shader is listed in
+  `ProjectSettings/GraphicsSettings.asset` `m_AlwaysIncludedShaders`.
 - `FullMapDressing` also places a deterministic 2x2 cluster (11.4 m square) of
   textured kit pavement slabs in LOD0 cells across all quadrants, weighted by
   `houses` + town/farmland themes; every vertex is conformed to the terrain
@@ -410,8 +427,9 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
   corners clear roads (>=4.8-8.5 m), water, trails and buildings.
 - Coverage / audit: `RoadGroundAudit.RunTiles` logs
   `TILEAUDIT CITYKIT cells=386 quadrants=24/24 | roadCells=1132
-  roadQuadrants=24/24 roadOverlayTris=548,681 (kit road skin, all roads)`
-  in the final 24/24 PASS run.
+  roadQuadrants=24/24 roadOverlayTris=851,057 (kit road skin, all roads)`
+  in the final 24/24 PASS run (spline-densified road geometry: 193,430 base
+  road tris vs 83,420; `verify_fullmap_road_classes.js` PASS).
 
 ## Hills per tile, real-DEM contrast, player scale 1:1 (2026-12-16)
 
