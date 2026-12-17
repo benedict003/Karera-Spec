@@ -54,6 +54,10 @@ namespace KareraSpec
             }
             else
             {
+                // Only reached if Karera/Foliage is missing from the build
+                // (must stay listed in ProjectSettings/GraphicsSettings.asset
+                // m_AlwaysIncludedShaders: OakFactory loads it via Shader.Find).
+                Debug.LogWarning("OakFactory: Karera/Foliage shader not found in this build; leaf cards fall back to URP Lit alpha clip");
                 m = MatUtil.Create(Color.white, 0f, 0.45f);
                 m.name = name;
                 m.EnableKeyword("_ALPHATEST_ON");

@@ -137,7 +137,10 @@ Unity batchmode (Windows):
   carriageway at any LOD (bridges above the drape stay clear). The
   road shader GUID is listed in `GraphicsSettings.asset`
   `m_AlwaysIncludedShaders` (keep that line when reverting Unity's
-  project-settings churn). Cookbook notes: `Docs/AgentsCookbook.md`.
+  project-settings churn), together with `Karera/Foliage` (GUID
+  `0df2a0f3d7a3d8e4a84f362fa58712d0`, loaded only by `Shader.Find` from
+  `OakFactory`; without it the player build renders oak leaf cards as opaque
+  black quads). Cookbook notes: `Docs/AgentsCookbook.md`.
 - Oak trees (Blender oak pack, all 24 quadrants): assets generated from the
   attached `Oak+trees+ZIP.zip` / `oak+tree+files+1.blend` using the live
   Blender session: `Models/TreesPack/oak_tree_0..2.fbx` (thick/round/thin oak,

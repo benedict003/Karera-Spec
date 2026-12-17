@@ -368,7 +368,14 @@ placement philosophy, then anchor every object to its real-world location:
   upward sky ambient evaluated per-vertex/wrap sun, no shadow-map sampling
   or instancing variants, no shadow-caster pass) across every cell;
   `FmTexAddOak` merges them into `FmTex_*` (up to 2 extra submeshes per
-  cell, no per-tree GameObjects/colliders).
+  cell, no per-tree GameObjects/colliders). **Build requirement:** the
+  `Karera/Foliage` shader is loaded only through `Shader.Find` (no material
+  asset references it), so its GUID `0df2a0f3d7a3d8e4a84f362fa58712d0` MUST
+  stay in `ProjectSettings/GraphicsSettings.asset` `m_AlwaysIncludedShaders`
+  (alongside `Karera/Lite`, `Karera/SkyClouds` and `Karera/RoadSkin`). If it
+  is missing from the player build, `Shader.Find` returns null, OakFactory
+  falls back to URP Lit, and oak leaf cards render as opaque black/grey quads
+  with pale texture blobs instead of cut-out green leaves.
 - Density: `fullmap_tiles.json` `oaks` knob per tile (0.8–1.1
   highland/ridge, 1.5 forest, 0.95–1.3 valley/farmland, 0.45–0.65 town;
   forest-bearing tiles are bumped to match their OSM forest area). Per cell:
