@@ -173,16 +173,17 @@ namespace KareraSpec.Editor
 
                 // 18 deg nose-down grade (forward.y = -sin18 while heading +z).
                 targetGo.transform.rotation = Quaternion.Euler(18f, 0f, 0f);
+                Vector3 expSlope = Quaternion.AngleAxis(18f, Vector3.right) * cam.offset;
                 InvokeStep(cam, 1f / 60f);
                 float after1Y = camGo.transform.position.y - targetGo.transform.position.y;
-                bool eased = after1Y > flatY + 0.01f && after1Y < 1.60f;
+                bool eased = after1Y > flatY + 0.01f && after1Y < expSlope.y - 0.02f;
 
                 for (int i = 0; i < 240; i++) InvokeStep(cam, 1f / 60f);
                 Vector3 rel = camGo.transform.position - targetGo.transform.position;
                 Vector3 exp = Quaternion.AngleAxis(18f, Vector3.right) * cam.offset;
                 float err = Vector3.Distance(rel, exp);
                 bool lifted = rel.y > cam.offset.y + 0.5f;
-                Vector3 look = targetGo.transform.position + Vector3.up * 0.25f;
+                Vector3 look = targetGo.transform.position + Vector3.up * ChaseCamera.LookHeight;
                 Vector3 camFwd = camGo.transform.forward;
                 float lookErr = Vector3.Distance(camGo.transform.position + camFwd * Vector3.Dot(look - camGo.transform.position, camFwd), look);
                 bool ok = eased && err < 0.03f && lifted && lookErr < 0.02f && camFwd.y < -0.3f;
@@ -230,13 +231,14 @@ namespace KareraSpec.Editor
         {
             var o = cam.offset;
             float horizontal = Mathf.Sqrt(o.x * o.x + o.z * o.z);
-            // Bounds track the CLOSE small-world chase framing: the 0.375x
-            // car is ~0.45 m tall / ~1.6 m long, so the rig sits ~2.25 m back
-            // and ~0.7 m up (earlier 4.8-6.6 m rigs still read "too far").
-            // Upper bounds kept as sanity limits; hFOV stays wide.
+            // Bounds track the chase framing for the 0.85x car (15% smaller
+            // than factory size): the rig sits closer behind the car and above
+            // its roof - 3.85 m back and 1.80 m up (chase camera around
+            // (0, 1.80, -3.85), look height 0.70 m, hFOV 100) so the road ahead
+            // shows over the car.
             bool ok = o.z < 0f
-                      && horizontal >= 1.6f && horizontal <= 4.0f
-                      && o.y >= 0.35f && o.y <= 1.6f
+                      && horizontal >= 3.0f && horizontal <= 6.5f
+                      && o.y >= 1.6f && o.y <= 2.8f
                       && cam.fovHorizontalDeg >= 90f && cam.fovHorizontalDeg <= 110f;
             Check(name, ok,
                 $"{source} offset=({N(o.x)},{N(o.y)},{N(o.z)}) horiz={N(horizontal)} fovH={N(cam.fovHorizontalDeg)}");

@@ -127,7 +127,7 @@ namespace KareraSpec
         void Update()
         {
             if (controller == null) controller = GetComponent<VehicleController>();
-            if (controller == null || controller.wheels == null || controller.wheels.Length < 4) return;
+            if (controller == null) return;
             if (!_built) { BuildMesh(); _built = true; }
             float dt = Time.deltaTime;
 
@@ -152,9 +152,9 @@ namespace KareraSpec
 
             for (int i = 0; i < 4; i++)
             {
-                var wc = controller.wheels[i];
-                if (wc == null) continue;
-                if (!wc.GetGroundHit(out var hit)) { _hasLast[i] = false; continue; }
+                if (!controller.WheelGrounded[i]) { _hasLast[i] = false; continue; }
+                Vector3 hitPoint = controller.WheelContactPoint[i];
+                Vector3 hitNormal = controller.WheelContactNormal[i];
 
                 float lat = Mathf.Abs(controller.WheelSidewaysSlip[i]);
                 float lon = Mathf.Abs(controller.WheelForwardSlip[i]);
@@ -166,16 +166,16 @@ namespace KareraSpec
 
                 if (!_hasLast[i])
                 {
-                    _lastPos[i] = hit.point;
-                    _lastNormal[i] = hit.normal;
+                    _lastPos[i] = hitPoint;
+                    _lastNormal[i] = hitNormal;
                     _hasLast[i] = true;
                 }
                 else if (effective <= 0.02f)
                 {
                     // Gripping (or no-mark surface): anchor follows the contact
                     // point so no mark ever stretches across a non-slip gap.
-                    _lastPos[i] = hit.point;
-                    _lastNormal[i] = hit.normal;
+                    _lastPos[i] = hitPoint;
+                    _lastNormal[i] = hitNormal;
                 }
                 else
                 {
@@ -183,14 +183,14 @@ namespace KareraSpec
                     // reached (slow slides accumulate instead of starving),
                     // then advances to the current contact (fast slides emit
                     // short sequential quads instead of one growing quad).
-                    float d = Vector3.Distance(hit.point, _lastPos[i]);
+                    float d = Vector3.Distance(hitPoint, _lastPos[i]);
                     if (d >= StepM)
                     {
                         var tint = (surf == SurfaceType.Dirt || surf == SurfaceType.Gravel)
                             ? new Color32(255, 214, 170, 255) : new Color32(255, 255, 255, 255);
-                        EmitQuad(_lastPos[i], _lastNormal[i], hit.point, hit.normal, effective * MaxAlpha, tint);
-                        _lastPos[i] = hit.point;
-                        _lastNormal[i] = hit.normal;
+                        EmitQuad(_lastPos[i], _lastNormal[i], hitPoint, hitNormal, effective * MaxAlpha, tint);
+                        _lastPos[i] = hitPoint;
+                        _lastNormal[i] = hitNormal;
                     }
                 }
             }

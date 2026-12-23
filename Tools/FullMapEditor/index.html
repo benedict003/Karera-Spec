@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Karera FullMap Editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">Karera FullMap Editor</div>
+  <div class="modes" id="modebar">
+    <button data-mode="pan" title="Pan / inspect (hold right mouse or Space to pan)">Pan (1)</button>
+    <button data-mode="height" title="Edit terrain height">Height (2)</button>
+    <button data-mode="object" title="Place / move / resize objects">Objects (3)</button>
+    <button data-mode="remove" title="Remove placed objects / roads / texture patches">Remove (4)</button>
+    <button data-mode="road" title="Draw road polylines">Roads (5)</button>
+    <button data-mode="texture" title="Place textured ground patches">Textures (6)</button>
+  </div>
+  <div class="actions">
+    <label class="chk"><input type="checkbox" id="gridChk" checked> Cells</label>
+    <button id="undoBtn" title="Ctrl+Z">Undo</button>
+    <button id="reloadBtn" title="Reload edits from disk">Reload</button>
+    <button id="saveBtn" class="primary" title="Ctrl+S">Save to game</button>
+  </div>
+</header>
+
+<main>
+  <aside id="left">
+    <div id="panelHeight" class="panel">
+      <h3>Height</h3>
+      <div class="seg" id="heightTools">
+        <button data-htool="raise">Raise</button>
+        <button data-htool="lower">Lower</button>
+        <button data-htool="smooth">Smooth</button>
+        <button data-htool="flatten">Flatten</button>
+      </div>
+      <label>Brush radius <span id="brushVal">60 m</span>
+        <input type="range" id="brushRange" min="10" max="400" step="5" value="60"></label>
+      <label>Strength <span id="strengthVal">2.0 m/s</span>
+        <input type="range" id="strengthRange" min="0.2" max="15" step="0.2" value="2"></label>
+      <p class="hint">Drag on the map. Flatten keeps the height under the click point. Undo restores one stroke.</p>
+    </div>
+
+    <div id="panelObject" class="panel" style="display:none">
+      <h3>Objects</h3>
+      <input type="text" id="modelSearch" placeholder="Search models...">
+      <label>Object texture
+        <select id="objectTex"><option value="">(default)</option></select></label>
+      <div id="modelList" class="list"></div>
+      <p class="hint">Pick a model, then click the map to place it. Click an object to select and drag it. Right panel: move / rotate / scale / delete.</p>
+    </div>
+
+    <div id="panelRoad" class="panel" style="display:none">
+      <h3>Roads</h3>
+      <label>Road width (m) <input type="number" id="roadWidth" value="6" min="1" max="30" step="0.5"></label>
+      <p class="hint">Click to add points. Double-click or Enter to finish. Right-click cancels the points. Esc cancels. Click a road to select it; drag its points; change width or delete in the right panel.</p>
+      <div class="btnrow"><button id="finishRoadBtn">Finish road</button><button id="cancelRoadBtn">Cancel road</button></div>
+    </div>
+
+    <div id="panelTexture" class="panel" style="display:none">
+      <h3>Texture patches</h3>
+      <label>Patch size <span id="texSizeVal">30 m</span>
+        <input type="range" id="texSizeRange" min="4" max="200" step="2" value="30"></label>
+      <div id="textureList" class="texgrid"></div>
+      <p class="hint">Pick a texture, then click the map to place a terrain-conforming ground patch. Select it to resize / rotate / delete.</p>
+    </div>
+
+    <div id="panelPan" class="panel">
+      <h3>Map</h3>
+      <p class="hint">Drag to pan. Wheel to zoom. Right mouse or Space+drag pans in any mode. Hover to read world X / Z and ground height.</p>
+      <div id="stats" class="stats"></div>
+      <button id="resetBtn" class="danger">Clear all edits</button>
+    </div>
+  </aside>
+
+  <section id="stage">
+    <canvas id="map"></canvas>
+    <div id="modeTip" class="tip"></div>
+  </section>
+
+  <aside id="right">
+    <div id="inspector"><p class="hint">Nothing selected.</p></div>
+  </aside>
+</main>
+
+<footer id="statusbar">
+  <span id="cursor">x 0  z 0  h 0 m</span>
+  <span id="viewinfo"></span>
+  <span id="status" class="status"></span>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

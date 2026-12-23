@@ -12,6 +12,10 @@ Shader "Karera/Lite"
         _Cull ("Cull", Float) = 2
         _WindStrength ("Wind Strength", Float) = 0
         _FillLight ("Fill Light", Float) = 0
+        // Grass only (default 0 = off). Grass lowers its tips from 58 % of
+        // this distance and dissolves by dithered fade across 58..100 %, so
+        // far grass costs fewer pixels AND never pops out as the camera moves.
+        _GrassFarDist ("Grass Far Dist", Float) = 0
     }
     SubShader
     {
@@ -38,10 +42,17 @@ Shader "Karera/Lite"
                 float4 _MainTex_ST;
                 float _WindStrength;
                 float _FillLight;
+                float _GrassFarDist;
             CBUFFER_END
 
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
+
+            // Global (set per frame by GameManager, not per material):
+            // car world position + push radius (w = 0 disables the push) and
+            // the car forward direction for the capsule test.
+            float4 _KareraGrassCar;
+            float4 _KareraGrassCarFwd;
 
             struct Attributes
             {
@@ -59,6 +70,8 @@ Shader "Karera/Lite"
                 float3 normalWS : TEXCOORD1;
                 float4 color : COLOR;
                 float4 shadowCoord : TEXCOORD2;
+                float3 worldPos : TEXCOORD3;
+                float farFade : TEXCOORD4;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -78,17 +91,52 @@ Shader "Karera/Lite"
                 // unrotated, so object-space offset equals world offset.
                 // ShadowCaster does not sway (grass casts no shadows).
                 float windW = v.color.a;
-                if (_WindStrength > 0.001f && windW > 0.001f)
+                float farFade = 0.0;
+                if (_WindStrength > 0.001f)
                 {
-                    float ph = _Time.y * 1.9f + positionInputs.positionWS.x * 0.33f + positionInputs.positionWS.z * 0.27f;
+                    float3 wpos = positionInputs.positionWS;
+                    float ph = _Time.y * 1.9f + wpos.x * 0.33f + wpos.z * 0.27f;
                     float sway = sin(ph) * _WindStrength * windW * windW;
-                    positionInputs.positionCS = TransformWorldToHClip(positionInputs.positionWS + float3(sway, sway * 0.35f, sway * 0.45f));
+                    wpos += float3(sway, sway * 0.35f, sway * 0.45f);
+
+                    // Grass collisions with the car: blades inside the car
+                    // capsule fold down and away from the car. windW is the
+                    // blade-height weight (0 root, 1 tip), so roots stay
+                    // planted and only the tips bend.
+                    if (_KareraGrassCar.w > 0.001f)
+                    {
+                        float2 p = wpos.xz - _KareraGrassCar.xz;
+                        float2 f = _KareraGrassCarFwd.xz;
+                        float t = clamp(dot(p, f), -1.5, 1.5);
+                        float2 q = p - f * t;
+                        float d = length(q);
+                        float fall = saturate(1.0 - d / _KareraGrassCar.w);
+                        fall = fall * fall * (3.0 - 2.0 * fall);
+                        float push = fall * windW;
+                        float2 dir = d > 0.001 ? q / d : float2(0.0, 0.0);
+                        wpos.xz += dir * (push * 0.85);
+                        wpos.y -= push * 0.60;
+                    }
+
+                    // Far grass: tips lower partway (not flat) from 58 % of
+                    // _GrassFarDist, then the fragment dither-fades out to 0.
+                    if (_GrassFarDist > 0.001f)
+                    {
+                        float cd = distance(wpos, GetCameraPositionWS());
+                        farFade = saturate((cd - _GrassFarDist * 0.58) / max(_GrassFarDist * 0.42, 1.0));
+                        wpos.y -= farFade * farFade * windW * 0.42;
+                    }
+
+                    positionInputs.positionWS = wpos;
+                    positionInputs.positionCS = TransformWorldToHClip(wpos);
                 }
 
                 o.positionCS = positionInputs.positionCS;
                 o.normalWS = normalInputs.normalWS;
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.color = v.color;
+                o.worldPos = positionInputs.positionWS;
+                o.farFade = farFade;
                 o.shadowCoord = ShadowCoordInterpolatorAvailable() ? GetShadowCoord(positionInputs, false) : float4(0, 0, 0, 0);
                 return o;
             }
@@ -98,10 +146,22 @@ Shader "Karera/Lite"
                 UNITY_SETUP_INSTANCE_ID(i);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
 
+                // Dithered far fade (interleaved gradient noise): grass
+                // dissolves smoothly instead of popping out.
+                if (_GrassFarDist > 0.001f)
+                {
+                    float ign = frac(52.9829189 * frac(dot(i.positionCS.xy, float2(0.06711056, 0.00583715))));
+                    if (i.farFade > ign) discard;
+                }
+
                 float3 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv).rgb * i.color.rgb;
                 float3 N = normalize(i.normalWS);
 
-                Light mainLight = GetMainLight(i.shadowCoord, true, false);
+                // Grass (wind > 0) skips the shadow-map fetch: double-sided
+                // cards make it the most expensive term per grass pixel.
+                Light mainLight;
+                if (_WindStrength > 0.001f) mainLight = GetMainLight();
+                else mainLight = GetMainLight(i.shadowCoord, true, false);
                 float diff = saturate(dot(N, mainLight.direction));
                 float3 ambient = SampleSH(N);
                 // Optional flat sky fill (default 0): lifts the shadowed side of

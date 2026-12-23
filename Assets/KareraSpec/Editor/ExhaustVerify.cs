@@ -45,7 +45,7 @@ namespace KareraSpec.Editor
         {
             foreach (var c in GameData.Cars)
             {
-                bool isFbx = c.id == "trueno" || c.id == "civic";
+                bool isFbx = c.id == "trueno" || c.id == "civic" || c.id == "impreza22b" || c.id == "wrxsti" || c.id == "gtr35" || c.id == "rx7fc" || c.id == "rx7" || c.id == "challenger" || c.id == "lancer";
                 if (procedural && !isFbx) return c;
                 if (!procedural && c.id == id) return c;
             }

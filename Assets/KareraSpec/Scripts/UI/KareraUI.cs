@@ -73,12 +73,29 @@ namespace KareraSpec
         readonly Button[] _upgradeButtons = new Button[3];
         readonly Text[] _upgradeLabels = new Text[3];
         Text _fdValue;
+        readonly Text[] _gearValues = new Text[6];
+        readonly GameObject[] _gearRows = new GameObject[6];
         readonly Button[] _trackButtons = new Button[6];
         readonly Text[] _trackLabels = new Text[6];
         Button _modeRaceButton, _modeFreeButton;
         RectTransform _rpmFill, _minimapRect;
         RectTransform _ae86Cluster, _ae86SpeedNeedle, _ae86TachNeedle;
         Text _ae86GearText, _ae86DigSpeed;
+        // HUD string caches: RefreshHud runs every frame, so a label is rebuilt
+        // only when its value actually changes (per-frame $"..." allocates
+        // garbage that later returns as GC hitches). Small integers come from a
+        // pre-built table (HudInt) so speed/gear changes allocate nothing.
+        static readonly string[] HudIntStr = BuildHudIntStr();
+        static string[] BuildHudIntStr()
+        {
+            var a = new string[400];
+            for (int i = 0; i < a.Length; i++) a[i] = i.ToString();
+            return a;
+        }
+        static string HudInt(int v) => v >= 0 && v < 400 ? HudIntStr[v] : v.ToString();
+        int _hudInfoPlace = -1, _hudInfoTotal = -1, _hudInfoRace = -1;
+        int _hudSpeedShown = -1, _ae86SpeedShown = -1;
+        int _hudGearShown = -2, _ae86GearShown = -2, _hudAssistsShown = -1;
         readonly Image[] _nitroFills = new Image[5];
         readonly GameObject[] _nitroSegs = new GameObject[5];
         static Sprite _segEmptySprite, _segFullSprite;
@@ -640,27 +657,41 @@ namespace KareraSpec
             for (int i = 0; i < 3; i++)
             {
                 string kind = kinds[i];
-                _upgradeButtons[i] = BtnAt(side, names[i], () => Manager?.BuyUpgrade(kind), TL, new Vector2(30, -(460 + i * 52)), new Vector2(640, 44), PanelMid, 18);
+                _upgradeButtons[i] = BtnAt(side, names[i], () => Manager?.BuyUpgrade(kind), TL, new Vector2(30, -(452 + i * 44)), new Vector2(640, 40), PanelMid, 18);
                 _upgradeLabels[i] = _upgradeButtons[i].GetComponentInChildren<Text>();
             }
 
-            // Final drive: editable per car (shorter gearing = more torque,
-            // lower top speed). Persisted with the rest of the tuning.
-            TxtAt(side, "FINAL DRIVE", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -620), new Vector2(170, 24), true);
-            BtnAt(side, "◀", () => Manager?.AdjustFinalDrive(-1), TL, new Vector2(212, -610), new Vector2(44, 44), PanelMid, 20);
-            _fdValue = TxtAt(side, "", 18, TextAnchor.MiddleCenter, Txt, TL, new Vector2(262, -620), new Vector2(180, 24), true);
-            BtnAt(side, "▶", () => Manager?.AdjustFinalDrive(1), TL, new Vector2(448, -610), new Vector2(44, 44), PanelMid, 20);
+            // Gearing (Forza-style): final drive plus each gear ratio on its
+            // own. Persisted with the rest of the tuning.
+            TxtAt(side, "GEARING · FINAL DRIVE & GEARS", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -588), new Vector2(400, 24), true);
+            BtnAt(side, "RESET", () => Manager?.ResetGearing(), TL, new Vector2(570, -582), new Vector2(100, 32), PanelMid, 14);
+            TxtAt(side, "FINAL DRIVE", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -622), new Vector2(170, 24), true);
+            BtnAt(side, "◀", () => Manager?.AdjustFinalDrive(-1), TL, new Vector2(212, -612), new Vector2(44, 40), PanelMid, 20);
+            _fdValue = TxtAt(side, "", 18, TextAnchor.MiddleCenter, Txt, TL, new Vector2(262, -622), new Vector2(180, 24), true);
+            BtnAt(side, "▶", () => Manager?.AdjustFinalDrive(1), TL, new Vector2(448, -612), new Vector2(44, 40), PanelMid, 20);
+            for (int i = 0; i < 6; i++)
+            {
+                int gear = i;
+                float gx = 30f + (i % 2) * 310f;
+                float gy = -666f - (i / 2) * 34f;
+                var row = At(side, $"GearRow{i}", TL, TL, new Vector2(gx, gy), new Vector2(300, 30));
+                _gearRows[i] = row.gameObject;
+                TxtAt(row, $"G{gear + 1}", 15, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(0, 0), new Vector2(34, 30), true);
+                BtnAt(row, "◀", () => Manager?.AdjustGear(gear, -1), TL, new Vector2(36, 0), new Vector2(36, 30), PanelMid, 16);
+                _gearValues[i] = TxtAt(row, "", 16, TextAnchor.MiddleCenter, Txt, TL, new Vector2(76, 0), new Vector2(120, 30), true);
+                BtnAt(row, "▶", () => Manager?.AdjustGear(gear, 1), TL, new Vector2(200, 0), new Vector2(36, 30), PanelMid, 16);
+            }
 
-            TxtAt(side, "PAINT", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -676), new Vector2(200, 24), true);
+            TxtAt(side, "PAINT", 16, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(30, -776), new Vector2(200, 24), true);
             for (int i = 0; i < Paints.Length; i++)
             {
                 string hex = Paints[i].hex;
                 int col = i % 5, row = i / 5;
-                float x0 = 30f + col * 132f, y0 = 708f + row * 56f;
+                float x0 = 30f + col * 132f, y0 = 804f + row * 54f;
                 var colr = hex == "" ? PanelMid : GameData.Hex(hex, Color.white);
-                BtnAt(side, Paints[i].label, () => Manager?.SetGaragePaint(hex), TL, new Vector2(x0, -y0), new Vector2(124, 48), colr, 16);
+                BtnAt(side, Paints[i].label, () => Manager?.SetGaragePaint(hex), TL, new Vector2(x0, -y0), new Vector2(124, 46), colr, 16);
             }
-            BtnAt(side, "◀ BACK TO MENU", () => Manager?.GoMenu(), TL, new Vector2(30, -838), new Vector2(320, 48), PanelMid, 20);
+            BtnAt(side, "◀ BACK TO MENU", () => Manager?.GoMenu(), TL, new Vector2(30, -918), new Vector2(320, 46), PanelMid, 20);
             return root;
         }
 
@@ -1049,7 +1080,20 @@ namespace KareraSpec
             if (_fdValue != null)
             {
                 float stockFd = VehiclePowertrain.StockFinalDrive(def);
-                _fdValue.text = $"{stockFd * tuning.FinalDriveMult:0.00}  (x{tuning.FinalDriveMult:0.00})";
+                _fdValue.text = $"{stockFd * tuning.FinalDriveMult:0.00}";
+                _fdValue.color = Mathf.Abs(tuning.FinalDriveMult - 1f) > 0.001f ? Accent : Txt;
+            }
+            int gearCount = def.gearRatios != null ? def.gearRatios.Length : 0;
+            for (int i = 0; i < 6; i++)
+            {
+                bool show = i < gearCount;
+                if (_gearRows[i] != null && _gearRows[i].activeSelf != show) _gearRows[i].SetActive(show);
+                if (show && _gearValues[i] != null)
+                {
+                    float mult = tuning.GearMult(i);
+                    _gearValues[i].text = $"{def.gearRatios[i] * mult:0.00}";
+                    _gearValues[i].color = Mathf.Abs(mult - 1f) > 0.001f ? Accent : Txt;
+                }
             }
         }
 
@@ -1629,7 +1673,7 @@ namespace KareraSpec
             Legend(1, FullMapMapStyle.RoadTwoLaneBike, "2-LANE + BIKE LANE", "secondary · tertiary");
             Legend(2, FullMapMapStyle.RoadTwoLane, "2-LANE ROAD", "residential · local");
             Legend(3, FullMapMapStyle.RoadLane1, "1-LANE ROAD", "service · access");
-            Legend(4, FullMapMapStyle.Route, "ROUTE", "47.2 km road trip");
+            Legend(4, FullMapMapStyle.Route, "ROUTE", "pink line · 47.2 km road trip");
             TxtAt(panel, "F is the short southern row · race/lap progress is preserved when teleporting",
                 12, TextAnchor.MiddleLeft, TxtDim, TL, new Vector2(28f, -902f), new Vector2(900f, 20f));
 
@@ -1851,7 +1895,15 @@ namespace KareraSpec
             if (m == null || m.PlayerCtrl == null) return;
             var c = m.PlayerCtrl;
             if (_hudInfo != null)
-                _hudInfo.text = m.IsRaceMode ? $"P{m.PlayerPlace}/{m.TotalRacers}" : "FREE DRIVE";
+            {
+                int ip = m.IsRaceMode ? m.PlayerPlace : -1, it = m.IsRaceMode ? m.TotalRacers : -1;
+                int ir = m.IsRaceMode ? 1 : 0;
+                if (ip != _hudInfoPlace || it != _hudInfoTotal || ir != _hudInfoRace)
+                {
+                    _hudInfoPlace = ip; _hudInfoTotal = it; _hudInfoRace = ir;
+                    _hudInfo.text = m.IsRaceMode ? $"P{ip}/{it}" : "FREE DRIVE";
+                }
+            }
             if (_hudTime != null)
             {
                 if (m.IsFullMapWorld)
@@ -1877,8 +1929,10 @@ namespace KareraSpec
             // DisplaySpeedKmh is the car's own-scale speed: the miniature drives at
             // scaled world speeds but the speedo reads like the full-size car, so
             // the numbers are meaningful and precise to the car's speed.
-            if (_hudSpeed != null) _hudSpeed.text = $"{Mathf.RoundToInt(c.DisplaySpeedKmh)}";
-            if (_hudGear != null) _hudGear.text = c.IsReversing ? "R" : c.GearIndex.ToString();
+            int kmh = Mathf.RoundToInt(c.DisplaySpeedKmh);
+            if (_hudSpeed != null && kmh != _hudSpeedShown) { _hudSpeedShown = kmh; _hudSpeed.text = HudInt(kmh); }
+            int gearVal = c.IsReversing ? -1 : c.GearIndex;
+            if (_hudGear != null && gearVal != _hudGearShown) { _hudGearShown = gearVal; _hudGear.text = gearVal < 0 ? "R" : HudInt(gearVal); }
             if (_rpmFill != null) _rpmFill.localScale = new Vector3(Mathf.Clamp01(c.Rpm01), 1f, 1f);
             // AE86 cluster (Trueno only): swap digital speed/RPM bar for analog needles.
             bool isTrueno = m.Profile != null && m.Profile.CurrentDef() != null && m.Profile.CurrentDef().id == "trueno";
@@ -1889,8 +1943,8 @@ namespace KareraSpec
                 if (_rpmFill != null) _rpmFill.parent.gameObject.SetActive(!isTrueno);
                 if (_hudGear != null) _hudGear.gameObject.SetActive(!isTrueno); // gear lives in the cluster for Trueno
             }
-            if (_ae86GearText != null) _ae86GearText.text = c.IsReversing ? "R" : c.GearIndex.ToString();
-            if (_ae86DigSpeed != null) _ae86DigSpeed.text = $"{Mathf.RoundToInt(c.DisplaySpeedKmh)}";
+            if (_ae86GearText != null && gearVal != _ae86GearShown) { _ae86GearShown = gearVal; _ae86GearText.text = gearVal < 0 ? "R" : HudInt(gearVal); }
+            if (_ae86DigSpeed != null && kmh != _ae86SpeedShown) { _ae86SpeedShown = kmh; _ae86DigSpeed.text = HudInt(kmh); }
             if (isTrueno && _ae86SpeedNeedle != null)
             {
                 // 270 deg sweep: 0 at down-left (rotation +135) clockwise to max.
@@ -1906,7 +1960,14 @@ namespace KareraSpec
                 _ae86TachNeedle.localRotation = Quaternion.Euler(0f, 0f, _ae86TachAngle);
             }
             if (_hudAssists != null)
-                _hudAssists.text = $"ABS {(c.AbsOn ? "ON" : "OFF")}·TCS {(c.TcsOn ? "ON" : "OFF")}·ESC {(c.StabilityOn ? "ON" : "OFF")}·{(c.ManualGears ? "MANUAL" : "AUTO")}";
+            {
+                int ak = (c.AbsOn ? 1 : 0) | (c.TcsOn ? 2 : 0) | (c.StabilityOn ? 4 : 0) | (c.ManualGears ? 8 : 0);
+                if (ak != _hudAssistsShown)
+                {
+                    _hudAssistsShown = ak;
+                    _hudAssists.text = $"ABS {(c.AbsOn ? "ON" : "OFF")}·TCS {(c.TcsOn ? "ON" : "OFF")}·ESC {(c.StabilityOn ? "ON" : "OFF")}·{(c.ManualGears ? "MANUAL" : "AUTO")}";
+                }
+            }
             // Nitro slanted segments: full = charge available, draining segment
             // (index == charges left) empties while burning, empty = spent.
             int maxCh = Mathf.Max(1, c.NitroMaxCharges);

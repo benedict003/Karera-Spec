@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -5,18 +6,31 @@ using UnityEngine.Rendering.Universal;
 namespace KareraSpec
 {
     /// <summary>
-    /// Phase 3 post-processing: ACES tonemapping + colour grade (exposure,
-    /// contrast, saturation, warm white balance) + vignette on a global
-    /// Volume built at runtime (no editor assets to keep in sync). These all
-    /// ride URP's single UberPost pass. Bloom costs extra passes, so it is
-    /// enabled only on strong GPUs (enableBloom); everything else is cheap
-    /// enough for the integrated-GPU tier.
+    /// Post-processing: tone mapping + colour grade + vignette on a single
+    /// global Volume built at runtime (no editor assets to keep in sync).
+    /// Tone mapping: AgX when the URP version has it, else ACES. It runs once,
+    /// inside the main camera's post pass at the end of rendering; the HUD is
+    /// drawn by Screen Space Overlay canvases / OnGUI AFTER that pass, so it is
+    /// never tone mapped. Bloom costs extra passes, so it is enabled only on
+    /// strong GPUs (enableBloom); everything else is cheap enough for the
+    /// integrated-GPU tier.
     /// </summary>
     public static class KareraPostFx
     {
+        /// <summary>Exposure is a linear multiplier. Start at 1.0, tune only
+        /// inside 0.8 .. 1.3 (clamped here). URP wants stops, so the value is
+        /// converted with log2: 1.0 -> 0 EV, 0.8 -> -0.32 EV, 1.3 -> +0.38 EV.</summary>
+        public const float ExposureMin = 0.8f;
+        public const float ExposureMax = 1.3f;
+        public const float ExposureDefault = 1.3f;   // start at 1.0; tuned to 1.3 (max of 0.8 .. 1.3) with AgX on the E2 corn view, mean luma 138 vs 124 at 1.0
+        /// <summary>AgX tone curve defaults (same as URP's own defaults).</summary>
+        public const float AgxContrast = 1.193f;
+        public const float AgxMidGrey = 0.18f;
+
         public struct GradeParams
         {
-            public float postExposure;
+            /// <summary>Linear exposure multiplier (ExposureMin .. ExposureMax).</summary>
+            public float exposure;
             public float contrast;
             public float saturation;
             public float temperature;
@@ -30,7 +44,7 @@ namespace KareraSpec
 
             public static GradeParams Default(bool enableBloom) => new GradeParams
             {
-                postExposure = 0.9f,
+                exposure = ExposureDefault,
                 contrast = 14f,
                 saturation = 20f,
                 temperature = 5f,
@@ -42,6 +56,24 @@ namespace KareraSpec
                 bloomScatter = 0.65f,
                 enableBloom = enableBloom,
             };
+        }
+
+        /// <summary>AgX when the installed URP has TonemappingMode.AgX
+        /// (URP 17.3 / Unity 6.7 does), otherwise ACES.</summary>
+        public static TonemappingMode ResolveTonemapper()
+        {
+            return Enum.IsDefined(typeof(TonemappingMode), TonemappingMode.AgX)
+                ? TonemappingMode.AgX
+                : TonemappingMode.ACES;
+        }
+
+        public static string TonemapperName() => ResolveTonemapper().ToString();
+
+        /// <summary>Linear exposure multiplier -> URP postExposure (stops).
+        /// Clamped to ExposureMin .. ExposureMax.</summary>
+        public static float ExposureToEv(float exposure)
+        {
+            return Mathf.Log(Mathf.Clamp(exposure, ExposureMin, ExposureMax), 2f);
         }
 
         /// <summary>Create (or reuse) the global Volume on host with a fresh
@@ -61,7 +93,9 @@ namespace KareraSpec
         }
 
         /// <summary>(Re)apply grade values to a profile, adding components
-        /// that are missing. Safe to call repeatedly (live tunables).</summary>
+        /// that are missing. Safe to call repeatedly (live tunables): the
+        /// profile keeps exactly one Tonemapping component, so tone mapping
+        /// is applied once.</summary>
         public static void ApplyGrade(VolumeProfile profile, GradeParams p)
         {
             if (profile == null) return;
@@ -69,11 +103,18 @@ namespace KareraSpec
             var tm = profile.TryGet(out Tonemapping t) ? t : profile.Add<Tonemapping>(true);
             tm.active = true;
             tm.mode.overrideState = true;
-            tm.mode.value = TonemappingMode.ACES;
+            var mode = ResolveTonemapper();
+            tm.mode.value = mode;
+            if (mode == TonemappingMode.AgX)
+            {
+                tm.agxContrast.overrideState = true; tm.agxContrast.value = AgxContrast;
+                tm.agxMidGrey.overrideState = true; tm.agxMidGrey.value = AgxMidGrey;
+                tm.hueShiftAmount.overrideState = true; tm.hueShiftAmount.value = 0f;
+            }
 
             var ca = profile.TryGet(out ColorAdjustments c) ? c : profile.Add<ColorAdjustments>(true);
             ca.active = true;
-            ca.postExposure.overrideState = true; ca.postExposure.value = p.postExposure;
+            ca.postExposure.overrideState = true; ca.postExposure.value = ExposureToEv(p.exposure);
             ca.contrast.overrideState = true; ca.contrast.value = p.contrast;
             ca.saturation.overrideState = true; ca.saturation.value = p.saturation;
             ca.colorFilter.overrideState = true; ca.colorFilter.value = Color.white;

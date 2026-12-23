@@ -54,12 +54,11 @@ try {
   ROAD_WIDTH_OVERRIDES = JSON.parse(fs.readFileSync(require('path').join(__dirname, 'fullmap_road_widths.json'), 'utf8'));
 } catch (e) { ROAD_WIDTH_OVERRIDES = {}; }
 const ROAD_WIDTH_MIN = 3.5, ROAD_WIDTH_MAX = 16.0;
-// Visual carriageway scale. The road CENTRELINE and length stay exactly the
-// OSM/TerraPrinter geometry (Google-Maps accurate); only the drawn width is
-// scaled so the world reads at a smaller scale next to the scaled-down cars.
-// Every cross-section pair is scaled symmetrically around its midpoint, so
-// the centreline is unchanged. Tune with ROAD_WIDTH_SCALE=0.8 node ...
-const ROAD_WIDTH_SCALE = Math.max(0.3, Math.min(1.5, parseFloat(process.env.ROAD_WIDTH_SCALE || '0.36') || 0.36));
+// Visual carriageway scale. Default 1.0 = real OSM/Google-Maps lane widths
+// (cars, props and camera are 1:1 too). The centreline and length are never
+// changed; a debug run can still narrow the drawn width with
+// ROAD_WIDTH_SCALE=0.5 node Tools/convert_fullmap.js ...
+const ROAD_WIDTH_SCALE = Math.max(0.3, Math.min(1.5, parseFloat(process.env.ROAD_WIDTH_SCALE || '1.0') || 1.0));
 function fallbackRoadWidth(rawM) {
   if (rawM <= 11.8) return 4.0;   // service / alleys
   if (rawM <= 13.4) return 5.4;   // residential / unclassified
@@ -755,6 +754,345 @@ function finalizeRoadNetwork(tiles) {
     }
     console.log(`junction solve: closePairs=${closePairs} clusters=${junctionClusters} mismatch>0.5m=${junctionBad} maxDY=${maxJuncDY.toFixed(1)}m movedStations=${movedStations} maxSpread=${maxSpread.toFixed(2)}m maxClusterSize=${maxClusterSize} maxClusterSpan=${maxClusterSpan.toFixed(1)}m bigClusters=${bigClusters}`);
   }
+  // ---- 4b) reconcile crossing / T-junction arms ----
+  // Station clustering above only links stations within 6.5 m; most ribbon
+  // crossings happen mid-segment (stations sit 16-35 m apart), so two roads
+  // can cross at different solved heights (measured up to 2.8 m steps). The
+  // higher arm then becomes a wall at the junction and the terrain bench
+  // follows it across the lower road. Find every segment-segment crossing and
+  // endpoint-on-segment T junction between different components, cluster them
+  // into junctions, and relax both arms' station heights with a smooth arc-
+  // length taper until every arm passes through the junction height.
+  {
+    for (const comp of comps) {
+      const st = comp.stations, n = st.length;
+      const s = new Array(n); s[0] = 0;
+      for (let k = 1; k < n; k++) s[k] = s[k - 1] + Math.max(0.2, Math.hypot(st[k].pt[0] - st[k - 1].pt[0], st[k].pt[2] - st[k - 1].pt[2]));
+      comp._s = s;
+    }
+    const CELL = 40, segMap = new Map(), segs = [];
+    for (const comp of comps) {
+      const st = comp.stations;
+      for (let i = 0; i + 1 < st.length; i++) {
+        const a = st[i].pt, b = st[i + 1].pt;
+        const id = segs.length;
+        segs.push({ comp, i, ax: a[0], az: a[2], bx: b[0], bz: b[2] });
+        const mnx = Math.floor(Math.min(a[0], b[0]) / CELL), mxx = Math.floor(Math.max(a[0], b[0]) / CELL);
+        const mnz = Math.floor(Math.min(a[2], b[2]) / CELL), mxz = Math.floor(Math.max(a[2], b[2]) / CELL);
+        for (let ix = mnx; ix <= mxx; ix++) for (let iz = mnz; iz <= mxz; iz++) {
+          const k = ix + ',' + iz; let arr = segMap.get(k); if (!arr) { arr = []; segMap.set(k, arr); } arr.push(id);
+        }
+      }
+    }
+    const events = [];
+    const seenPair = new Set();
+    const addEvent = (ca, ia, u, cb, ib, v, x, z) => {
+      const key = ca.id + ':' + ia + ':' + cb.id + ':' + ib;
+      if (seenPair.has(key)) return;
+      seenPair.add(key);
+      const ya = yAt(ca, ia, u), yb = yAt(cb, ib, v);
+      events.push({ ca, ia, u, cb, ib, v, x, z, ya, yb, H: 0.5 * (ya + yb) });
+    };
+    function yAt(comp, i, t) {
+      const a = comp.stations[i].pt[1], b = comp.stations[i + 1].pt[1];
+      return a + (b - a) * t;
+    }
+    const testPair = (A, B) => {
+      if (A.comp === B.comp) return;
+      const dax = A.bx - A.ax, daz = A.bz - A.az, dbx = B.bx - B.ax, dbz = B.bz - B.az;
+      const den = dax * dbz - daz * dbx;
+      if (Math.abs(den) > 1e-7 * Math.max(1, Math.hypot(dax, daz) * Math.hypot(dbx, dbz))) {
+        const qx = B.ax - A.ax, qz = B.az - A.az;
+        const u = (qx * dbz - qz * dbx) / den;
+        const v = (qx * daz - qz * dax) / den;
+        if (u >= -0.001 && u <= 1.001 && v >= -0.001 && v <= 1.001) {
+          const uc = Math.max(0, Math.min(1, u)), vc = Math.max(0, Math.min(1, v));
+          addEvent(A.comp, A.i, uc, B.comp, B.i, vc, A.ax + dax * uc, A.az + daz * uc);
+        }
+      }
+      // T junction: endpoint of one arm near the interior of the other.
+      const testEnd = (P, Q, compP, iP, uP) => {
+        const vx = Q.bx - Q.ax, vz = Q.bz - Q.az, L2 = vx * vx + vz * vz;
+        if (L2 < 0.01) return;
+        const v = ((P[0] - Q.ax) * vx + (P[1] - Q.az) * vz) / L2;
+        if (v < 0.03 || v > 0.97) return;
+        const px = Q.ax + vx * v, pz = Q.az + vz * v;
+        if (Math.hypot(P[0] - px, P[1] - pz) > 12) return;
+        addEvent(compP, iP, uP, Q.comp, Q.i, v, px, pz);
+      };
+      testEnd([A.ax, A.az], B, A.comp, A.i, 0);
+      testEnd([A.bx, A.bz], B, A.comp, A.i, 1);
+      testEnd([B.ax, B.az], A, B.comp, B.i, 0);
+      testEnd([B.bx, B.bz], A, B.comp, B.i, 1);
+      // Shallow merges / overlapping strips: probe interior points of each
+      // segment against the other segment interior (near-parallel arms can
+      // overlap for tens of metres without an edge-edge crossing).
+      const testSamples = (P, Q, compP, iP) => {
+        const vx = Q.bx - Q.ax, vz = Q.bz - Q.az, L2 = vx * vx + vz * vz;
+        if (L2 < 0.01) return;
+        for (const t of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+          const px = P.ax + (P.bx - P.ax) * t, pz = P.az + (P.bz - P.az) * t;
+          const v = ((px - Q.ax) * vx + (pz - Q.az) * vz) / L2;
+          if (v < 0.02 || v > 0.98) continue;
+          const qx = Q.ax + vx * v, qz = Q.az + vz * v;
+          if (Math.hypot(px - qx, pz - qz) > 6.5) continue;
+          addEvent(compP, iP, t, Q.comp, Q.i, v, (px + qx) * 0.5, (pz + qz) * 0.5);
+        }
+      };
+      testSamples(A, B, A.comp, A.i);
+      testSamples(B, A, B.comp, B.i);
+    };
+    const seenPairPair = new Set();
+    for (const arr of segMap.values()) {
+      for (let p = 0; p < arr.length; p++) for (let q = p + 1; q < arr.length; q++) {
+        const ia = arr[p], ib = arr[q];
+        const pk = ia < ib ? ia * 1000003 + ib : ib * 1000003 + ia;
+        if (seenPairPair.has(pk)) continue; seenPairPair.add(pk);
+        testPair(segs[ia], segs[ib]);
+      }
+    }
+    // Cluster crossing events into junctions (20 m linkage) and share one
+    // height per junction so 3- and 4-way arms all meet at the same level.
+    const E = events.length;
+    const epar = new Int32Array(E); for (let i = 0; i < E; i++) epar[i] = i;
+    const efind = x => { while (epar[x] !== x) { epar[x] = epar[epar[x]]; x = epar[x]; } return x; };
+    const ehash = new Map();
+    for (let i = 0; i < E; i++) {
+      const e = events[i];
+      const gx = Math.floor(e.x / 20), gz = Math.floor(e.z / 20);
+      for (let ix = gx - 1; ix <= gx + 1; ix++) for (let iz = gz - 1; iz <= gz + 1; iz++) {
+        const a = ehash.get(ix + ',' + iz); if (!a) continue;
+        for (const j of a) {
+          if (Math.hypot(events[j].x - e.x, events[j].z - e.z) <= 20) {
+            const ri = efind(i), rj = efind(j); if (ri !== rj) epar[rj] = ri;
+          }
+        }
+      }
+      const k = gx + ',' + gz; let a = ehash.get(k); if (!a) { a = []; ehash.set(k, a); } a.push(i);
+    }
+    const hsum = new Map(), hcnt = new Map();
+    for (let i = 0; i < E; i++) { const r = efind(i); hsum.set(r, (hsum.get(r) || 0) + events[i].H); hcnt.set(r, (hcnt.get(r) || 0) + 1); }
+    for (let i = 0; i < E; i++) { const r = efind(i); events[i].H = hsum.get(r) / hcnt.get(r); }
+    let maxBefore = 0, sumBefore = 0;
+    for (const ev of events) { const d = Math.abs(ev.ya - ev.yb); if (d > maxBefore) maxBefore = d; sumBefore += d; }
+    // Relax with a smooth arc-length taper: each iteration collects every
+    // crossing's height error into a weighted (Gaussian) per-station
+    // accumulator, then applies the weighted average shift. Using a weighted
+    // projection instead of independent Gauss-Seidel updates keeps
+    // closely-spaced multi-arm junctions stable.
+    const SIGMA = 18, RAD = 60;
+    for (const comp of comps) { comp._acc = new Float64Array(comp.stations.length); comp._ws = new Float64Array(comp.stations.length); }
+    let itUsed = 0, lastErr = 0;
+    for (let it = 0; it < 24; it++) {
+      let maxErr = 0; itUsed = it + 1;
+      for (const comp of comps) { comp._acc.fill(0); comp._ws.fill(0); }
+      for (const ev of events) {
+        for (let arm = 0; arm < 2; arm++) {
+          const comp = arm === 0 ? ev.ca : ev.cb, i = arm === 0 ? ev.ia : ev.ib, t = arm === 0 ? ev.u : ev.v;
+          const st = comp.stations;
+          const err = ev.H - (st[i].pt[1] + (st[i + 1].pt[1] - st[i].pt[1]) * t);
+          const ae = Math.abs(err); if (ae > maxErr) maxErr = ae;
+          if (ae < 0.004) continue;
+          const s = comp._s, s0 = s[i] + t * (s[i + 1] - s[i]);
+          const acc = comp._acc, ws = comp._ws;
+          for (let k = 0; k < st.length; k++) {
+            const ds = s[k] - s0;
+            if (Math.abs(ds) > RAD) continue;
+            const w = Math.exp(-(ds * ds) / (2 * SIGMA * SIGMA));
+            if (w < 0.002) continue;
+            acc[k] += err * w; ws[k] += w;
+          }
+        }
+      }
+      for (const comp of comps) {
+        const st = comp.stations, acc = comp._acc, ws = comp._ws;
+        for (let k = 0; k < st.length; k++) if (ws[k] > 1e-6) st[k].pt[1] += acc[k] / ws[k];
+      }
+      lastErr = maxErr;
+      if (maxErr < 0.01) break;
+    }
+    // ---- 4c) final road profile conditioning (smooth pointy bumps) ----
+    // The relax above meets crossing arms by shifting station heights with
+    // a Gaussian window; on steep/offset crossings that left abrupt 20-200 %
+    // grade spikes and >90 deg elevation kinks (the "pointy bumps" seen in
+    // game), and step 3's cap relaxation also kept some steep steps. Now that
+    // all height solves are final, condition every chain profile:
+    //  1) Gaussian low-pass along arc length rounds single-station spikes
+    //     (clamped ends move too, so dead-end tips smooth instead of staying
+    //     pinned at raw DEM heights)
+    //  2) symmetric taut-string grade limit (both ends free) with the cap
+    //     taken from the chain's own grade level, so real climbs survive but
+    //     wall-like bumps spread out along the road
+    //  3) re-project the crossing/junction constraints with a LONG window
+    //     (sigma 30 m) so arms still meet without a steep step
+    {
+      const chainS = (chain) => {
+        const P = chain.map(r => r.comp.stations[r.si].pt);
+        const n = P.length;
+        const s = new Array(n); s[0] = 0;
+        for (let i = 1; i < n; i++) s[i] = s[i - 1] + Math.max(0.2, Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
+        return { P, n, s };
+      };
+      const smoothChains = () => {
+        const SIG = 16, RAD = 48;
+        for (const chain of chains) {
+          if (chain.length < 3) continue;
+          const { P, n, s } = chainS(chain);
+          for (let pass = 0; pass < 2; pass++) {
+            const yin = P.map(p => p[1]);
+            for (let i = 0; i < n; i++) {
+              let sw = 0, sy = 0;
+              for (let k = 0; k < n; k++) {
+                const d = s[k] - s[i];
+                if (Math.abs(d) > RAD) continue;
+                const w = Math.exp(-(d * d) / (2 * SIG * SIG));
+                sw += w; sy += yin[k] * w;
+              }
+              P[i][1] = sy / sw;
+            }
+          }
+        }
+      };
+      const gradeLimitChains = () => {
+        for (const chain of chains) {
+          if (chain.length < 2) continue;
+          const { P, n, s } = chainS(chain);
+          const gs = [];
+          let sumG = 0, totDs = 0;
+          for (let i = 1; i < n; i++) {
+            const ds = s[i] - s[i - 1];
+            const g = Math.abs(P[i][1] - P[i - 1][1]) / ds;
+            gs.push(g); sumG += g * ds; totDs += ds;
+          }
+          const avgG = totDs > 0 ? sumG / totDs : 0;
+          gs.sort((a, b) => a - b);
+          const q85 = gs[Math.min(gs.length - 1, Math.floor(gs.length * 0.85))] || 0;
+          const cap = Math.max(avgG * 1.05, Math.min(0.25, Math.max(0.11, avgG * 1.15, q85 * 1.10)));
+          const lim = new Array(n);
+          for (let i = 1; i < n; i++) {
+            const cls = 0.5 * (gradeLimitForClass(chain[i - 1].comp.cls) + gradeLimitForClass(chain[i].comp.cls));
+            lim[i] = Math.max(cap, cls);
+          }
+          const y = P.map(p => p[1]);
+          for (let it = 0; it < 400; it++) {
+            let mv = 0;
+            for (let i = 1; i < n; i++) {
+              const mx = lim[i] * (s[i] - s[i - 1]);
+              const dy = y[i] - y[i - 1];
+              if (Math.abs(dy) > mx + 1e-6) {
+                const ex = (Math.abs(dy) - mx) * 0.5 * Math.sign(dy);
+                y[i] -= ex; y[i - 1] += ex;
+                if (Math.abs(ex) > mv) mv = Math.abs(ex);
+              }
+            }
+            if (mv < 0.002) break;
+          }
+          for (let i = 0; i < n; i++) P[i][1] = y[i];
+        }
+      };
+      const accE = comps.map(c => new Float64Array(c.stations.length));
+      const wsE = comps.map(c => new Float64Array(c.stations.length));
+      const projectEvents = (SIG, RAD, iters) => {
+        for (let it = 0; it < iters; it++) {
+          for (const comp of comps) { accE[comp.id].fill(0); wsE[comp.id].fill(0); }
+          let maxErr = 0;
+          for (const ev of events) {
+            for (let arm = 0; arm < 2; arm++) {
+              const comp = arm === 0 ? ev.ca : ev.cb, i = arm === 0 ? ev.ia : ev.ib, t = arm === 0 ? ev.u : ev.v;
+              const st = comp.stations;
+              const err = ev.H - (st[i].pt[1] + (st[i + 1].pt[1] - st[i].pt[1]) * t);
+              const ae = Math.abs(err); if (ae > maxErr) maxErr = ae;
+              if (ae < 0.004) continue;
+              // The shorter arm absorbs most of the height correction (it can
+              // ramp along its own length), so long through-roads keep their
+              // smooth profile instead of warping into a wall near crossings.
+              const na = ev.ca.stations.length, nb = ev.cb.stations.length;
+              const armW = 2 * (arm === 0 ? nb : na) / Math.max(1, na + nb);
+              const s = comp._s, s0 = s[i] + t * (s[i + 1] - s[i]);
+              const a = accE[comp.id], w = wsE[comp.id];
+              for (let k = 0; k < st.length; k++) {
+                const ds = s[k] - s0; if (Math.abs(ds) > RAD) continue;
+                const ww = Math.exp(-(ds * ds) / (2 * SIG * SIG)) * armW;
+                if (ww < 0.002) continue;
+                a[k] += err * ww; w[k] += ww;
+              }
+            }
+          }
+          for (const comp of comps) {
+            const st = comp.stations, a = accE[comp.id], w = wsE[comp.id];
+            for (let k = 0; k < st.length; k++) if (w[k] > 1e-6) st[k].pt[1] += a[k] / w[k];
+          }
+          if (maxErr < 0.01) break;
+        }
+      };
+      const smoothChainsLight = () => {
+        const SIG = 8, RAD = 24;
+        for (const chain of chains) {
+          if (chain.length < 3) continue;
+          const { P, n, s } = chainS(chain);
+          const yin = P.map(p => p[1]);
+          for (let i = 0; i < n; i++) {
+            let sw = 0, sy = 0;
+            for (let k = 0; k < n; k++) {
+              const d = s[k] - s[i];
+              if (Math.abs(d) > RAD) continue;
+              const w = Math.exp(-(d * d) / (2 * SIG * SIG));
+              sw += w; sy += yin[k] * w;
+            }
+            P[i][1] = sy / sw;
+          }
+        }
+      };
+      for (let round = 0; round < 4; round++) {
+        smoothChains();
+        gradeLimitChains();
+        projectEvents(30, 90, 4);
+      }
+      // Final: settle the crossing constraints, soften the last projection a
+      // little, then keep the grade cap (no sharp bump can survive).
+      projectEvents(30, 90, 2);
+      smoothChainsLight();
+      gradeLimitChains();
+      let maxG = 0, steepN = 0, kinkN = 0, maxK = 0, segN = 0;
+      for (const chain of chains) {
+        const P = chain.map(r => r.comp.stations[r.si].pt);
+        for (let i = 1; i < P.length; i++) {
+          const ds = Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]);
+          if (ds < 0.3) continue;
+          const g = Math.abs(P[i][1] - P[i - 1][1]) / ds; segN++;
+          if (g > 0.20) steepN++; if (g > maxG) maxG = g;
+          if (i + 1 < P.length) {
+            const d2 = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][2] - P[i][2]);
+            if (d2 >= 0.3) {
+              const dg = Math.abs(Math.atan2(P[i + 1][1] - P[i][1], d2) - Math.atan2(P[i][1] - P[i - 1][1], ds)) * 180 / Math.PI;
+              if (dg > 15) kinkN++; if (dg > maxK) maxK = dg;
+            }
+          }
+        }
+      }
+      console.log(`road profile smooth: chains=${chains.length} segs=${segN} steep>20%=${steepN} maxGrade=${(maxG * 100).toFixed(0)}% kinks>15deg=${kinkN} maxKink=${maxK.toFixed(1)}deg`);
+    }
+    let maxAfter = 0, sumAfter = 0, over = 0;
+    const worst = [];
+    for (const ev of events) {
+      const ya = yAt(ev.ca, ev.ia, ev.u), yb = yAt(ev.cb, ev.ib, ev.v);
+      ev.after = Math.abs(ya - yb); if (ev.after > maxAfter) maxAfter = ev.after; sumAfter += ev.after;
+      if (ev.after > 0.3) { over++; if (worst.length < 6) worst.push(`(${ev.x.toFixed(0)},${ev.z.toFixed(0)})=${ev.after.toFixed(2)}`); }
+    }
+    console.log(`crossing solve: events=${E} junctions=${hsum.size} iters=${itUsed} lastMaxErr=${lastErr.toFixed(2)}m mismatchBefore max=${maxBefore.toFixed(2)}m mean=${(sumBefore / Math.max(1, E)).toFixed(2)}m -> after max=${maxAfter.toFixed(2)}m mean=${(sumAfter / Math.max(1, E)).toFixed(3)}m over0.3=${over} ${worst.join(' ')}`);
+    if (process.env.DEBUG_X) {
+      const [dx, dz] = process.env.DEBUG_X.split(',').map(Number);
+      for (const ev of events) if (Math.hypot(ev.x - dx, ev.z - dz) < 60) {
+        const ya = yAt(ev.ca, ev.ia, ev.u), yb = yAt(ev.cb, ev.ib, ev.v);
+        console.log(`  DBG (${ev.x.toFixed(0)},${ev.z.toFixed(0)}) H=${ev.H.toFixed(2)} ya=${ya.toFixed(2)} yb=${yb.toFixed(2)} A=c${ev.ca.id}/s${ev.ia}/${ev.u.toFixed(2)}/n${ev.ca.stations.length} B=c${ev.cb.id}/s${ev.ib}/${ev.v.toFixed(2)}/n${ev.cb.stations.length}`);
+      }
+      for (const comp of comps) {
+        let mn = 1e9, mx = -1e9, near = 0;
+        for (const st of comp.stations) { if (Math.hypot(st.pt[0] - dx, st.pt[2] - dz) < 80) { near++; mn = Math.min(mn, st.pt[1]); mx = Math.max(mx, st.pt[1]); } }
+        if (near) console.log(`  DBGC c${comp.id} tile=${comp.tile} cls=${comp.cls} w=${comp.width.toFixed(1)} n=${comp.stations.length} near=${near} y=${mn.toFixed(2)}..${mx.toFixed(2)}`);
+      }
+    }
+  }
   // exact seam equality after spreading (pairs already share targets)
   for (const p of seamPairs) {
     const sa = p.a.comp.stations[p.a.si], sb = p.b.comp.stations[p.b.si];
@@ -912,7 +1250,7 @@ function finalizeRoadNetwork(tiles) {
         if (s.ctrl) continue;
         dst.denseMap.push({ li: s._viL, ri: s._viR, l0: ctrlL[s.seg], r0: ctrlR[s.seg], l1: ctrlL[s.seg + 1], r1: ctrlR[s.seg + 1], u: s.u });
       }
-      const corner = (s, lf) => ({ lf, lon: s.lon, width: Math.max(0.2, Math.min(8, s.w)), kind: s.kind });
+      const corner = (s, lf) => ({ lf, lon: s.lon, width: Math.max(0.2, Math.min(16, s.w)), kind: s.kind });
       const tri = (ia, ib, ic, pa, pb, pc, ca, cb, cc) => {
         const e1x = pb[0] - pa[0], e1z = pb[2] - pa[2];
         const e2x = pc[0] - pa[0], e2z = pc[2] - pa[2];
@@ -1637,7 +1975,7 @@ console.log(`wrote ${OUT_BIN} (${(buf.length / 1048576).toFixed(2)} MB)`);
 //   magic "KRS1", int32 version(1), int32 tileCount(24)
 //   per tile: int32 triCount;
 //     per triangle: uint8 kind (0 Lane1, 1 TwoLane, 2 TwoLaneBike, 3 FourLane);
-//       3 corners in index order: uint8 lf*255, uint8 width/8*255, float32 lon
+//       3 corners in index order: uint8 lf*255, uint8 width/16*255, float32 lon
 const SKIN_OUT = OUT_BIN.replace(/\.bytes$/i, '') + '_roadskin.bytes';
 {
   const skinChunks = [];
@@ -1672,11 +2010,11 @@ const SKIN_OUT = OUT_BIN.replace(/\.bytes$/i, '') + '_roadskin.bytes';
         let lf = Number.isFinite(c.lf) ? c.lf : 0;
         if (lf < -0.01 || lf > 1.01) badLf++;
         lf = Math.max(0, Math.min(1, lf));
-        const w = Number.isFinite(c.width) ? Math.max(0.2, Math.min(8, c.width)) : 2;
+        const w = Number.isFinite(c.width) ? Math.max(0.2, Math.min(16, c.width)) : 2;
         let lon = Number.isFinite(c.lon) ? c.lon : 0;
         if (!Number.isFinite(c.lon)) badLon++;
         tb.writeUInt8(Math.round(lf * 255), off++);
-        tb.writeUInt8(Math.round(w / 8 * 255), off++);
+        tb.writeUInt8(Math.round(w / 16 * 255), off++);
         tb.writeFloatLE(lon, off); off += 4;
       }
     }

@@ -70,7 +70,9 @@ namespace KareraSpec
             // unchanged and the engine still hits redline in top gear.
             if (def.gearRatios != null && def.gearRatios.Length >= 2)
             {
-                GearRatios = def.gearRatios;
+                GearRatios = (float[])def.gearRatios.Clone();
+                for (int i = 0; i < GearRatios.Length; i++)
+                    GearRatios[i] = Mathf.Clamp(GearRatios[i] * tuning.GearMult(i), 0.30f, 6f);
             }
             else
             {
@@ -83,7 +85,7 @@ namespace KareraSpec
                     GearRatios[i] = Mathf.Max(0.3f, RedlineRpm / Mathf.Max(wheelRpmAtTop * stockFinal, 1f));
                 }
             }
-            FinalDrive = stockFinal * Mathf.Clamp(tuning.FinalDriveMult, 0.6f, 1.6f);
+            FinalDrive = stockFinal * Mathf.Clamp(tuning.FinalDriveMult, 0.6f, 1.5f);
             float massKg = def.mass * tuning.MassMult * _speedScale * _speedScale * _speedScale;
             EngineTorqueNm = def.engineTorque > 0f
                 ? def.engineTorque * tuning.AccelMult * _torqueScale // stock-spec peak torque (e.g. AE86 4A-GE 149 Nm), scaled
@@ -179,18 +181,26 @@ namespace KareraSpec
             float effRpm = avgWheelRpm > 1f ? EngineRpm : IdleRpm;
             Rpm01 = Mathf.Clamp01(effRpm / Mathf.Max(RedlineRpm, 1));
 
-            // Automatic shift map (hysteresis + dwell + kickdown), skipped
-            // while reversing or already shifting.
-            if (!manual && !reversing)
+            // Automatic shift map (hysteresis + dwell lock-out + kickdown),
+            // skipped while reversing. The downshift threshold must sit well
+            // below the rpm the engine lands on after an upshift
+            // (upRpm / gear gap ~ 0.56x upRpm in 1st), otherwise the box
+            // hunts 1-2-1 forever and the torque cut never lets the car
+            // accelerate. Downshifts are also blocked when the lower gear
+            // would over-rev.
+            if (!manual && !reversing && _dwellTimer <= 0f)
             {
                 float upRpm = Mathf.Lerp(2200f, RedlineRpm - 150f, Mathf.Clamp01(throttle));
-                float downRpm = upRpm * 0.62f;
-                bool kickdown = throttle > 0.85f && effRpm < PeakTorqueRpm * 0.55f && Gear > 2;
+                float downRpm = upRpm * 0.40f;
+                float ratioDown = Gear > 1 ? GearRatios[Gear - 2] : ratio;
+                float rpmAfterDown = EngineRpm * (ratioDown / Mathf.Max(ratio, 0.01f));
+                bool canDown = Gear > 1 && speed > 2f * _speedScale && rpmAfterDown < RedlineRpm * 0.95f;
+                bool kickdown = throttle > 0.85f && effRpm < PeakTorqueRpm * 0.55f && canDown;
                 if (kickdown)
                     BeginShift(Gear - 1, false);
                 else if (effRpm > upRpm && Gear < gearCount)
                     BeginShift(Gear + 1, true);
-                else if (effRpm < downRpm && Gear > 1 && speed > 2f * _speedScale)
+                else if (effRpm < downRpm && canDown)
                     BeginShift(Gear - 1, false);
                 if (_shiftTimer > 0f)
                 {

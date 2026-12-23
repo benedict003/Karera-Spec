@@ -15,7 +15,7 @@ function kindOfWidth(w) {
 // the real OSM width; the map class describes the real road, so the runtime
 // measured widths are divided by it before classification. Config widths in
 // fullmap_road_widths.json are already real and use kindOfWidth directly.
-const VISUAL_WIDTH_SCALE = 0.36;
+const VISUAL_WIDTH_SCALE = 1.0;
 
 const widthsFile = path.join(__dirname, 'fullmap_road_widths.json');
 const binFile = path.join(__dirname, '..', 'Assets', 'KareraSpec', 'Resources', 'Data', 'fullmap.bytes');

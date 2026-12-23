@@ -1,0 +1,1532 @@
+{
+  "note": "Low-rise urban building kit extracted from user-supplied 'city buildings 2.rar' -> ciudadortogonal.26.blend (the 'ciudad ortogonal' city2 diorama: 53x56 m, 661 mesh objects). 32 distinct complete single-object buildings: each lowrise_i.fbx is ONE self-contained source object evaluated with its modifiers (Array etc.), merged into one mesh with ONE material 'city_lowrise_atlas' and ONE shared 2048x2048 albedo atlas 'city_lowrise_atlas.jpg' (Resources/Textures/CityLowRise). The atlas holds all used city2 textures at native tiny resolution (resized only if >512 px; ortocity 1920x1080 region stored 512x288; texture-less 'Material' faces point at a 8x8 grey cell), with 4 px gutters (2 px clamped-edge bleed per side). Every FBX's UVs are remapped into its source textures' atlas regions; source UVs outside 0..1 were split/wrapped per triangle at integer UV boundaries (clamp-safe 0..1, atlas material should use Clamp wrap). Pivot base-centred: X/Z bbox centre 0, min Y 0; original orientation kept; Y-up FBX, 1 unit = 1 m at the diorama's native (semi-miniature) scale; transforms applied. PERFORMANCE: every exported model is <=283 triangles (no model above 350). Reduction (Blender Decimate, UVs preserved): models already <=280 source tris are kept exact (except 168-tri orto-edificio22 .007/.020 whose tiled UVs exploded after atlas wrap -> Collapse to ~300); heavy models (>280 tris) first get a Planar dissolve (5 deg, keeps facade textures intact on coplanar quads) and are then Collapse-decimated to ~272 tris where still needed; the white/blue tech-facade tower family collapses to clean 30/60/90/120-tri boxes purely via Planar dissolve. Excluded: ground/roads/verandas, cars/buses, tiny AC/trash/kiosks/sign clutter, facade-only or roof-only pieces, and source objects that could not be reduced under budget cleanly (hospitalcompleto .002/.003/.005/.006: Collapse floors at 554+ tris or mangles the mesh; orto-edificio22 .011/.033 and ortotechocarcel-ladoventanas2: tiled UVs multiply triangles / Collapse floors at 482 tris). width = exported X extent, depth = exported Z extent, height = exported Y extent (metres, native). realWorldHeight is an estimate in real metres from the storey count (~3 m/storey; 1F shop ~4.2-4.8 m) and realWorldScale = realWorldHeight / height (uniform Unity scale hint to read at real street scale). atlasRect = primary (largest) atlas region used by the model, pixel coords top-left origin; atlasRects = all regions used; tris measured after FBX round-trip.",
+  "units": "metres",
+  "texture": "city_lowrise_atlas",
+  "atlas": {
+    "texture": "city_lowrise_atlas",
+    "file": "Textures/CityLowRise/city_lowrise_atlas.jpg",
+    "width": 2048,
+    "height": 2048,
+    "wrap": "clamp",
+    "origin": "top-left",
+    "regions": {
+      "ciudadortogonal-MOD.jpg": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "hospitalladoventanas.png.001": {
+        "x": 1545,
+        "y": 4,
+        "width": 90,
+        "height": 259
+      },
+      "hospitaltecho-mod.png": {
+        "x": 4,
+        "y": 4,
+        "width": 200,
+        "height": 472
+      },
+      "hospitaltecho.png.001": {
+        "x": 208,
+        "y": 4,
+        "width": 200,
+        "height": 472
+      },
+      "ortclosetelectricotecho.png": {
+        "x": 776,
+        "y": 664,
+        "width": 40,
+        "height": 56
+      },
+      "orto-edificio22-adosolocemento.png": {
+        "x": 820,
+        "y": 664,
+        "width": 138,
+        "height": 41
+      },
+      "orto-edificio22-ladoventanas.png": {
+        "x": 1016,
+        "y": 480,
+        "width": 171,
+        "height": 147
+      },
+      "orto-edificio22-techoybase.png": {
+        "x": 1191,
+        "y": 480,
+        "width": 140,
+        "height": 141
+      },
+      "ortocasuchadetecho-allparts.png": {
+        "x": 1445,
+        "y": 480,
+        "width": 105,
+        "height": 126
+      },
+      "ortoedificio-frontal-frontal.png": {
+        "x": 4,
+        "y": 480,
+        "width": 294,
+        "height": 180
+      },
+      "ortoedificioceleste-frontal-MOD.png": {
+        "x": 398,
+        "y": 480,
+        "width": 278,
+        "height": 165
+      },
+      "ortoedificioceleste-lado.png": {
+        "x": 680,
+        "y": 480,
+        "width": 101,
+        "height": 162
+      },
+      "ortoedificioceleste-techo-mod.jpg": {
+        "x": 1716,
+        "y": 480,
+        "width": 264,
+        "height": 90
+      },
+      "ortoedificioceleste-techo.png": {
+        "x": 4,
+        "y": 664,
+        "width": 264,
+        "height": 90
+      },
+      "ortoedificiocontechorojo-ladoventanas.png": {
+        "x": 1639,
+        "y": 4,
+        "width": 136,
+        "height": 222
+      },
+      "ortoedificiocontechorojo-techo-extension-techo.png": {
+        "x": 1554,
+        "y": 480,
+        "width": 158,
+        "height": 94
+      },
+      "ortoedificiocontechorojo-techo.png": {
+        "x": 1065,
+        "y": 4,
+        "width": 134,
+        "height": 271
+      },
+      "ortoedificiorojo-frontal.png": {
+        "x": 1816,
+        "y": 4,
+        "width": 184,
+        "height": 184
+      },
+      "ortoedificiorojo-techo.png": {
+        "x": 401,
+        "y": 664,
+        "width": 190,
+        "height": 80
+      },
+      "ortoedificiotechoceleste -lado1ventana.png": {
+        "x": 272,
+        "y": 664,
+        "width": 125,
+        "height": 88
+      },
+      "ortoedificiotechoceleste -ladoventanas.png": {
+        "x": 1779,
+        "y": 4,
+        "width": 33,
+        "height": 214
+      },
+      "ortoedificiotechoceleste -techo.jpg": {
+        "x": 412,
+        "y": 4,
+        "width": 133,
+        "height": 371
+      },
+      "ortotechocarcel-cuartitoeneltecho.png": {
+        "x": 785,
+        "y": 480,
+        "width": 227,
+        "height": 148
+      },
+      "ortotechocarcel-ladoventanas.png": {
+        "x": 302,
+        "y": 480,
+        "width": 92,
+        "height": 176
+      },
+      "ortotechocarcel-ladoventanas2.png": {
+        "x": 1335,
+        "y": 480,
+        "width": 106,
+        "height": 141
+      },
+      "techolocalcomercialoxxo-Mod.png": {
+        "x": 1203,
+        "y": 4,
+        "width": 167,
+        "height": 267
+      },
+      "techolocalcomercialoxxo.png": {
+        "x": 1374,
+        "y": 4,
+        "width": 167,
+        "height": 267
+      },
+      "vitrinalocalcomercialoxxo.png": {
+        "x": 595,
+        "y": 664,
+        "width": 177,
+        "height": 64
+      }
+    }
+  },
+  "buildings": [
+    {
+      "file": "lowrise_0",
+      "source": "ortoedificiorojo-frontal",
+      "sourceCollection": "Collection",
+      "description": "red-front 2-storey residential block with balconies",
+      "category": "house",
+      "texture": "city_lowrise_atlas",
+      "width": 3.04,
+      "depth": 1.78,
+      "height": 2.39,
+      "realWorldHeight": 6.5,
+      "realWorldScale": 2.721,
+      "storeysEstimate": 2,
+      "tris": 178,
+      "atlasRect": {
+        "x": 1816,
+        "y": 4,
+        "width": 184,
+        "height": 184
+      },
+      "atlasRects": [
+        {
+          "x": 401,
+          "y": 664,
+          "width": 190,
+          "height": 80
+        },
+        {
+          "x": 1816,
+          "y": 4,
+          "width": 184,
+          "height": 184
+        }
+      ]
+    },
+    {
+      "file": "lowrise_1",
+      "source": "ortoedificiorojo-frontal.001",
+      "sourceCollection": "Collection",
+      "description": "red-front 2-storey residential block, perpendicular-facing variant",
+      "category": "house",
+      "texture": "city_lowrise_atlas",
+      "width": 1.78,
+      "depth": 3.04,
+      "height": 2.39,
+      "realWorldHeight": 6.5,
+      "realWorldScale": 2.721,
+      "storeysEstimate": 2,
+      "tris": 186,
+      "atlasRect": {
+        "x": 1816,
+        "y": 4,
+        "width": 184,
+        "height": 184
+      },
+      "atlasRects": [
+        {
+          "x": 401,
+          "y": 664,
+          "width": 190,
+          "height": 80
+        },
+        {
+          "x": 1816,
+          "y": 4,
+          "width": 184,
+          "height": 184
+        }
+      ]
+    },
+    {
+      "file": "lowrise_2",
+      "source": "techolocalcomercialoxxo.014",
+      "sourceCollection": "Collection",
+      "description": "1-storey local house/shop with dark roof",
+      "category": "house",
+      "texture": "city_lowrise_atlas",
+      "width": 2.58,
+      "depth": 3.6,
+      "height": 1.05,
+      "realWorldHeight": 4.2,
+      "realWorldScale": 3.991,
+      "storeysEstimate": 1,
+      "tris": 176,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_3",
+      "source": "techolocalcomercialoxxo.009",
+      "sourceCollection": "Collection",
+      "description": "1-storey small shop/house, white roof",
+      "category": "shop",
+      "texture": "city_lowrise_atlas",
+      "width": 1.27,
+      "depth": 3.01,
+      "height": 1.06,
+      "realWorldHeight": 4.2,
+      "realWorldScale": 3.973,
+      "storeysEstimate": 1,
+      "tris": 176,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_4",
+      "source": "techolocalcomercialoxxo.017",
+      "sourceCollection": "Collection",
+      "description": "1-storey local house/shop, flat roof",
+      "category": "house",
+      "texture": "city_lowrise_atlas",
+      "width": 3.46,
+      "depth": 1.88,
+      "height": 1.3,
+      "realWorldHeight": 4.5,
+      "realWorldScale": 3.462,
+      "storeysEstimate": 1,
+      "tris": 176,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_5",
+      "source": "techolocalcomercialoxxo",
+      "sourceCollection": "Collection",
+      "description": "OXXO single-storey convenience store",
+      "category": "store",
+      "texture": "city_lowrise_atlas",
+      "width": 2.51,
+      "depth": 4.02,
+      "height": 1.2,
+      "realWorldHeight": 4.5,
+      "realWorldScale": 3.761,
+      "storeysEstimate": 1,
+      "tris": 271,
+      "atlasRect": {
+        "x": 1203,
+        "y": 4,
+        "width": 167,
+        "height": 267
+      },
+      "atlasRects": [
+        {
+          "x": 595,
+          "y": 664,
+          "width": 177,
+          "height": 64
+        },
+        {
+          "x": 1203,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_6",
+      "source": "otcholocalcomercial-completo",
+      "sourceCollection": "Collection",
+      "description": "OXXO corner convenience store with awnings and roof units",
+      "category": "store",
+      "texture": "city_lowrise_atlas",
+      "width": 3.41,
+      "depth": 4.25,
+      "height": 1.29,
+      "realWorldHeight": 4.8,
+      "realWorldScale": 3.713,
+      "storeysEstimate": 1,
+      "tris": 277,
+      "atlasRect": {
+        "x": 1203,
+        "y": 4,
+        "width": 167,
+        "height": 267
+      },
+      "atlasRects": [
+        {
+          "x": 595,
+          "y": 664,
+          "width": 177,
+          "height": 64
+        },
+        {
+          "x": 1203,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_7",
+      "source": "techolocalcomercialoxxo.054",
+      "sourceCollection": "Collection",
+      "description": "small OXXO kiosk/single-storey store",
+      "category": "shop",
+      "texture": "city_lowrise_atlas",
+      "width": 1.56,
+      "depth": 2.46,
+      "height": 1.22,
+      "realWorldHeight": 4.2,
+      "realWorldScale": 3.435,
+      "storeysEstimate": 1,
+      "tris": 279,
+      "atlasRect": {
+        "x": 1203,
+        "y": 4,
+        "width": 167,
+        "height": 267
+      },
+      "atlasRects": [
+        {
+          "x": 595,
+          "y": 664,
+          "width": 177,
+          "height": 64
+        },
+        {
+          "x": 1203,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_8",
+      "source": "ortoedificioceleste-techo",
+      "sourceCollection": "Collection",
+      "description": "2-storey corner commercial building with rooftop unit",
+      "category": "shop",
+      "texture": "city_lowrise_atlas",
+      "width": 3.54,
+      "depth": 1.34,
+      "height": 2.55,
+      "realWorldHeight": 6.5,
+      "realWorldScale": 2.554,
+      "storeysEstimate": 2,
+      "tris": 142,
+      "atlasRect": {
+        "x": 398,
+        "y": 480,
+        "width": 278,
+        "height": 165
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 664,
+          "width": 264,
+          "height": 90
+        },
+        {
+          "x": 398,
+          "y": 480,
+          "width": 278,
+          "height": 165
+        },
+        {
+          "x": 680,
+          "y": 480,
+          "width": 101,
+          "height": 162
+        },
+        {
+          "x": 1716,
+          "y": 480,
+          "width": 264,
+          "height": 90
+        }
+      ]
+    },
+    {
+      "file": "lowrise_9",
+      "source": "ortoedificioceleste-techo.001",
+      "sourceCollection": "Collection",
+      "description": "ultra-low-poly 2-storey corner block (simplified commercial box)",
+      "category": "tiny",
+      "texture": "city_lowrise_atlas",
+      "width": 3.5,
+      "depth": 1.34,
+      "height": 2.42,
+      "realWorldHeight": 6,
+      "realWorldScale": 2.479,
+      "storeysEstimate": 2,
+      "tris": 22,
+      "atlasRect": {
+        "x": 398,
+        "y": 480,
+        "width": 278,
+        "height": 165
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 664,
+          "width": 264,
+          "height": 90
+        },
+        {
+          "x": 398,
+          "y": 480,
+          "width": 278,
+          "height": 165
+        },
+        {
+          "x": 680,
+          "y": 480,
+          "width": 101,
+          "height": 162
+        },
+        {
+          "x": 1716,
+          "y": 480,
+          "width": 264,
+          "height": 90
+        }
+      ]
+    },
+    {
+      "file": "lowrise_10",
+      "source": "ortoedificio-frontal-frontal.002",
+      "sourceCollection": "Collection",
+      "description": "compact pink-roof apartment block (short variant)",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 3.39,
+      "depth": 7.41,
+      "height": 3.85,
+      "realWorldHeight": 12,
+      "realWorldScale": 3.119,
+      "storeysEstimate": 4,
+      "tris": 254,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 480,
+          "width": 294,
+          "height": 180
+        },
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        }
+      ]
+    },
+    {
+      "file": "lowrise_11",
+      "source": "ortoedificio-frontal-frontal.003",
+      "sourceCollection": "Collection",
+      "description": "compact pink-roof apartment block (long variant)",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 3.39,
+      "depth": 7.94,
+      "height": 3.85,
+      "realWorldHeight": 12,
+      "realWorldScale": 3.119,
+      "storeysEstimate": 4,
+      "tris": 254,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 480,
+          "width": 294,
+          "height": 180
+        },
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        }
+      ]
+    },
+    {
+      "file": "lowrise_12",
+      "source": "ortoedificio-frontal-frontal",
+      "sourceCollection": "Collection",
+      "description": "large L-shaped pink-roof apartment block",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 11.36,
+      "depth": 15.86,
+      "height": 4.99,
+      "realWorldHeight": 13,
+      "realWorldScale": 2.603,
+      "storeysEstimate": 4,
+      "tris": 272,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 480,
+          "width": 294,
+          "height": 180
+        },
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        }
+      ]
+    },
+    {
+      "file": "lowrise_13",
+      "source": "ortoedificio-frontal-frontal.001",
+      "sourceCollection": "Collection",
+      "description": "large L-shaped pink-roof apartment block (altered facade variant)",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 11.36,
+      "depth": 15.86,
+      "height": 4.99,
+      "realWorldHeight": 13,
+      "realWorldScale": 2.603,
+      "storeysEstimate": 4,
+      "tris": 274,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 480,
+          "width": 294,
+          "height": 180
+        },
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        }
+      ]
+    },
+    {
+      "file": "lowrise_14",
+      "source": "ortoedificiocontechorojo-",
+      "sourceCollection": "EdificioTechoRojoCOmpleto",
+      "description": "red-roof multi-storey apartment block (EdificioTechoRojoCOmpleto module)",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 2.72,
+      "depth": 5,
+      "height": 4.14,
+      "realWorldHeight": 24,
+      "realWorldScale": 5.795,
+      "storeysEstimate": 8,
+      "tris": 280,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 4,
+          "width": 200,
+          "height": 472
+        },
+        {
+          "x": 208,
+          "y": 4,
+          "width": 200,
+          "height": 472
+        },
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        },
+        {
+          "x": 776,
+          "y": 664,
+          "width": 40,
+          "height": 56
+        },
+        {
+          "x": 1065,
+          "y": 4,
+          "width": 134,
+          "height": 271
+        },
+        {
+          "x": 1203,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        },
+        {
+          "x": 1445,
+          "y": 480,
+          "width": 105,
+          "height": 126
+        },
+        {
+          "x": 1545,
+          "y": 4,
+          "width": 90,
+          "height": 259
+        },
+        {
+          "x": 1554,
+          "y": 480,
+          "width": 158,
+          "height": 94
+        },
+        {
+          "x": 1639,
+          "y": 4,
+          "width": 136,
+          "height": 222
+        }
+      ]
+    },
+    {
+      "file": "lowrise_15",
+      "source": "ortoedificiocontechorojo-.001",
+      "sourceCollection": "EdificioTechoRojoCOmpleto",
+      "description": "ultra-low-poly simplified red-roof apartment block (84 tris)",
+      "category": "tiny",
+      "texture": "city_lowrise_atlas",
+      "width": 1.98,
+      "depth": 4.99,
+      "height": 3.98,
+      "realWorldHeight": 18,
+      "realWorldScale": 4.522,
+      "storeysEstimate": 6,
+      "tris": 92,
+      "atlasRect": {
+        "x": 1065,
+        "y": 4,
+        "width": 134,
+        "height": 271
+      },
+      "atlasRects": [
+        {
+          "x": 1065,
+          "y": 4,
+          "width": 134,
+          "height": 271
+        },
+        {
+          "x": 1639,
+          "y": 4,
+          "width": 136,
+          "height": 222
+        }
+      ]
+    },
+    {
+      "file": "lowrise_16",
+      "source": "ortoedificiocontechorojo-.008",
+      "sourceCollection": "EdificioTechoRojoCOmpleto",
+      "description": "ultra-low-poly simplified red-roof apartment block, wide variant",
+      "category": "tiny",
+      "texture": "city_lowrise_atlas",
+      "width": 2.75,
+      "depth": 4.99,
+      "height": 3.98,
+      "realWorldHeight": 18,
+      "realWorldScale": 4.522,
+      "storeysEstimate": 6,
+      "tris": 96,
+      "atlasRect": {
+        "x": 1065,
+        "y": 4,
+        "width": 134,
+        "height": 271
+      },
+      "atlasRects": [
+        {
+          "x": 1065,
+          "y": 4,
+          "width": 134,
+          "height": 271
+        },
+        {
+          "x": 1639,
+          "y": 4,
+          "width": 136,
+          "height": 222
+        }
+      ]
+    },
+    {
+      "file": "lowrise_17",
+      "source": "ortotechocarcel-cuartitoeneltecho.011",
+      "sourceCollection": "Collection",
+      "description": "white/grey 5-storey apartment block with roof rooms",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 3.53,
+      "depth": 2,
+      "height": 4.11,
+      "realWorldHeight": 15,
+      "realWorldScale": 3.651,
+      "storeysEstimate": 5,
+      "tris": 283,
+      "atlasRect": {
+        "x": 785,
+        "y": 480,
+        "width": 227,
+        "height": 148
+      },
+      "atlasRects": [
+        {
+          "x": 302,
+          "y": 480,
+          "width": 92,
+          "height": 176
+        },
+        {
+          "x": 785,
+          "y": 480,
+          "width": 227,
+          "height": 148
+        },
+        {
+          "x": 962,
+          "y": 664,
+          "width": 8,
+          "height": 8
+        },
+        {
+          "x": 1335,
+          "y": 480,
+          "width": 106,
+          "height": 141
+        }
+      ]
+    },
+    {
+      "file": "lowrise_18",
+      "source": "ortotechocarcel-cuartitoeneltecho.007",
+      "sourceCollection": "Collection",
+      "description": "compact 3-storey apartment block",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 2.25,
+      "depth": 1.45,
+      "height": 2.97,
+      "realWorldHeight": 9.5,
+      "realWorldScale": 3.202,
+      "storeysEstimate": 3,
+      "tris": 283,
+      "atlasRect": {
+        "x": 785,
+        "y": 480,
+        "width": 227,
+        "height": 148
+      },
+      "atlasRects": [
+        {
+          "x": 302,
+          "y": 480,
+          "width": 92,
+          "height": 176
+        },
+        {
+          "x": 785,
+          "y": 480,
+          "width": 227,
+          "height": 148
+        },
+        {
+          "x": 962,
+          "y": 664,
+          "width": 8,
+          "height": 8
+        },
+        {
+          "x": 1335,
+          "y": 480,
+          "width": 106,
+          "height": 141
+        }
+      ]
+    },
+    {
+      "file": "lowrise_19",
+      "source": "techolocalcomercialoxxo.032",
+      "sourceCollection": "Collection",
+      "description": "OXXO single-storey store, wide 4.0 m corner variant",
+      "category": "store",
+      "texture": "city_lowrise_atlas",
+      "width": 4.02,
+      "depth": 2.51,
+      "height": 1.06,
+      "realWorldHeight": 4.5,
+      "realWorldScale": 4.26,
+      "storeysEstimate": 1,
+      "tris": 272,
+      "atlasRect": {
+        "x": 1203,
+        "y": 4,
+        "width": 167,
+        "height": 267
+      },
+      "atlasRects": [
+        {
+          "x": 595,
+          "y": 664,
+          "width": 177,
+          "height": 64
+        },
+        {
+          "x": 1203,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_20",
+      "source": "techolocalcomercialoxxo.048",
+      "sourceCollection": "Collection",
+      "description": "narrow 3-storey shophouse",
+      "category": "shophouse",
+      "texture": "city_lowrise_atlas",
+      "width": 1.27,
+      "depth": 3.01,
+      "height": 2.47,
+      "realWorldHeight": 9.5,
+      "realWorldScale": 3.84,
+      "storeysEstimate": 3,
+      "tris": 272,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_21",
+      "source": "orto-edificio22-completo",
+      "sourceCollection": "Collection",
+      "description": "compact yellow/blue 3-storey corner block",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 2.05,
+      "depth": 2.08,
+      "height": 2.72,
+      "realWorldHeight": 9,
+      "realWorldScale": 3.303,
+      "storeysEstimate": 3,
+      "tris": 251,
+      "atlasRect": {
+        "x": 1016,
+        "y": 480,
+        "width": 171,
+        "height": 147
+      },
+      "atlasRects": [
+        {
+          "x": 820,
+          "y": 664,
+          "width": 138,
+          "height": 41
+        },
+        {
+          "x": 1016,
+          "y": 480,
+          "width": 171,
+          "height": 147
+        },
+        {
+          "x": 1191,
+          "y": 480,
+          "width": 140,
+          "height": 141
+        }
+      ]
+    },
+    {
+      "file": "lowrise_22",
+      "source": "orto-edificio22-completo.007",
+      "sourceCollection": "Collection",
+      "description": "yellow/blue 4-storey corner block",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 2.05,
+      "depth": 2.08,
+      "height": 4.18,
+      "realWorldHeight": 12,
+      "realWorldScale": 2.873,
+      "storeysEstimate": 4,
+      "tris": 303,
+      "atlasRect": {
+        "x": 1016,
+        "y": 480,
+        "width": 171,
+        "height": 147
+      },
+      "atlasRects": [
+        {
+          "x": 820,
+          "y": 664,
+          "width": 138,
+          "height": 41
+        },
+        {
+          "x": 1016,
+          "y": 480,
+          "width": 171,
+          "height": 147
+        },
+        {
+          "x": 1191,
+          "y": 480,
+          "width": 140,
+          "height": 141
+        }
+      ]
+    },
+    {
+      "file": "lowrise_23",
+      "source": "ortoedificiotechoceleste -COMPLETO.003",
+      "sourceCollection": "edificiotechoblancoalladodelrojo-COMPLETO",
+      "description": "white/blue tech-facade block, 2-storey",
+      "category": "tower",
+      "texture": "city_lowrise_atlas",
+      "width": 1.47,
+      "depth": 4.06,
+      "height": 2.03,
+      "realWorldHeight": 6.5,
+      "realWorldScale": 3.198,
+      "storeysEstimate": 2,
+      "tris": 30,
+      "atlasRect": {
+        "x": 412,
+        "y": 4,
+        "width": 133,
+        "height": 371
+      },
+      "atlasRects": [
+        {
+          "x": 272,
+          "y": 664,
+          "width": 125,
+          "height": 88
+        },
+        {
+          "x": 412,
+          "y": 4,
+          "width": 133,
+          "height": 371
+        },
+        {
+          "x": 1779,
+          "y": 4,
+          "width": 33,
+          "height": 214
+        }
+      ]
+    },
+    {
+      "file": "lowrise_24",
+      "source": "ortoedificiotechoceleste -COMPLETO",
+      "sourceCollection": "edificiotechoblancoalladodelrojo-COMPLETO",
+      "description": "white/blue tech-facade block, 4-storey",
+      "category": "tower",
+      "texture": "city_lowrise_atlas",
+      "width": 1.47,
+      "depth": 4.06,
+      "height": 4.04,
+      "realWorldHeight": 12,
+      "realWorldScale": 2.97,
+      "storeysEstimate": 4,
+      "tris": 60,
+      "atlasRect": {
+        "x": 412,
+        "y": 4,
+        "width": 133,
+        "height": 371
+      },
+      "atlasRects": [
+        {
+          "x": 272,
+          "y": 664,
+          "width": 125,
+          "height": 88
+        },
+        {
+          "x": 412,
+          "y": 4,
+          "width": 133,
+          "height": 371
+        },
+        {
+          "x": 1779,
+          "y": 4,
+          "width": 33,
+          "height": 214
+        }
+      ]
+    },
+    {
+      "file": "lowrise_25",
+      "source": "ortoedificiotechoceleste -COMPLETO.005",
+      "sourceCollection": "edificiotechoblancoalladodelrojo-COMPLETO",
+      "description": "white/blue tech-facade tower, 6-storey",
+      "category": "tower",
+      "texture": "city_lowrise_atlas",
+      "width": 1.47,
+      "depth": 4.06,
+      "height": 6.05,
+      "realWorldHeight": 18,
+      "realWorldScale": 2.976,
+      "storeysEstimate": 6,
+      "tris": 90,
+      "atlasRect": {
+        "x": 412,
+        "y": 4,
+        "width": 133,
+        "height": 371
+      },
+      "atlasRects": [
+        {
+          "x": 272,
+          "y": 664,
+          "width": 125,
+          "height": 88
+        },
+        {
+          "x": 412,
+          "y": 4,
+          "width": 133,
+          "height": 371
+        },
+        {
+          "x": 1779,
+          "y": 4,
+          "width": 33,
+          "height": 214
+        }
+      ]
+    },
+    {
+      "file": "lowrise_26",
+      "source": "ortoedificiotechoceleste -COMPLETO.006",
+      "sourceCollection": "edificiotechoblancoalladodelrojo-COMPLETO",
+      "description": "white/blue tech-facade tower, 8-storey",
+      "category": "tower",
+      "texture": "city_lowrise_atlas",
+      "width": 1.47,
+      "depth": 4.06,
+      "height": 8.06,
+      "realWorldHeight": 24,
+      "realWorldScale": 2.979,
+      "storeysEstimate": 8,
+      "tris": 120,
+      "atlasRect": {
+        "x": 412,
+        "y": 4,
+        "width": 133,
+        "height": 371
+      },
+      "atlasRects": [
+        {
+          "x": 272,
+          "y": 664,
+          "width": 125,
+          "height": 88
+        },
+        {
+          "x": 412,
+          "y": 4,
+          "width": 133,
+          "height": 371
+        },
+        {
+          "x": 1779,
+          "y": 4,
+          "width": 33,
+          "height": 214
+        }
+      ]
+    },
+    {
+      "file": "lowrise_27",
+      "source": "techolocalcomercialoxxo.041",
+      "sourceCollection": "Collection",
+      "description": "1-storey local house/shop, long white-roof variant",
+      "category": "house",
+      "texture": "city_lowrise_atlas",
+      "width": 3.46,
+      "depth": 1.88,
+      "height": 1.3,
+      "realWorldHeight": 4.5,
+      "realWorldScale": 3.462,
+      "storeysEstimate": 1,
+      "tris": 184,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_28",
+      "source": "techolocalcomercialoxxo.045",
+      "sourceCollection": "Collection",
+      "description": "OXXO single-storey store, opposite-facing variant",
+      "category": "store",
+      "texture": "city_lowrise_atlas",
+      "width": 2.51,
+      "depth": 4.02,
+      "height": 1.22,
+      "realWorldHeight": 4.5,
+      "realWorldScale": 3.681,
+      "storeysEstimate": 1,
+      "tris": 279,
+      "atlasRect": {
+        "x": 1203,
+        "y": 4,
+        "width": 167,
+        "height": 267
+      },
+      "atlasRects": [
+        {
+          "x": 595,
+          "y": 664,
+          "width": 177,
+          "height": 64
+        },
+        {
+          "x": 1203,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        },
+        {
+          "x": 1374,
+          "y": 4,
+          "width": 167,
+          "height": 267
+        }
+      ]
+    },
+    {
+      "file": "lowrise_29",
+      "source": "ortoedificio-frontal-frontal.005",
+      "sourceCollection": "Collection",
+      "description": "compact pink-roof apartment block (third corner variant)",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 3.39,
+      "depth": 7.94,
+      "height": 3.85,
+      "realWorldHeight": 12,
+      "realWorldScale": 3.119,
+      "storeysEstimate": 4,
+      "tris": 254,
+      "atlasRect": {
+        "x": 549,
+        "y": 4,
+        "width": 512,
+        "height": 288
+      },
+      "atlasRects": [
+        {
+          "x": 4,
+          "y": 480,
+          "width": 294,
+          "height": 180
+        },
+        {
+          "x": 549,
+          "y": 4,
+          "width": 512,
+          "height": 288
+        }
+      ]
+    },
+    {
+      "file": "lowrise_30",
+      "source": "orto-edificio22-completo.018",
+      "sourceCollection": "Collection",
+      "description": "compact yellow/blue 3-storey block, larger footprint variant",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 2.51,
+      "depth": 2.55,
+      "height": 3.33,
+      "realWorldHeight": 9,
+      "realWorldScale": 2.704,
+      "storeysEstimate": 3,
+      "tris": 251,
+      "atlasRect": {
+        "x": 1016,
+        "y": 480,
+        "width": 171,
+        "height": 147
+      },
+      "atlasRects": [
+        {
+          "x": 820,
+          "y": 664,
+          "width": 138,
+          "height": 41
+        },
+        {
+          "x": 1016,
+          "y": 480,
+          "width": 171,
+          "height": 147
+        },
+        {
+          "x": 1191,
+          "y": 480,
+          "width": 140,
+          "height": 141
+        }
+      ]
+    },
+    {
+      "file": "lowrise_31",
+      "source": "orto-edificio22-completo.020",
+      "sourceCollection": "Collection",
+      "description": "slim yellow/blue 4-storey block",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 1.62,
+      "depth": 1.76,
+      "height": 4.18,
+      "realWorldHeight": 12,
+      "realWorldScale": 2.873,
+      "storeysEstimate": 4,
+      "tris": 302,
+      "atlasRect": {
+        "x": 1016,
+        "y": 480,
+        "width": 171,
+        "height": 147
+      },
+      "atlasRects": [
+        {
+          "x": 820,
+          "y": 664,
+          "width": 138,
+          "height": 41
+        },
+        {
+          "x": 1016,
+          "y": 480,
+          "width": 171,
+          "height": 147
+        },
+        {
+          "x": 1191,
+          "y": 480,
+          "width": 140,
+          "height": 141
+        }
+      ]
+    },
+    {
+      "file": "lowrise_32",
+      "source": "ortotechocarcel-cuartitoeneltecho.002",
+      "sourceCollection": "Collection",
+      "description": "compact 3-storey apartment block (alternate orientation)",
+      "category": "apartment",
+      "texture": "city_lowrise_atlas",
+      "width": 1.32,
+      "depth": 2.67,
+      "height": 2.71,
+      "realWorldHeight": 9.5,
+      "realWorldScale": 3.502,
+      "storeysEstimate": 3,
+      "tris": 283,
+      "atlasRect": {
+        "x": 785,
+        "y": 480,
+        "width": 227,
+        "height": 148
+      },
+      "atlasRects": [
+        {
+          "x": 302,
+          "y": 480,
+          "width": 92,
+          "height": 176
+        },
+        {
+          "x": 785,
+          "y": 480,
+          "width": 227,
+          "height": 148
+        },
+        {
+          "x": 962,
+          "y": 664,
+          "width": 8,
+          "height": 8
+        },
+        {
+          "x": 1335,
+          "y": 480,
+          "width": 106,
+          "height": 141
+        }
+      ]
+    }
+  ]
+}

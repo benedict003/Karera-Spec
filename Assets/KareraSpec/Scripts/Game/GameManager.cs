@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -12,7 +13,7 @@ namespace KareraSpec
     /// </summary>
     public class GameManager : MonoBehaviour
     {
-        enum State { Menu, Garage, Countdown, Racing, Paused, Finished }
+        enum State { Menu, Garage, Loading, Countdown, Racing, Paused, Finished }
 
         static readonly string[] BotNames = { "Mika", "Ren", "Sora", "Vale", "Noa" };
         static readonly Vector3 PodiumPos = new Vector3(500f, 0f, 500f);
@@ -24,6 +25,7 @@ namespace KareraSpec
         public string GarageCarId { get; private set; } = "coupe";
 
         public VehicleController PlayerCtrl => _playerBuilt != null ? _playerBuilt.Controller : null;
+        public string DebugStateName => _state.ToString();
         public Transform PlayerRoot => _playerBuilt != null && _playerBuilt.Root != null ? _playerBuilt.Root.transform : null;
         public bool IsFullMapWorld => _trackBuilder != null && _trackBuilder.IsFullMapTrack;
         public float PlayerRouteDistance => _playerDistance;
@@ -58,9 +60,11 @@ namespace KareraSpec
         public float SunWarmth = 0.7f; // 0 = white sun, 1 = full golden tint
         Light _sunLight;
 
-        // Phase 3 post-processing tunables (ACES grade + vignette; bloom is
-        // strong-GPU only). Applied once at startup.
-        public float PostExposure = 0.9f;
+        // Phase 3 post-processing tunables (AgX tone map + grade + vignette;
+        // bloom is strong-GPU only). Applied once at startup. PostExposure is
+        // a linear multiplier: start at 1.0, tune only inside 0.8 .. 1.3
+        // (KareraPostFx converts it to EV and clamps it).
+        public float PostExposure = 1.3f;
         public float GradeContrast = 14f;
         public float GradeSaturation = 20f;
         public float VignetteIntensity = 0.20f;
@@ -68,6 +72,9 @@ namespace KareraSpec
         UnityEngine.Rendering.Volume _postVolume;
 
         KareraUI _ui;
+        LoadingScreen _loading;
+        bool _editorMode; // 3D FullMap editor (-mapEditor): own camera/input/streaming
+        bool _loadingRace;
         EngineAudio _engine;
         ChaseCamera _chaseCam;
         Camera _cam;
@@ -89,6 +96,10 @@ namespace KareraSpec
         float _countdownTimer;
         float _returnToRoadTimer = -1f; // >=0: counting down (1.50s) to return-to-road via R
         bool _rPrevHeld;    // previous frame's return-key level (edge detection, self-syncing)
+        // Spec 10 weather state (game-wide): G toggles rain; RainWetness ramps
+        // toward the toggle target and every car lerps its sim config toward it.
+        static bool _rainOn;
+        public static float RainWetness { get; private set; }
         float _rHoldTime;   // accumulated hold time (covers flickery/ghosted key contact)
         bool _rHoldLock;    // latched until key release after a successful trigger
         bool _returnPending; // R pressed during Countdown -> start return at GO
@@ -105,7 +116,10 @@ namespace KareraSpec
         float _fmOffRoadScan;
         float _fmOffRoadTimer;
         float _fmOffRoadDist;
+        float _fmOffRoadDrop;
+        const float RaceOffRoadMinReturnDistance = 20f;
         bool _fmOffRoadWarned;
+        float _fmFlippedTimer;
         readonly List<bool> _botFinished = new List<bool>();
 
         void Awake()
@@ -118,6 +132,8 @@ namespace KareraSpec
             _ui = GetComponent<KareraUI>() ?? gameObject.AddComponent<KareraUI>();
             _engine = GetComponent<EngineAudio>() ?? gameObject.AddComponent<EngineAudio>();
             if (GetComponent<FpsCounter>() == null) gameObject.AddComponent<FpsCounter>();
+            // Dev diagnostics (`-perf`): frame-time windows + streaming events.
+            if (KareraPerf.Enabled && GetComponent<PerfProbe>() == null) gameObject.AddComponent<PerfProbe>();
         }
 
         void OnDestroy()
@@ -133,15 +149,177 @@ namespace KareraSpec
             {
                 _cam.farClipPlane = 6200f; // far terrain collar + fully fogged horizon (see BuildFullMapFarTerrain)
                 _chaseCam = _cam.GetComponent<ChaseCamera>() ?? _cam.gameObject.AddComponent<ChaseCamera>();
+                // Dev tuning: `-exposure <mult>` overrides PostExposure at boot
+                // (still clamped to 0.8 .. 1.3 inside KareraPostFx).
+                var expArgs = System.Environment.GetCommandLineArgs();
+                int expArg = System.Array.IndexOf(expArgs, "-exposure");
+                if (expArg >= 0 && expArg + 1 < expArgs.Length
+                    && float.TryParse(expArgs[expArg + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out float expMul))
+                    PostExposure = expMul;
                 SetupPostFx();
             }
             _ui.Manager = this;
+            var loadingGo = new GameObject("LoadingScreen");
+            loadingGo.transform.SetParent(transform, false);
+            _loading = loadingGo.AddComponent<LoadingScreen>();
             BuildPodium();
             GoMenu();
             // Ops/dev: `-optimalTune` applies the optimal tune to the current
             // car at boot (e.g. to re-tune a save after a balance change).
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-optimalTune") >= 0)
                 ApplyOptimalTuning();
+            // Ops/dev: `-car <id>` drives a catalogue car for this run only
+            // (does not change the saved profile), e.g. `-car impreza22b -tile C1`.
+            {
+                var carArgs = System.Environment.GetCommandLineArgs();
+                int carArg = System.Array.IndexOf(carArgs, "-car");
+                if (carArg >= 0 && carArg + 1 < carArgs.Length)
+                {
+                    GameData.Load();
+                    foreach (var c in GameData.Cars)
+                        if (c.id == carArgs[carArg + 1]) { Profile.CarId = c.id; GarageCarId = c.id; break; }
+                }
+            }
+            // Ops/dev: `-driveTest` enters Free Drive and runs a scripted held-
+            // input handling test (DriveTestProbe), then quits with a summary.
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-driveTest") >= 0)
+            {
+                var probe = gameObject.AddComponent<DriveTestProbe>();
+                probe.Manager = this;
+                StartRace(false);
+            }
+            // Ops/dev: `-tile XX` enters Free Drive and teleports to the
+            // centre road of tile A1..F4 (inspection / screenshot captures).
+            var clArgs = System.Environment.GetCommandLineArgs();
+            int tileArg = System.Array.IndexOf(clArgs, "-tile");
+            if (tileArg >= 0 && tileArg + 1 < clArgs.Length)
+            {
+                StartRace(false);
+                bool ok = TeleportToTile(clArgs[tileArg + 1].ToUpperInvariant());
+                Debug.Log($"DevTile: teleport to {clArgs[tileArg + 1]} -> {ok} (current={CurrentTileId})");
+            }
+            // 3D FullMap editor: `-mapEditor` enters the FullMap with the free-fly
+            // editor (FullMapEditorController). `-editorTest` runs a headless
+            // self test and quits.
+            if (System.Array.IndexOf(clArgs, "-mapEditor") >= 0)
+            {
+                StartRace(false);
+                StartFullMapEditorMode();
+            }
+            // Ops/dev: `-cell ci,cz` enters Free Drive and teleports onto the
+            // nearest road to that 650 m cell centre (dense urban inspection).
+            int cellArg = System.Array.IndexOf(clArgs, "-cell");
+            if (cellArg >= 0 && cellArg + 1 < clArgs.Length)
+            {
+                var parts = clArgs[cellArg + 1].Split(',');
+                if (parts.Length == 2 && int.TryParse(parts[0], out int ci) && int.TryParse(parts[1], out int cz))
+                {
+                    StartRace(false);
+                    bool ok = TeleportToCell(ci, cz);
+                    Debug.Log($"DevCell: teleport to {ci},{cz} -> {ok} (current={CurrentTileId})");
+                }
+            }
+            // Ops/dev: `-teleport x,z[,fx,fz]` enters Free Drive and parks the car
+            // on the nearest FullMap road to world (x,z), facing (fx,fz) when
+            // given - used to look at a chosen spot (e.g. a corn field) while
+            // the car stands still.
+            int tpArg = System.Array.IndexOf(clArgs, "-teleport");
+            if (tpArg >= 0 && tpArg + 1 < clArgs.Length && System.Array.IndexOf(clArgs, "-cell") < 0 && System.Array.IndexOf(clArgs, "-tour") < 0)
+            {
+                var parts = clArgs[tpArg + 1].Split(',');
+                if (parts.Length >= 2
+                    && float.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float tpx)
+                    && float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float tpz))
+                {
+                    StartRace(false);
+                    Vector3 fwd = Vector3.forward;
+                    if (parts.Length >= 4
+                        && float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float tpfx)
+                        && float.TryParse(parts[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float tpfz))
+                        fwd = new Vector3(tpfx, 0f, tpfz);
+                    Vector3 tpp = Vector3.zero, tpf = fwd;
+                    bool ok = _trackBuilder != null && _playerBuilt != null && _playerBuilt.Root != null;
+                    if (ok) ok = _trackBuilder.TryNearestRoadPoint(new Vector3(tpx, 0f, tpz), fwd, out tpp, out tpf);
+                    if (ok)
+                    {
+                        ApplyTeleport(tpp, tpf);
+                        Debug.Log($"DevTeleport: {tpx:0.0},{tpz:0.0} -> {tpp.x:0.0},{tpp.y:0.0},{tpp.z:0.0} fwd={tpf.x:0.00},{tpf.z:0.00} tile={CurrentTileId}");
+                    }
+                    else Debug.Log($"DevTeleport: {tpx:0.0},{tpz:0.0} -> no road point");
+                }
+            }
+            // Ops/dev: `-park x,z[,fx,fz]` parks the car exactly at world (x,z),
+            // off-road allowed (roadside grass inspection).
+            int parkArg = System.Array.IndexOf(clArgs, "-park");
+            if (parkArg >= 0 && parkArg + 1 < clArgs.Length && cellArg < 0 && tpArg < 0 && System.Array.IndexOf(clArgs, "-tour") < 0)
+            {
+                var parts = clArgs[parkArg + 1].Split(',');
+                if (parts.Length >= 2
+                    && float.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pkx)
+                    && float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pkz))
+                {
+                    StartRace(false);
+                    Vector3 fwd = Vector3.forward;
+                    if (parts.Length >= 4
+                        && float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pkfx)
+                        && float.TryParse(parts[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pkfz))
+                        fwd = new Vector3(pkfx, 0f, pkfz);
+                    if (_playerBuilt != null && _playerBuilt.Root != null && _trackBuilder != null)
+                    {
+                        ApplyTeleport(new Vector3(pkx, 0f, pkz), fwd);
+                        Debug.Log($"DevPark: {pkx:0.0},{pkz:0.0} fwd={fwd.x:0.00},{fwd.z:0.00}");
+                    }
+                }
+            }
+            // Ops/dev: `-tour [seconds]` drives the player car along the FullMap
+            // road-trip route so streaming runs like a real drive, then quits
+            // (use with `-perf` to record frame times; see KareraPerf.cs).
+            int tourArg = System.Array.IndexOf(clArgs, "-tour");
+            if (tourArg >= 0)
+            {
+                // Always build the race player: GoMenu may already have built a
+                // podium car (_playerBuilt != null), and the tour needs CurrentProfile.
+                StartRace(false);
+                float tourSec = 60f;
+                if (tourArg + 1 < clArgs.Length)
+                    float.TryParse(clArgs[tourArg + 1], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out tourSec);
+                var tour = gameObject.AddComponent<TourProbe>();
+                tour.Init(tourSec, 24f);
+            }
+        }
+
+        void StartFullMapEditorMode()
+        {
+            _editorMode = true;
+            if (_ui != null)
+            {
+                _ui.ShowHud(false);
+                _ui.ShowPause(false);
+                _ui.HideResults();
+                _ui.ShowMenuPanelOff();
+                _ui.ShowGaragePanelOff();
+                _ui.SetCountdown("");
+            }
+            if (_chaseCam != null) _chaseCam.enabled = false;
+            if (_playerBuilt != null && _playerBuilt.Controller != null)
+            {
+                _playerBuilt.Controller.ControlsEnabled = false;
+                var inp = _playerBuilt.Controller.GetComponent<VehicleInput>();
+                if (inp != null)
+                {
+                    // neutral scripted input: WASD/QE drive the editor camera, not the car
+                    inp.driveTestScripted = true;
+                    inp.driveTestThrottle = 0f;
+                    inp.driveTestSteerRaw = 0f;
+                    inp.driveTestFrontBrake = false;
+                    inp.driveTestHandbrake = true;
+                }
+            }
+            var ed = gameObject.AddComponent<FullMapEditorController>();
+            ed.Init(_cam, _trackBuilder, _playerBuilt != null ? _playerBuilt.Root.transform : null);
+            Debug.Log("FullMapEditor3D: editor mode started");
         }
 
         /// <summary>Perf-tuned real-time shadows: camera-centred cascades with
@@ -159,6 +337,26 @@ namespace KareraSpec
             QualitySettings.shadowDistance = weakGpu ? 110f : 170f;
             QualitySettings.shadowCascades = weakGpu ? 1 : 2; // explicit cap (quality tier otherwise inherits 4)
             QualitySettings.shadowProjection = ShadowProjection.CloseFit;
+            // URP reads its quality settings from the pipeline asset, not from
+            // QualitySettings.*: the default Ultra tier runs URP_High (HDR, MSAA
+            // 2x, 2048 shadow map, 3 cascades over 100 m, full render scale)
+            // whatever QualitySettings.shadow* says. On weak GPUs swap in
+            // Resources/Settings/URP_Weak for this session: no MSAA, 0.85 render
+            // scale, 1024 shadow map, 2 cascades over 70 m, 4 lights per object
+            // (HDR and all content stay the same).
+            string pipeName = "project default";
+            if (weakGpu)
+            {
+                var weak = Resources.Load<UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset>("Settings/URP_Weak");
+                if (weak != null)
+                {
+                    QualitySettings.renderPipeline = weak;
+                    pipeName = weak.name;
+                }
+            }
+            var activePipe = QualitySettings.renderPipeline != null
+                ? QualitySettings.renderPipeline
+                : UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
             foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
             {
                 if (l.type != LightType.Directional) continue;
@@ -171,12 +369,15 @@ namespace KareraSpec
                 if (_sunLight == null) _sunLight = l;
             }
             Debug.Log($"ConfigureSun: weakGpu={weakGpu} ({SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsMemorySize} MB) " +
-                      $"shadowRes={QualitySettings.shadowResolution} dist={QualitySettings.shadowDistance:0}m cascades={QualitySettings.shadowCascades}");
+                      $"shadowRes={QualitySettings.shadowResolution} dist={QualitySettings.shadowDistance:0}m cascades={QualitySettings.shadowCascades} " +
+                      $"pipeline={pipeName} ({activePipe?.GetType().Name})");
         }
 
-        /// <summary>Phase 3: build the runtime post-processing Volume (ACES
-        /// grade + vignette; bloom only on strong GPUs) and enable it on the
-        /// main camera.</summary>
+        /// <summary>Phase 3: build the runtime post-processing Volume (AgX
+        /// tone map, ACES fallback, + grade + vignette; bloom only on strong
+        /// GPUs) and enable it on the main camera. The HUD lives on Screen
+        /// Space Overlay canvases / OnGUI, so it is drawn after the post pass
+        /// and never tone mapped.</summary>
         /// <summary>Keep the camera-parented sky dome fixed in WORLD orientation
         /// (only its position follows the camera). Without this the dome
         /// inherits the camera rotation and the clouds appear glued to the
@@ -197,15 +398,15 @@ namespace KareraSpec
         {
             bool weak = IsWeakGpu();
             var p = KareraPostFx.GradeParams.Default(!weak);
-            p.postExposure = PostExposure;
+            p.exposure = PostExposure;
             p.contrast = GradeContrast;
             p.saturation = GradeSaturation;
             p.vignette = VignetteIntensity;
             p.bloomIntensity = BloomIntensity;
             _postVolume = KareraPostFx.BuildVolume(gameObject, p);
             KareraPostFx.EnableCameraPost(_cam);
-            Debug.Log($"PostFx: ACES exposure={PostExposure} contrast={GradeContrast} sat={GradeSaturation} " +
-                      $"vignette={VignetteIntensity} bloom={!weak} (weakGpu={weak})");
+            Debug.Log($"PostFx: {KareraPostFx.TonemapperName()} exposure={PostExposure} (EV {KareraPostFx.ExposureToEv(PostExposure):+0.00;-0.00}) " +
+                      $"contrast={GradeContrast} sat={GradeSaturation} vignette={VignetteIntensity} bloom={!weak} (weakGpu={weak})");
         }
 
         static bool IsWeakGpu()
@@ -275,6 +476,8 @@ namespace KareraSpec
             var skyMat = _skyMat;
             skyMat.SetColor("_Zenith", new Color(0.07f, 0.34f, 0.78f));
             skyMat.SetColor("_Horizon", new Color(0.58f, 0.82f, 0.96f));
+            Shader.SetGlobalColor("_KareraWaterZenith", new Color(0.07f, 0.34f, 0.78f));
+            Shader.SetGlobalColor("_KareraWaterHorizon", new Color(0.58f, 0.82f, 0.96f));
             var sun = _sunLight != null ? _sunLight : FindAnyObjectByType<Light>();
             Vector3 sunDir = sun != null && sun.type == LightType.Directional
                 ? -sun.transform.forward
@@ -292,76 +495,66 @@ namespace KareraSpec
             _podiumGroup = new GameObject("Podium");
             var root = _podiumGroup.transform;
 
-            // Tropical plaza diorama: checker-tile promenade, grass skirt,
-            // palms/bushes framing the car and hazy hills on the horizon.
+            // Lush forest street: a quiet asphalt road running into dense
+            // tropical woodland, with sidewalks, curbs, lane paint and lamps.
             // The UI lobby cards sit over the edges; the centre stays open.
+            const float groundY = 0.70f;
+            const float roadTopY = 0.80f;
+
             var grass = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            grass.name = "IslandGrass";
+            grass.name = "ForestFloor";
             Destroy(grass.GetComponent<Collider>());
             grass.transform.SetParent(root, false);
-            grass.transform.position = PodiumPos + new Vector3(0f, 0.70f, 0f);
-            grass.transform.localScale = new Vector3(28f, 1f, 28f);
-            grass.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(new Color(0.17f, 0.32f, 0.15f), 0f, 0.08f);
+            grass.transform.position = PodiumPos + new Vector3(0f, groundY, 0f);
+            grass.transform.localScale = new Vector3(80f, 1f, 80f);
+            grass.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(new Color(0.09f, 0.22f, 0.08f), 0f, 0.04f);
 
-            var planter = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            planter.name = "PlazaPlanter";
-            Destroy(planter.GetComponent<Collider>());
-            planter.transform.SetParent(root, false);
-            planter.transform.position = PodiumPos + new Vector3(0f, 0.715f, 0f);
-            planter.transform.localScale = new Vector3(1.08f, 1f, 1.08f);
-            planter.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(new Color(0.16f, 0.13f, 0.09f), 0f, 0.05f);
-
-            var basePlane = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            basePlane.name = "PlazaGrout";
-            Destroy(basePlane.GetComponent<Collider>());
-            basePlane.transform.SetParent(root, false);
-            basePlane.transform.position = PodiumPos + new Vector3(0f, 0.785f, 0f);
-            basePlane.transform.localScale = new Vector3(0.94f, 1f, 0.94f);
-            basePlane.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(new Color(0.12f, 0.13f, 0.15f), 0f, 0.15f);
-
-            const int tileN = 8;
-            const float tileSize = 1.1f;
-            const float tileGap = 0.05f;
-            float half = tileN * tileSize * 0.5f;
-            void AddTiles(string name, bool lightTiles, Material mat)
+            Material asphalt = MatUtil.Create(new Color(0.105f, 0.110f, 0.120f), 0f, 0.22f);
+            Material walkMat = MatUtil.Create(new Color(0.42f, 0.41f, 0.38f), 0f, 0.10f);
+            Material curbMat = MatUtil.Create(new Color(0.56f, 0.55f, 0.51f), 0f, 0.18f);
+            Material lineWhite = MatUtil.Create(new Color(0.86f, 0.86f, 0.83f), 0f, 0.35f);
+            Material lineYellow = MatUtil.Create(new Color(0.86f, 0.68f, 0.12f), 0f, 0.35f);
+            Material poleMat = MatUtil.Create(new Color(0.20f, 0.21f, 0.22f), 0.6f, 0.45f);
+            Material lampMat = MatUtil.Create(new Color(1.0f, 0.86f, 0.58f), 0f, 0.70f);
+            if (lampMat.HasProperty("_EmissionColor"))
             {
-                var verts = new List<Vector3>();
-                var norms = new List<Vector3>();
-                var uvs = new List<Vector2>();
-                var tris = new List<int>();
-                for (int ix = 0; ix < tileN; ix++)
-                {
-                    for (int iz = 0; iz < tileN; iz++)
-                    {
-                        if ((((ix + iz) & 1) == 0) != lightTiles) continue;
-                        float x0 = -half + ix * tileSize + tileGap * 0.5f;
-                        float x1 = x0 + tileSize - tileGap;
-                        float z0 = -half + iz * tileSize + tileGap * 0.5f;
-                        float z1 = z0 + tileSize - tileGap;
-                        int b = verts.Count;
-                        verts.Add(new Vector3(x0, 0f, z0)); verts.Add(new Vector3(x0, 0f, z1));
-                        verts.Add(new Vector3(x1, 0f, z1)); verts.Add(new Vector3(x1, 0f, z0));
-                        norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up); norms.Add(Vector3.up);
-                        uvs.Add(new Vector2(0f, 0f)); uvs.Add(new Vector2(0f, 1f));
-                        uvs.Add(new Vector2(1f, 1f)); uvs.Add(new Vector2(1f, 0f));
-                        tris.Add(b); tris.Add(b + 1); tris.Add(b + 2);
-                        tris.Add(b); tris.Add(b + 2); tris.Add(b + 3);
-                    }
-                }
-                var mesh = new Mesh { name = name };
-                mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs);
-                mesh.SetTriangles(tris, 0); mesh.RecalculateBounds();
-                var go = new GameObject(name);
+                lampMat.EnableKeyword("_EMISSION");
+                lampMat.SetColor("_EmissionColor", new Color(0.9f, 0.7f, 0.35f));
+            }
+
+            void Slab(string name, Vector3 pos, Vector3 size, Material mat)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                go.name = name;
+                Destroy(go.GetComponent<Collider>());
                 go.transform.SetParent(root, false);
-                go.transform.position = PodiumPos + new Vector3(0f, PodiumTopY, 0f);
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var mr = go.AddComponent<MeshRenderer>();
+                go.transform.position = PodiumPos + pos;
+                go.transform.localScale = size;
+                var mr = go.GetComponent<MeshRenderer>();
                 mr.sharedMaterial = mat;
                 mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                mr.receiveShadows = true;
             }
-            AddTiles("PlazaLight", true, MatUtil.Create(new Color(0.74f, 0.70f, 0.62f), 0f, 0.18f));
-            AddTiles("PlazaDark", false, MatUtil.Create(new Color(0.33f, 0.35f, 0.40f), 0f, 0.18f));
+
+            // Street deck (top exactly at the car's wheels), sidewalks and curbs.
+            Slab("Street", new Vector3(0f, roadTopY - 0.06f, -25f), new Vector3(9f, 0.12f, 120f), asphalt);
+            Slab("WalkL", new Vector3(-6.3f, roadTopY - 0.02f, -25f), new Vector3(2.6f, 0.16f, 120f), walkMat);
+            Slab("WalkR", new Vector3(6.3f, roadTopY - 0.02f, -25f), new Vector3(2.6f, 0.16f, 120f), walkMat);
+            Slab("CurbL", new Vector3(-4.92f, roadTopY - 0.01f, -25f), new Vector3(0.26f, 0.18f, 120f), curbMat);
+            Slab("CurbR", new Vector3(4.92f, roadTopY - 0.01f, -25f), new Vector3(0.26f, 0.18f, 120f), curbMat);
+            Slab("EdgeL", new Vector3(-4.40f, roadTopY + 0.006f, -25f), new Vector3(0.12f, 0.01f, 120f), lineWhite);
+            Slab("EdgeR", new Vector3(4.40f, roadTopY + 0.006f, -25f), new Vector3(0.12f, 0.01f, 120f), lineWhite);
+            for (float dz = 14f; dz > -84f; dz -= 6f)
+                Slab("CentreDash", new Vector3(0f, roadTopY + 0.006f, dz), new Vector3(0.14f, 0.01f, 3f), lineYellow);
+
+            // Street lamps along both sidewalks.
+            for (int side = -1; side <= 1; side += 2)
+            for (int i = 0; i < 5; i++)
+            {
+                float lx = side * 5.85f, lz = 6f - i * 18f;
+                Slab("LampPole", new Vector3(lx, roadTopY + 2.1f, lz), new Vector3(0.12f, 4.2f, 0.12f), poleMat);
+                Slab("LampArm", new Vector3(lx - side * 0.55f, roadTopY + 4.15f, lz), new Vector3(1.1f, 0.10f, 0.10f), poleMat);
+                Slab("LampHead", new Vector3(lx - side * 1.05f, roadTopY + 4.05f, lz), new Vector3(0.46f, 0.14f, 0.24f), lampMat);
+            }
 
             // Misty distant hills to give the horizon depth behind the plaza.
             void AddHill(string name, Vector3 offset, Vector3 scale, Color col)
@@ -374,57 +567,69 @@ namespace KareraSpec
                 h.transform.localScale = scale;
                 h.GetComponent<MeshRenderer>().sharedMaterial = MatUtil.Create(col, 0f, 0.05f);
             }
-            AddHill("HillL", new Vector3(-46f, 5f, -128f), new Vector3(66f, 19f, 34f), new Color(0.42f, 0.58f, 0.58f));
-            AddHill("HillC", new Vector3(4f, 4f, -158f), new Vector3(82f, 22f, 36f), new Color(0.52f, 0.68f, 0.70f));
-            AddHill("HillR", new Vector3(50f, 5f, -122f), new Vector3(62f, 20f, 34f), new Color(0.40f, 0.56f, 0.54f));
+            AddHill("HillL", new Vector3(-52f, 5f, -150f), new Vector3(76f, 21f, 38f), new Color(0.20f, 0.34f, 0.24f));
+            AddHill("HillC", new Vector3(6f, 4f, -186f), new Vector3(96f, 26f, 42f), new Color(0.26f, 0.41f, 0.30f));
+            AddHill("HillR", new Vector3(56f, 5f, -144f), new Vector3(72f, 22f, 38f), new Color(0.18f, 0.31f, 0.22f));
 
-            // Palms frame the car from the sides/back, leaving open blue sky
-            // in the middle of the frame (reference composition).
+            // Dense tropical woodland framing the street: Shapespark low-poly
+            // plants kit trees (PlantsKitFactory). Nothing tall sits inside
+            // the podium orbit radius (~5.6 m), so the camera never clips
+            // through foliage.
             var palm = TreePackFactory.GetPalm();
-            SpawnMenuVariant(palm, "PalmL1", root, PodiumPos + new Vector3(-5.6f, 0.70f, -8.8f), 25f, 0.60f, MenuFoliageMat());
-            SpawnMenuVariant(palm, "PalmR1", root, PodiumPos + new Vector3(5.4f, 0.70f, -9.2f), 155f, 0.64f, MenuFoliageMat());
-            SpawnMenuVariant(palm, "PalmL2", root, PodiumPos + new Vector3(-11.0f, 0.70f, -16f), 75f, 0.78f, MenuFoliageMat());
-            SpawnMenuVariant(palm, "PalmR2", root, PodiumPos + new Vector3(10.8f, 0.70f, -17f), 220f, 0.85f, MenuFoliageMat());
-            SpawnMenuVariant(palm, "PalmL3", root, PodiumPos + new Vector3(-15f, 0.70f, -8f), 300f, 0.70f, MenuFoliageMat());
-            SpawnMenuVariant(palm, "PalmR3", root, PodiumPos + new Vector3(15.5f, 0.70f, -9f), 120f, 0.72f, MenuFoliageMat());
-
-            SpawnMenuNature("broadleaf", root, PodiumPos + new Vector3(-21f, 0.70f, -34f), 30f, 0.62f);
-            SpawnMenuNature("broadleaf", root, PodiumPos + new Vector3(21f, 0.70f, -36f), 140f, 0.68f);
-
-            // Bush_average is ~4 m tall natively; keep these as knee-high border
-            // shrubs rather than letting them swallow the plaza.
             var bush = TreePackFactory.Get("Bush_average");
             var flowerRed = TreePackFactory.Get("Flower_bush_red");
             var flowerWhite = TreePackFactory.Get("Flower_bush_white");
-            SpawnMenuVariant(bush, "BushL1", root, PodiumPos + new Vector3(-6.1f, 0.70f, -2.4f), 10f, 0.40f);
-            SpawnMenuVariant(bush, "BushR1", root, PodiumPos + new Vector3(6.2f, 0.70f, -2.7f), 70f, 0.44f);
-            SpawnMenuVariant(flowerRed, "FlowerL1", root, PodiumPos + new Vector3(-5.9f, 0.72f, -5.2f), 130f, 1.6f);
-            SpawnMenuVariant(flowerWhite, "FlowerR1", root, PodiumPos + new Vector3(5.9f, 0.72f, -5.4f), 200f, 1.7f);
-            SpawnMenuVariant(flowerRed, "FlowerL2", root, PodiumPos + new Vector3(-5.7f, 0.72f, 1.1f), 40f, 1.45f);
-            SpawnMenuVariant(flowerWhite, "FlowerR2", root, PodiumPos + new Vector3(5.7f, 0.72f, 1.2f), 260f, 1.5f);
-            // Back-border garden bed behind the plaza (hides the tile/grass seam).
-            SpawnMenuVariant(flowerWhite, "FlowerBk1", root, PodiumPos + new Vector3(-4.4f, 0.72f, -5.25f), 15f, 1.55f);
-            SpawnMenuVariant(flowerRed, "FlowerBk2", root, PodiumPos + new Vector3(-2.1f, 0.72f, -5.35f), 120f, 1.65f);
-            SpawnMenuVariant(flowerWhite, "FlowerBk3", root, PodiumPos + new Vector3(2.1f, 0.72f, -5.4f), 240f, 1.6f);
-            SpawnMenuVariant(flowerRed, "FlowerBk4", root, PodiumPos + new Vector3(4.4f, 0.72f, -5.25f), 300f, 1.7f);
-            SpawnMenuVariant(bush, "BushBkL", root, PodiumPos + new Vector3(-6.9f, 0.72f, -5.6f), 45f, 0.30f);
-            SpawnMenuVariant(bush, "BushBkR", root, PodiumPos + new Vector3(6.9f, 0.72f, -5.6f), 210f, 0.32f);
-
-            SpawnMenuNature("stone1", root, PodiumPos + new Vector3(-7.0f, 0.70f, -4.4f), 20f, 0.55f);
-            SpawnMenuNature("stone2", root, PodiumPos + new Vector3(7.1f, 0.70f, -4.2f), 110f, 0.62f);
-            SpawnMenuNature("stone3", root, PodiumPos + new Vector3(-7.3f, 0.70f, 1.2f), 200f, 0.5f);
-            SpawnMenuNature("stone1", root, PodiumPos + new Vector3(7.6f, 0.70f, -8.4f), 300f, 0.8f);
-
-            // Low ground-cover tufts stay tiny: the nature-pack "grasstuft"
-            // reads as a large agave when scaled up, so keep them ~0.3x.
-            for (int i = 0; i < 12; i++)
+            var kitTrees = PlantsKitFactory.Trees();
+            var rng = new System.Random(8642);
+            float Rnd(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+            void ForestTree(float x, float z, float scale)
             {
-                float ang = i * (Mathf.PI * 2f / 12f) + 0.35f;
-                float rad = (i % 2 == 0) ? 5.15f : 5.45f;
-                float x = Mathf.Cos(ang) * rad, z = Mathf.Sin(ang) * rad;
-                if (z > 2.8f) continue; // keep the foreground clear of the camera
-                SpawnMenuNature("grasstuft", root, PodiumPos + new Vector3(x, 0.70f, z), i * 37f, 0.30f + (i % 3) * 0.04f);
+                if (kitTrees == null || kitTrees.Length == 0) return;
+                var pick = kitTrees[rng.Next(kitTrees.Length)];
+                SpawnMenuVariant(pick, "KitTree", root, PodiumPos + new Vector3(x, groundY, z), Rnd(0f, 360f), scale * 0.72f);
             }
+
+            // Side walls of forest, layered by depth.
+            for (int side = -1; side <= 1; side += 2)
+            for (int i = 0; i < 34; i++)
+            {
+                float z = 12f - i * 2.9f + Rnd(-1.2f, 1.2f);
+                float x = side * Rnd(8.5f, 30f);
+                ForestTree(x, z, Rnd(0.50f, 1.25f));
+            }
+            // Back wall closes the horizon.
+            for (int i = 0; i < 30; i++)
+                ForestTree(Rnd(-36f, 36f), Rnd(-88f, -58f), Rnd(0.60f, 1.35f));
+
+            // Understory: bushes, flowers and ground cover along the verges.
+            for (int side = -1; side <= 1; side += 2)
+            for (int i = 0; i < 20; i++)
+            {
+                float z = 10f - i * 4.4f + Rnd(-1f, 1f);
+                float x = side * Rnd(7.0f, 10.5f);
+                SpawnMenuVariant(bush, "Bush", root, PodiumPos + new Vector3(x, roadTopY, z), Rnd(0f, 360f), Rnd(0.8f, 1.4f));
+                if (i % 2 == 0)
+                    SpawnMenuVariant(i % 4 == 0 ? flowerRed : flowerWhite, "Flower", root,
+                        PodiumPos + new Vector3(side * Rnd(6.3f, 7.4f), roadTopY, z - 1.6f), Rnd(0f, 360f), Rnd(1.0f, 1.7f));
+                if (i % 3 == 0)
+                    SpawnMenuNature(rng.Next(2) == 0 ? "bush1" : "bush2", root,
+                        PodiumPos + new Vector3(side * Rnd(7.5f, 11f), groundY, z + 1.2f), Rnd(0f, 360f), Rnd(0.5f, 0.9f));
+                if (i % 2 == 1)
+                    SpawnMenuNature("rosette", root, PodiumPos + new Vector3(side * Rnd(5.9f, 7.2f), roadTopY, z), Rnd(0f, 360f), Rnd(0.7f, 1.2f));
+            }
+
+            // Ground-cover tufts along the curbs (kept small).
+            for (int i = 0; i < 18; i++)
+            {
+                float side = (i % 2 == 0) ? -1f : 1f;
+                float z = 8f - i * 4.2f;
+                SpawnMenuNature("grasstuft", root, PodiumPos + new Vector3(side * Rnd(5.6f, 6.4f), roadTopY, z), i * 37f, Rnd(0.22f, 0.36f));
+            }
+
+            SpawnMenuNature("stone1", root, PodiumPos + new Vector3(-7.0f, groundY, -4.4f), 20f, 0.55f);
+            SpawnMenuNature("stone2", root, PodiumPos + new Vector3(7.1f, groundY, -4.2f), 110f, 0.62f);
+            SpawnMenuNature("stone3", root, PodiumPos + new Vector3(-7.3f, groundY, 1.2f), 200f, 0.5f);
+            SpawnMenuNature("stone1", root, PodiumPos + new Vector3(7.6f, groundY, -8.4f), 300f, 0.8f);
         }
 
         static Material _menuFoliageMat;
@@ -662,8 +867,33 @@ namespace KareraSpec
         {
             var def = GarageDef();
             var tuning = Profile.TuningFor(def.id);
-            tuning.finalDrive = Mathf.Clamp(Mathf.Round((tuning.FinalDriveMult + dir * 0.02f) * 100f) / 100f, 0.80f, 1.30f);
+            tuning.finalDrive = Mathf.Clamp(Mathf.Round((tuning.FinalDriveMult + dir * 0.02f) * 100f) / 100f, 0.60f, 1.50f);
             ProfileStore.Save(Profile);
+            _ui.RefreshGarage(this);
+        }
+
+        /// <summary>Forza-style gear tune: moves one gear ratio up or down
+        /// (1.00 = stock; 0.50..1.60 of the stock ratio).</summary>
+        public void AdjustGear(int gear, int dir)
+        {
+            var def = GarageDef();
+            if (def == null || def.gearRatios == null || gear < 0 || gear >= def.gearRatios.Length) return;
+            var tuning = Profile.TuningFor(def.id);
+            float cur = tuning.GearMult(gear);
+            float next = Mathf.Clamp(Mathf.Round((cur + dir * 0.01f) * 100f) / 100f, 0.50f, 1.60f);
+            tuning.SetGearMult(gear, next);
+            ProfileStore.Save(Profile);
+            _ui.RefreshGarage(this);
+        }
+
+        public void ResetGearing()
+        {
+            var def = GarageDef();
+            var tuning = Profile.TuningFor(def.id);
+            tuning.finalDrive = 0f;
+            tuning.gears = null;
+            ProfileStore.Save(Profile);
+            _ui.Notify("Gearing reset to stock");
             _ui.RefreshGarage(this);
         }
 
@@ -736,8 +966,31 @@ namespace KareraSpec
             var tr = _playerBuilt.Root.transform;
             if (!_trackBuilder.TryTeleportPointInTile(tileId, tr.forward, out Vector3 rp, out Vector3 rf))
                 return false;
-            _fmOffRoadScan = 0f; _fmOffRoadTimer = 0f; _fmOffRoadDist = 0f; _fmOffRoadWarned = false;
-            tr.position = rp + Vector3.up * 0.25f;
+            ApplyTeleport(rp, rf);
+            _ui?.Notify($"Teleported to tile {tileId}");
+            return true;
+        }
+
+        /// <summary>Dev/inspection: teleport onto the nearest road to the
+        /// centre of 650 m streamed cell (ci, cz).</summary>
+        public bool TeleportToCell(int ci, int cz)
+        {
+            if (_playerBuilt == null || _playerBuilt.Root == null || _trackBuilder == null || !_trackBuilder.IsFullMapTrack)
+                return false;
+            var tr = _playerBuilt.Root.transform;
+            if (!_trackBuilder.TryTeleportPointInCell(ci, cz, tr.forward, out Vector3 rp, out Vector3 rf))
+                return false;
+            ApplyTeleport(rp, rf);
+            _ui?.Notify($"Teleported to cell {ci},{cz}");
+            return true;
+        }
+
+        void ApplyTeleport(Vector3 rp, Vector3 rf)
+        {
+            var tr = _playerBuilt.Root.transform;
+            _fmOffRoadScan = 0f; _fmOffRoadTimer = 0f; _fmOffRoadDist = 0f; _fmOffRoadDrop = 0f; _fmOffRoadWarned = false; _fmFlippedTimer = 0f;
+            rp.y = ResolveGroundY(rp, tr) + 0.005f;
+            tr.position = rp;
             tr.rotation = Quaternion.LookRotation(rf, Vector3.up);
             var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
             if (rb != null) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
@@ -756,11 +1009,50 @@ namespace KareraSpec
                 CurrentProfile.ClosestS(rp, bestS, out float s, out float lateral);
                 _lastClosestS = s; // keep unwrapped race/lap progress intact
             }
-            _ui?.Notify($"Teleported to tile {tileId}");
-            return true;
         }
 
-        public void StartRaceFromUI() => StartRace(IsRaceMode);
+        public void StartRaceFromUI() => StartRaceWithLoading(IsRaceMode);
+
+        /// <summary>Show the loading screen, build the FullMap behind it, wait
+        /// for the nearby stream queue to settle, then start the countdown.
+        /// The loading overlay shows lore + a live 3D model preview that swipes
+        /// to the next slide every 30 s while visible.</summary>
+        public void StartRaceWithLoading(bool isRace)
+        {
+            if (_loadingRace) return;
+            StartCoroutine(StartRaceWithLoadingRoutine(isRace));
+        }
+
+        IEnumerator StartRaceWithLoadingRoutine(bool isRace)
+        {
+            _loadingRace = true;
+            Time.timeScale = 1f;
+            DeselectUI();
+            _ui.ShowPause(false);
+            _ui.HideResults();
+            _ui.SetCountdown("");
+            _ui.ShowHud(false);
+            _ui.ShowMenuPanelOff();
+            _ui.ShowGaragePanelOff();
+            var def = Profile.CurrentDef();
+            if (_loading != null) _loading.Show(true, def, Profile.TuningFor(def.id).paint);
+            // Let the overlay paint before the heavy synchronous build.
+            yield return null;
+            yield return null;
+            StartRace(isRace);
+            // Hold the countdown while the near cells stream in.
+            _state = State.Loading;
+            yield return null;
+            float t0 = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - t0 < 3f && _trackBuilder != null && _trackBuilder.FullMapNearPendingCells > 0)
+                yield return null;
+            yield return null;
+            if (_loading != null) _loading.Show(false);
+            _state = State.Countdown;
+            _countdownTimer = 3.4f;
+            _ui.SetCountdown("3");
+            _loadingRace = false;
+        }
 
         public void ResumePause()
         {
@@ -773,10 +1065,10 @@ namespace KareraSpec
 
         public void RestartRace()
         {
-            if (_state == State.Menu || _state == State.Garage) return;
+            if (_state == State.Menu || _state == State.Garage || _loadingRace) return;
             Time.timeScale = 1f;
             _ui.ShowPause(false);
-            StartRace(IsRaceMode);
+            StartRaceWithLoading(IsRaceMode);
             _returnToRoadTimer = -1f;
         }
 
@@ -797,10 +1089,28 @@ namespace KareraSpec
 
         // ---------- race ----------
 
+        float ResolveGroundY(Vector3 p, Transform ignoreRoot)
+        {
+            Vector3 origin = p + Vector3.up * 0.75f;
+            var hits = Physics.RaycastAll(origin, Vector3.down, 2.0f, ~0, QueryTriggerInteraction.Ignore);
+            float bestDist = float.MaxValue, bestY = p.y;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var h = hits[i];
+                if (h.collider == null) continue;
+                if (ignoreRoot != null && (h.collider.transform == ignoreRoot || h.collider.transform.IsChildOf(ignoreRoot))) continue;
+                if (h.collider.GetComponentInParent<VehicleController>() != null) continue;
+                if (h.distance < bestDist) { bestDist = h.distance; bestY = h.point.y; }
+            }
+            return bestY;
+        }
+
         void PositionOnTrack(Transform root, TrackProfile profile, float distance, float lane)
         {
             var fr = profile.FrameAt(distance);
-            root.position = fr.Position + fr.Right * lane + Vector3.up * 0.02f;
+            Vector3 p = fr.Position + fr.Right * lane;
+            p.y = ResolveGroundY(p, root) + 0.005f;
+            root.position = p;
             root.rotation = Quaternion.LookRotation(fr.Forward, Vector3.up);
         }
 
@@ -829,7 +1139,12 @@ namespace KareraSpec
                 RenderSettings.fog = true;
                 RenderSettings.fogMode = FogMode.Linear;
                 RenderSettings.fogColor = pal.Fog();
-                RenderSettings.fogStartDistance = 220f;
+                // River water Fresnel sky gradient follows the track palette.
+                Shader.SetGlobalColor("_KareraWaterHorizon", pal.Fog());
+                Shader.SetGlobalColor("_KareraWaterZenith", pal.Sky());
+                // Scenic Vista pass: haze starts just past the near valley so
+                // the first 1-2 km stay crisp, then blue haze layers the ranges.
+                RenderSettings.fogStartDistance = 280f;
                 RenderSettings.fogEndDistance = def.IsFullMap ? 4200f : 2400f; // full map: 4.2 km sightline + streamed terrain ring
                 // Phase 2: gradient (trilight) ambient + warm sun from the
                 // track palette (was: flat ambient + white sun).
@@ -849,8 +1164,11 @@ namespace KareraSpec
                         ? -sun.transform.forward
                         : new Vector3(0.4f, 0.6f, 0.3f);
                     skyMat.SetVector("_SunDir", sunDir.normalized);
-                    skyMat.SetFloat("_Coverage", 0.60f);
-                    skyMat.SetFloat("_CloudScale", 0.95f);
+                    // Scenic Vista pass: leave more blue sky between clouds and
+                    // use warm-white cloud tops over the deeper palette zenith.
+                    skyMat.SetFloat("_Coverage", 0.52f);
+                    skyMat.SetFloat("_CloudScale", 0.88f);
+                    skyMat.SetColor("_CloudColor", new Color(1f, 0.98f, 0.95f, 1f));
                     // Phase 4 haze band (per-theme strength; colour = fog).
                     skyMat.SetColor("_HazeColor", pal.Fog());
                     string theme = def.theme ?? "";
@@ -917,7 +1235,9 @@ namespace KareraSpec
             _fmOffRoadScan = 0f;
             _fmOffRoadTimer = 0f;
             _fmOffRoadDist = 0f;
+            _fmOffRoadDrop = 0f;
             _fmOffRoadWarned = false;
+            _fmFlippedTimer = 0f;
             RaceTimeSec = 0f;
             LastLapSec = 0f;
             BestLapSecSession = 0f;
@@ -980,11 +1300,13 @@ namespace KareraSpec
             if (_playerBuilt == null || _playerBuilt.Root == null || CurrentProfile == null) return;
             var carPos = _playerBuilt.Root.transform.position;
             bool fm = _trackBuilder != null && _trackBuilder.IsFullMapTrack;
-            _fmOffRoadScan = 0f; _fmOffRoadTimer = 0f; _fmOffRoadDist = 0f; _fmOffRoadWarned = false;
+            _fmOffRoadScan = 0f; _fmOffRoadTimer = 0f; _fmOffRoadDist = 0f; _fmOffRoadDrop = 0f; _fmOffRoadWarned = false; _fmFlippedTimer = 0f;
             if (fm && _trackBuilder.TryNearestRoadPoint(carPos, _playerBuilt.Root.transform.forward, out Vector3 rp, out Vector3 rf))
             {
-                _playerBuilt.Root.transform.position = rp + Vector3.up * 0.25f;
-                _playerBuilt.Root.transform.rotation = Quaternion.LookRotation(rf, Vector3.up);
+                var rt = _playerBuilt.Root.transform;
+                rp.y = ResolveGroundY(rp, rt) + 0.005f;
+                rt.position = rp;
+                rt.rotation = Quaternion.LookRotation(rf, Vector3.up);
                 var rrb = _playerBuilt.Root.GetComponent<Rigidbody>();
                 if (rrb != null) { rrb.linearVelocity = Vector3.zero; rrb.angularVelocity = Vector3.zero; }
                 if (_playerBuilt.Controller != null) _playerBuilt.Controller.ResetDynamicState();
@@ -1011,7 +1333,9 @@ namespace KareraSpec
             // Slight lane offset (deterministic by s) so we don't materialize
             // exactly on top of a passing bot at the centreline.
             float lane = Mathf.Sin(s * 12.9898f) * fr.HalfWidth * 0.45f;
-            _playerBuilt.Root.transform.position = fr.Position + fr.Right * lane + Vector3.up * 0.15f;
+            Vector3 pp = fr.Position + fr.Right * lane;
+            pp.y = ResolveGroundY(pp, _playerBuilt.Root.transform) + 0.005f;
+            _playerBuilt.Root.transform.position = pp;
             _playerBuilt.Root.transform.rotation = Quaternion.LookRotation(fr.Forward, Vector3.up);
             var rb = _playerBuilt.Root.GetComponent<Rigidbody>();
             if (rb != null) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
@@ -1047,31 +1371,66 @@ namespace KareraSpec
                 if (pos.y < _trackBuilder.FullMapHeightAt(pos) - 8f)
                 { RespawnPlayer("Returned to the road"); return; }
                 // Off-road recovery: if the car wanders far from any road,
-                // warn and return it after 2.5 s (or immediately past 90 m).
+                // warn and return it. Races only; Free Drive can roam anywhere.
                 // Distance to the nearest road triangle is sampled ~3x/s.
                 _fmOffRoadScan -= dt;
                 if (_fmOffRoadScan <= 0f)
                 {
-                    _fmOffRoadScan = 0.30f;
+                    _fmOffRoadScan = 0.25f;
                     if (_trackBuilder.TryNearestRoadPoint(pos, _playerBuilt.Root.transform.forward, out Vector3 nrp, out Vector3 _))
                     {
                         float ddx = pos.x - nrp.x, ddz = pos.z - nrp.z;
                         _fmOffRoadDist = Mathf.Sqrt(ddx * ddx + ddz * ddz);
+                        _fmOffRoadDrop = pos.y - nrp.y; // negative when fallen below the road
                     }
-                    else _fmOffRoadDist = 0f;
+                    else { _fmOffRoadDist = 0f; _fmOffRoadDrop = 0f; }
                 }
-                if (_fmOffRoadDist > 70f)
+                // Flipped or on its roof: return quickly so a roll cannot trap
+                // the player off-road.
+                if (Vector3.Dot(_playerBuilt.Root.transform.up, Vector3.up) < 0.15f) _fmFlippedTimer += dt;
+                else _fmFlippedTimer = 0f;
+                if (IsRaceMode && _fmFlippedTimer > 1.2f)
                 {
-                    if (!_fmOffRoadWarned) { _fmOffRoadWarned = true; _ui.Notify("Far from road - returning to road soon"); }
-                    _fmOffRoadTimer += dt;
-                }
-                else { _fmOffRoadTimer = 0f; _fmOffRoadWarned = false; }
-                if (_fmOffRoadDist > 90f || _fmOffRoadTimer > 2.5f)
-                {
+                    _fmFlippedTimer = 0f;
                     _fmOffRoadTimer = 0f;
                     _fmOffRoadWarned = false;
                     RespawnPlayer("Returned to the road");
                     return;
+                }
+                if (IsRaceMode)
+                {
+                    // Races: keep a 20 m buffer from the nearest road before
+                    // any normal off-road return. Map-edge/fall-through and
+                    // flipped-car safety returns above remain immediate.
+                    bool farEnoughToReturn = _fmOffRoadDist > RaceOffRoadMinReturnDistance;
+                    bool fellBelow = farEnoughToReturn && _fmOffRoadDrop < -2.5f;
+                    // Wading in a river/lake is not off-road: pause the timer and
+                    // return while the car touches water (R still returns at once).
+                    bool wading = PlayerCtrl != null && PlayerCtrl.WadingDepthM > 0.05f;
+                    if (wading)
+                    {
+                        _fmOffRoadTimer = 0f;
+                        _fmOffRoadWarned = false;
+                    }
+                    else if (_fmOffRoadDist > RaceOffRoadMinReturnDistance || fellBelow)
+                    {
+                        if (!_fmOffRoadWarned) { _fmOffRoadWarned = true; _ui.Notify("Off-road - returning to the road soon"); }
+                        _fmOffRoadTimer += dt;
+                    }
+                    else { _fmOffRoadTimer = 0f; _fmOffRoadWarned = false; }
+                    if (!wading && (_fmOffRoadDist > RaceOffRoadMinReturnDistance || (farEnoughToReturn && (_fmOffRoadDrop < -7f || _fmOffRoadTimer > 1.2f))))
+                    {
+                        _fmOffRoadTimer = 0f;
+                        _fmOffRoadWarned = false;
+                        RespawnPlayer("Returned to the road");
+                        return;
+                    }
+                }
+                else
+                {
+                    // Free Drive: no automatic return to the road.
+                    _fmOffRoadTimer = 0f;
+                    _fmOffRoadWarned = false;
                 }
             }
             // The distant ground is a fixed topology mesh now (it follows the
@@ -1205,14 +1564,37 @@ namespace KareraSpec
 
         void Update()
         {
+            // 3D map editor owns camera, input and FullMap streaming.
+            if (_editorMode) return;
+            // Grass collisions with the car: Karera/Lite bends grass blades
+            // inside the player car capsule down and away (global shader
+            // values; radius 0 disables the push when there is no player car).
+            if (_playerBuilt != null && _playerBuilt.Root != null)
+            {
+                Vector3 gp = _playerBuilt.Root.transform.position;
+                Vector3 gf = _playerBuilt.Root.transform.forward;
+                Shader.SetGlobalVector("_KareraGrassCar", new Vector4(gp.x, gp.y, gp.z, 2.4f));
+                Shader.SetGlobalVector("_KareraGrassCarFwd", new Vector4(gf.x, 0f, gf.z, 0f));
+            }
+            else Shader.SetGlobalVector("_KareraGrassCar", Vector4.zero);
             if (_engine != null)
             {
                 _engine.controller = PlayerCtrl;
                 _engine.active = _state == State.Racing || _state == State.Countdown || _state == State.Finished;
             }
-            // Full map streams 650 m cells around the player (LOD + near colliders).
+            // Full map streams 650 m cells around the player (LOD + near
+            // colliders), view-aware: cells behind the car's heading (what the
+            // chase camera cannot see) stream one LOD coarser.
             if (_trackBuilder != null && _trackBuilder.IsFullMapTrack && _playerBuilt != null && _playerBuilt.Root != null)
-                _trackBuilder.FullMapTick(_playerBuilt.Root.transform.position);
+            {
+                _trackBuilder.FullMapTick(_playerBuilt.Root.transform.position, _playerBuilt.Root.transform.forward);
+            }
+
+            // Spec 10 weather: game-wide wetness ramps over ~2 s toward the
+            // toggle target; every car's config lerps toward this value (see
+            // VehicleController.StepSimulation) so mu drops x(1 - wetness*0.3)
+            // and aquaplaning engages per water depth.
+            RainWetness = Mathf.MoveTowards(RainWetness, _rainOn ? 1f : 0f, Time.deltaTime * 0.5f);
 
             // Return-to-road key (R primary; Backspace/Enter alternates) via LEVEL
             // sampling, synced every frame BEFORE any early return (Escape block
@@ -1242,6 +1624,11 @@ namespace KareraSpec
             {
                 AudioListener.pause = !AudioListener.pause;
                 _ui.Notify(AudioListener.pause ? "Muted (N)" : "Sound on (N)");
+            }
+            if (Input.GetKeyDown(KeyCode.G))
+            {
+                _rainOn = !_rainOn;
+                _ui.Notify(_rainOn ? "Rain on (G) — wet grip -30%" : "Rain off (G)");
             }
 
             if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P))

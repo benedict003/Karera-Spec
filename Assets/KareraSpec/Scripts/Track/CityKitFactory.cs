@@ -35,20 +35,37 @@ namespace KareraSpec
             return _mat;
         }
 
-        // Road skin material: Karera/RoadSkin samples the concrete/asphalt
-        // texture in world XZ (seamless grain) and paints procedural
-        // anti-aliased lane lines from the converter-baked ribbon attributes.
+        // Road skin material: Karera/RoadSkin samples the brushed concrete
+        // slab photo (concrete_road.jpg) in world XZ (seamless grain) and
+        // paints procedural slab joints/cracks and anti-aliased lane lines from
+        // the converter-baked ribbon attributes. The same material is used for
+        // the textured concrete roadside apron (kind 0 = plain concrete).
         public static Material RoadMat()
         {
             if (_roadMat != null) return _roadMat;
             var sh = Shader.Find("Karera/RoadSkin");
             if (sh != null)
             {
-                var tex = Resources.Load<Texture2D>("Textures/cement_road");
+                var tex = Resources.Load<Texture2D>("Textures/concrete_road");
+                if (tex == null) tex = Resources.Load<Texture2D>("Textures/cement_road");
                 if (tex == null) tex = Resources.Load<Texture2D>("Textures/asphalt_02_diff_1k");
+                var aspTex = Resources.Load<Texture2D>("Textures/asphalt_road");
                 _roadMat = new Material(sh) { name = "FullMapRoadSkin" };
-                _roadMat.SetColor("_Color", new Color(0.70f, 0.72f, 0.76f, 1f));
-                _roadMat.SetFloat("_TileM", 9f);
+                _roadMat.SetColor("_Color", new Color(0.93f, 0.94f, 0.96f, 1f));
+                _roadMat.SetFloat("_TileM", 4.6f);
+                _roadMat.SetFloat("_TexAspect", tex != null && tex.height > 0 ? (float)tex.width / tex.height : 1.5f);
+                // Asphalt roads (fullmap_asphalt.json corridors): user-supplied
+                // grey asphalt grain crop (asphalt_road.jpg, 256x256, from the
+                // chat attachment 1f89c7e3...png, left of the yellow line).
+                _roadMat.SetColor("_AsphaltColor", new Color(0.86f, 0.87f, 0.90f, 1f));
+                _roadMat.SetFloat("_AsphaltTileM", 3.6f);
+                _roadMat.SetFloat("_AsphaltTexAspect", aspTex != null && aspTex.height > 0 ? (float)aspTex.width / aspTex.height : 1f);
+                if (aspTex != null)
+                {
+                    aspTex.wrapMode = TextureWrapMode.Repeat;
+                    if (aspTex.anisoLevel < 4) aspTex.anisoLevel = 4;
+                    _roadMat.SetTexture("_AsphaltTex", aspTex);
+                }
                 // Source road ribbons have mixed winding; the world material
                 // is double-sided (_Cull Off), so the road skin must match.
                 _roadMat.SetFloat("_Cull", 0f);
@@ -62,9 +79,10 @@ namespace KareraSpec
             else
             {
                 Debug.LogWarning("CityKitFactory: Karera/RoadSkin shader missing - falling back to Karera/Lite");
-                var tex = Resources.Load<Texture2D>("Textures/cement_road");
+                var tex = Resources.Load<Texture2D>("Textures/concrete_road");
+                if (tex == null) tex = Resources.Load<Texture2D>("Textures/cement_road");
                 if (tex == null) tex = Resources.Load<Texture2D>("Textures/citykit_pavement");
-                _roadMat = MatUtil.Create(new Color(0.62f, 0.64f, 0.68f, 1f), 0f, 0.34f);
+                _roadMat = MatUtil.Create(new Color(0.80f, 0.81f, 0.82f, 1f), 0f, 0.34f);
                 _roadMat.name = "FullMapRoadSkinFallback";
                 if (tex != null) MatUtil.SetMainTex(_roadMat, tex);
                 if (_roadMat.HasProperty("_Cull")) _roadMat.SetFloat("_Cull", 0f);

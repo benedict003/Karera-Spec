@@ -1,0 +1,60 @@
+# Material library for civic_type_r.obj (FK8.blend).
+# The original pack shipped no MTL; names come from the OBJ usemtl records.
+# Tools/import_car_civic.py replaces these with clean PBR materials named for
+# CarVisualFactory and binds the textures from civic_type_r_textures.zip
+# (textures/ folder: badge, brembo, carbon, engine, grill1a, interior,
+# interiorlights, vehiclelights, vehiclelights_on).
+newmtl FK8.Paint
+Kd 0.92 0.92 0.92
+newmtl FK8.BlackMatt
+Kd 0.03 0.03 0.035
+newmtl FK8.BlackGloss
+Kd 0.015 0.015 0.02
+newmtl FK8.Chrome
+Kd 0.72 0.74 0.77
+newmtl FK8.Grille
+Kd 0.012 0.012 0.014
+newmtl FK8.Red
+Kd 0.72 0.03 0.04
+newmtl FK8.RedGloss
+Kd 0.72 0.03 0.04
+newmtl FK8.Carbon
+Kd 0.025 0.025 0.028
+newmtl FK8.Windshield
+Kd 0.04 0.06 0.09
+newmtl FK8.HeadlightGlass
+Kd 0.9 0.9 0.9
+newmtl FK8.Headlight
+Kd 0.9 0.9 0.9
+newmtl FK8.HighBeam
+Kd 0.9 0.9 0.9
+newmtl FK8.RunningLight
+Kd 0.9 0.9 0.9
+newmtl FK8.Signal.L
+Kd 0.9 0.9 0.9
+newmtl FK8.Signal.R
+Kd 0.9 0.9 0.9
+newmtl FK8.ReverseLight
+Kd 0.9 0.9 0.9
+newmtl FK8.Brakelight
+Kd 0.9 0.2 0.2
+newmtl FK8.Taillight
+Kd 0.9 0.2 0.2
+newmtl FK8.Badge
+Kd 0.9 0.9 0.9
+newmtl FK8.Interior
+Kd 0.6 0.6 0.6
+newmtl FK8.Interiorlights
+Kd 0.1 0.1 0.1
+newmtl FK8.Engine
+Kd 0.5 0.5 0.5
+newmtl FK8.Brembo
+Kd 0.9 0.9 0.9
+newmtl FK8.Tire
+Kd 0.03 0.03 0.032
+newmtl FK8.BrakeDisc
+Kd 0.55 0.56 0.58
+newmtl FK8.Brown
+Kd 0.2 0.12 0.07
+newmtl FK8.Gray
+Kd 0.28 0.29 0.31

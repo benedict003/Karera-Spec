@@ -757,6 +757,111 @@ namespace KareraSpec.Editor
             finally { Object.DestroyImmediate(go); }
         }
 
+        // ---------- per-tile teleport validity (24 tiles) ----------
+        //
+        // Mirrors what the in-game map teleport (M -> tile grid ->
+        // GameManager.TeleportToTile -> TrackBuilder.TryTeleportPointInTile)
+        // hands to the car, then validates the ACTUAL streamed LOD0 colliders
+        // at that point: a road surface exists under the spawn, it matches
+        // the lifted teleport height, overlapping road arms have no residual
+        // step inside the car footprint, terrain does not poke through the
+        // road, and no building/railing collider occupies the car volume.
+        // Standalone (minutes-scale), like RunTiles:
+        //   -executeMethod KareraSpec.Editor.RoadGroundAudit.RunTeleports
+        public static void RunTeleports()
+        {
+            GameData.Load();
+            var def = GameData.TrackById("fullmap");
+            var go = new GameObject("TB_teleportaudit");
+            try
+            {
+                var tb = go.AddComponent<TrackBuilder>();
+                tb.BuildTrack(def);
+                var tiles = new[] {
+                    "A1","A2","A3","A4","B1","B2","B3","B4","C1","C2","C3","C4",
+                    "D1","D2","D3","D4","E1","E2","E3","E4","F1","F2","F3","F4" };
+                int passN = 0, failN = 0;
+                Debug.Log("TILEAUDIT START teleports=24");
+                foreach (var tile in tiles)
+                {
+                    bool ok = tb.TryTeleportPointInTile(tile, Vector3.forward, out Vector3 pos, out Vector3 fwd);
+                    if (!ok)
+                    {
+                        Debug.Log($"TILEAUDIT {tile} TELEPORT FAIL no road point returned");
+                        failN++;
+                        continue;
+                    }
+                    tb.FullMapSnap(pos);
+                    Physics.SyncTransforms();
+
+                    var roadS = new MeshSampler();
+                    var terrS = new MeshSampler();
+                    foreach (var mc in tb.Root.GetComponentsInChildren<MeshCollider>(true))
+                    {
+                        if (mc.sharedMesh == null) continue;
+                        var nm = mc.sharedMesh.name;
+                        if (nm.StartsWith("FmRoadCol_")) roadS.AddMesh(mc.sharedMesh, mc.transform.localToWorldMatrix);
+                        else if (nm.StartsWith("FmTerrainCol_")) terrS.AddMesh(mc.sharedMesh, mc.transform.localToWorldMatrix);
+                    }
+
+                    bool hasRoad = roadS.TryHeight(pos.x, pos.z, pos.y, out float ry);
+                    float roadDelta = hasRoad ? pos.y - ry : 999f;
+                    float roadAboveTerr = float.NaN;
+                    if (hasRoad && terrS.TryHeight(pos.x, pos.z, ry, out float ty)) roadAboveTerr = ry - ty;
+
+                    // Overlap step: at each sample take the HIGHEST and LOWEST
+                    // road surface at the same XZ. A single ribbon gives
+                    // hi==lo; two overlapping arms with a residual junction
+                    // height mismatch give the lip the car has to climb.
+                    Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+                    float stepMax = 0f;
+                    int samples = 0, missing = 0, missingNarrow = 0;
+                    for (float along = -2.0f; along <= 2.01f; along += 0.5f)
+                    for (float lat = -0.85f; lat <= 0.86f; lat += 0.85f)
+                    {
+                        Vector3 q = pos + fwd * along + right * lat;
+                        bool hiOk = roadS.TryHeight(q.x, q.z, pos.y + 1000f, out float hi);
+                        bool loOk = roadS.TryHeight(q.x, q.z, pos.y - 1000f, out float lo);
+                        samples++;
+                        if (!hiOk || !loOk)
+                        {
+                            missing++;
+                            // Centre strip only: narrow real roads are legitimately
+                            // narrower than the car's full 1.7 x 4 m footprint.
+                            if (Mathf.Abs(lat) <= 0.61f && Mathf.Abs(along) <= 1.51f) missingNarrow++;
+                            continue;
+                        }
+                        stepMax = Mathf.Max(stepMax, hi - lo);
+                    }
+
+                    // Anything that is not a drivable surface inside the car
+                    // volume (box bottom 0.2 m above the road, top 1.8 m).
+                    var hits = Physics.OverlapBox(pos + Vector3.up * 1.0f,
+                        new Vector3(0.95f, 0.8f, 2.3f), Quaternion.LookRotation(fwd, Vector3.up),
+                        ~0, QueryTriggerInteraction.Ignore);
+                    var blockers = new List<string>();
+                    foreach (var h in hits)
+                    {
+                        var nm = h.name;
+                        if (nm.StartsWith("FmRoadCol_") || nm.StartsWith("FmTerrainCol_") || nm.StartsWith("FmShoulderCol_")) continue;
+                        if (!blockers.Contains(nm)) blockers.Add(nm);
+                    }
+
+                    bool terrOk = float.IsNaN(roadAboveTerr) || roadAboveTerr >= -0.20f;
+                    bool pass = hasRoad && Mathf.Abs(roadDelta) <= 1.0f && stepMax <= 0.30f
+                                && missingNarrow == 0 && terrOk && blockers.Count == 0;
+                    if (pass) passN++; else failN++;
+                    Debug.Log($"TILEAUDIT {tile} TELEPORT {(pass ? "PASS" : "FAIL")} " +
+                        $"pos=({N(pos.x)},{N(pos.y)},{N(pos.z)}) fwd=({N(fwd.x)},{N(fwd.z)}) " +
+                        $"road={hasRoad} roadDelta={N(roadDelta)} roadAboveTerr={N(roadAboveTerr)} " +
+                        $"stepMax={N(stepMax)} samples={samples} missing={missing} missingNarrow={missingNarrow} " +
+                        $"blockers={(blockers.Count == 0 ? "none" : string.Join("+", blockers))}");
+                }
+                Debug.Log($"TILEAUDIT TELEPORT SUMMARY pass={passN} fail={failN} tiles=24");
+            }
+            finally { Object.DestroyImmediate(go); }
+        }
+
         static void ReportTile(string tile, TileAccum acc)
         {
             bool ok = true;

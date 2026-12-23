@@ -13,7 +13,16 @@ namespace KareraSpec
         // tune (0 = stock). Higher = shorter gearing: more wheel torque,
         // slightly lower top speed. Editable per car in the garage.
         public float finalDrive;
+        // Per-gear ratio multipliers (1 = stock, 0/null = stock), 1st..top.
+        // Like Forza's gear tuning: each gear moves up/down on its own.
+        public float[] gears;
         public string paint = "";
+        public float GearMult(int i) => gears != null && i >= 0 && i < gears.Length && gears[i] > 0f ? gears[i] : 1f;
+        public void SetGearMult(int i, float v)
+        {
+            if (gears == null || gears.Length < 6) { var g = new float[6]; if (gears != null) Array.Copy(gears, g, Mathf.Min(gears.Length, 6)); gears = g; }
+            if (i >= 0 && i < gears.Length) gears[i] = v;
+        }
         public float TopSpeedMult => 1f + 0.02f * engine;
         public float AccelMult => 1f + 0.035f * engine + 0.015f * weight;
         public float GripMult => 1f + 0.03f * tires;
@@ -88,6 +97,12 @@ namespace KareraSpec
                     tires = PlayerPrefs.GetInt($"{P}tune_{id}_tires", 0),
                     weight = PlayerPrefs.GetInt($"{P}tune_{id}_weight", 0),
                     finalDrive = PlayerPrefs.GetFloat($"{P}tune_{id}_fd", 0f),
+                    gears = new[]
+                    {
+                        PlayerPrefs.GetFloat($"{P}tune_{id}_g0", 1f), PlayerPrefs.GetFloat($"{P}tune_{id}_g1", 1f),
+                        PlayerPrefs.GetFloat($"{P}tune_{id}_g2", 1f), PlayerPrefs.GetFloat($"{P}tune_{id}_g3", 1f),
+                        PlayerPrefs.GetFloat($"{P}tune_{id}_g4", 1f), PlayerPrefs.GetFloat($"{P}tune_{id}_g5", 1f),
+                    },
                     paint = PlayerPrefs.GetString($"{P}tune_{id}_paint", ""),
                 };
             }
@@ -109,6 +124,7 @@ namespace KareraSpec
                 PlayerPrefs.SetInt($"{P}tune_{kv.Key}_tires", kv.Value.tires);
                 PlayerPrefs.SetInt($"{P}tune_{kv.Key}_weight", kv.Value.weight);
                 PlayerPrefs.SetFloat($"{P}tune_{kv.Key}_fd", kv.Value.finalDrive);
+                for (int i = 0; i < 6; i++) PlayerPrefs.SetFloat($"{P}tune_{kv.Key}_g{i}", kv.Value.GearMult(i));
                 PlayerPrefs.SetString($"{P}tune_{kv.Key}_paint", kv.Value.paint ?? "");
             }
             PlayerPrefs.Save();
@@ -130,6 +146,7 @@ namespace KareraSpec
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_tires");
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_weight");
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_fd");
+                for (int i = 0; i < 6; i++) PlayerPrefs.DeleteKey($"{P}tune_{c.id}_g{i}");
                 PlayerPrefs.DeleteKey($"{P}tune_{c.id}_paint");
             }
             PlayerPrefs.Save();

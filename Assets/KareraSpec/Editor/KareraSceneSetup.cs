@@ -37,8 +37,8 @@ namespace KareraSpec.Editor
             camGo.AddComponent<AudioListener>();
             var chase = camGo.AddComponent<ChaseCamera>();
             // Keep in sync with ChaseCamera.offset (CameraVerify gates it).
-            chase.offset = new Vector3(0f, 0.70f, -2.25f);
-            camGo.transform.position = new Vector3(0f, 0.70f, -2.25f);
+            chase.offset = new Vector3(0f, 2.9f, -7.6f);
+            camGo.transform.position = new Vector3(0f, 2.9f, -7.6f);
 
             var lightGo = new GameObject("Directional Light");
             ConfigureSunLight(lightGo);
@@ -327,6 +327,83 @@ namespace KareraSpec.Editor
             Debug.Log("Trueno audio clips prepared (PCM, decompress on load)");
         }
 
+        /// <summary>
+        /// City building kits (CityBuildings / CityLowRise / CityLowRiseLod):
+        /// readable FBX meshes (runtime vertex transform in
+        /// CityBuildingFactory.FromCityPrefab), import normals/tangents and
+        /// clamp-wrapped atlases (+ the Buildings.obj normal atlas) so custom
+        /// UVs remapped into atlas rects never bleed across gutters.
+        /// </summary>
+        public static void EnsureCityBuildingAssets()
+        {
+            AssetDatabase.Refresh();
+            string[] atlases =
+            {
+                "Assets/KareraSpec/Resources/Textures/CityBuildings/city_buildings_atlas.jpg",
+                "Assets/KareraSpec/Resources/Textures/CityLowRise/city_lowrise_atlas.jpg",
+                "Assets/KareraSpec/Resources/Textures/CityLowRiseLod/city_lowrise_atlas.jpg",
+            };
+            foreach (var p in atlases)
+            {
+                var ti = AssetImporter.GetAtPath(p) as TextureImporter;
+                if (ti == null) { Debug.LogWarning($"City assets: atlas missing {p}"); continue; }
+                bool dirty = false;
+                if (ti.wrapMode != TextureWrapMode.Clamp) { ti.wrapMode = TextureWrapMode.Clamp; dirty = true; }
+                if (ti.maxTextureSize != 2048) { ti.maxTextureSize = 2048; dirty = true; }
+                if (ti.anisoLevel != 4) { ti.anisoLevel = 4; dirty = true; }
+                if (!ti.mipmapEnabled) { ti.mipmapEnabled = true; dirty = true; }
+                if (ti.textureCompression != TextureImporterCompression.CompressedHQ) { ti.textureCompression = TextureImporterCompression.CompressedHQ; dirty = true; }
+                if (ti.npotScale != TextureImporterNPOTScale.None) { ti.npotScale = TextureImporterNPOTScale.None; dirty = true; }
+                if (dirty) { ti.SaveAndReimport(); Debug.Log($"City assets: configured atlas {p}"); }
+            }
+            string np = "Assets/KareraSpec/Resources/Textures/CityBuildings/city_buildings_normal.png";
+            var ni = AssetImporter.GetAtPath(np) as TextureImporter;
+            if (ni != null)
+            {
+                bool dirty = false;
+                if (ni.textureType != TextureImporterType.NormalMap) { ni.textureType = TextureImporterType.NormalMap; dirty = true; }
+                if (ni.sRGBTexture) { ni.sRGBTexture = false; dirty = true; }
+                if (ni.wrapMode != TextureWrapMode.Clamp) { ni.wrapMode = TextureWrapMode.Clamp; dirty = true; }
+                if (ni.maxTextureSize != 2048) { ni.maxTextureSize = 2048; dirty = true; }
+                if (ni.anisoLevel != 4) { ni.anisoLevel = 4; dirty = true; }
+                if (ni.npotScale != TextureImporterNPOTScale.None) { ni.npotScale = TextureImporterNPOTScale.None; dirty = true; }
+                if (!ni.mipmapEnabled) { ni.mipmapEnabled = true; dirty = true; }
+                if (dirty) { ni.SaveAndReimport(); Debug.Log("City assets: configured normal atlas"); }
+            }
+            else Debug.LogWarning($"City assets: normal atlas missing {np}");
+            string[] dirs =
+            {
+                "Assets/KareraSpec/Resources/Models/CityBuildings",
+                "Assets/KareraSpec/Resources/Models/CityLowRise",
+                "Assets/KareraSpec/Resources/Models/CityLowRiseLod",
+            };
+            foreach (var dir in dirs)
+            {
+                if (!AssetDatabase.IsValidFolder(dir)) continue;
+                int n = 0;
+                foreach (var guid in AssetDatabase.FindAssets("t:Model", new[] { dir }))
+                {
+                    var p = AssetDatabase.GUIDToAssetPath(guid);
+                    var mi = AssetImporter.GetAtPath(p) as ModelImporter;
+                    if (mi == null) continue;
+                    if (!mi.isReadable || mi.importNormals == ModelImporterNormals.None || mi.importAnimation
+                        || mi.animationType != ModelImporterAnimationType.None
+                        || mi.meshCompression != ModelImporterMeshCompression.Off)
+                    {
+                        mi.isReadable = true;
+                        mi.importBlendShapes = false;
+                        mi.importAnimation = false;
+                        mi.animationType = ModelImporterAnimationType.None;
+                        mi.importNormals = ModelImporterNormals.Import;
+                        mi.meshCompression = ModelImporterMeshCompression.Off;
+                        mi.SaveAndReimport();
+                    }
+                    n++;
+                }
+                Debug.Log($"City assets: {dir} models={n}");
+            }
+        }
+
         [MenuItem("Karera Spec/Build Windows Player")]
         public static void BuildWindowsPlayer()
         {
@@ -334,6 +411,7 @@ namespace KareraSpec.Editor
             EnsureSkidAssets();
             EnsureAppIcon();
             EnsureTruenoAudio();
+            EnsureCityBuildingAssets();
             const string scenePath = "Assets/Scenes/KareraSpec.unity";
             string outDir = System.IO.Path.Combine(Application.dataPath, "..", "Builds", "KareraSpec");
             System.IO.Directory.CreateDirectory(outDir);
@@ -461,7 +539,7 @@ namespace KareraSpec.Editor
         public static void VerifyModels()
         {
             GameData.Load();
-            foreach (var id in new[] { "trueno", "civic" })
+            foreach (var id in new[] { "trueno", "civic", "impreza22b", "wrxsti", "gtr35", "rx7fc", "rx7", "challenger", "lancer" })
             {
                 var def = GameData.ById(id);
                 var built = CarVisualFactory.Build(def, "", false, null);

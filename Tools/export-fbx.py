@@ -1,8 +1,9 @@
 """Convert source GLB cars to Unity-native FBX (separate wheel nodes kept).
 
 Run: blender --background --python Tools/export-fbx.py
-Converts Models/{trueno,civic}.glb into
-Assets/KareraSpec/Resources/Models/{trueno,civic}.fbx,
+Converts Models/civic.glb into Assets/KareraSpec/Resources/Models/civic.fbx.
+(trueno.glb is retired: trueno.fbx now comes from the Fujiwara's Hachiroku
+OBJ pack with Tools/import_car_obj.py.)
 baking each object's rotation/scale into its mesh so Unity wheel pivots
 spin cleanly around the car-local X axis.
 """
@@ -13,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "Assets" / "KareraSpec" / "Resources" / "Models"
-CARS = {"trueno": "trueno.glb", "civic": "civic.glb"}
+CARS = {"civic": "civic.glb"}
 
 
 def convert(car_id, glb_name):

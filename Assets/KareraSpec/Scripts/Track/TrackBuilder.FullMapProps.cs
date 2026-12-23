@@ -367,7 +367,11 @@ namespace KareraSpec
                 return fl;
             }
 
-            bool TryAnchor(FmChain ch, int kind, float s, float offset, float slopeMin, float bldRad, float juncRad, bool waterCheck, bool roadCheck, int yawMode, float minDrop, float railLen = 0f, int railVariant = 0)
+            // Candidates go into a per-chain list; the per-cell caps and the
+            // cell.anchors append happen later in chain order (ApplyAnchors),
+            // so the accepted set is identical to sequential generation.
+            bool TryAnchor(List<FmAnchor> outList, FmChain ch, int kind, float s, float offset, float slopeMin, float bldRad, float juncRad, bool waterCheck, bool roadCheck, int yawMode, float minDrop, float railLen = 0f, int railVariant = 0,
+                float railX0 = 0f, float railY0 = 0f, float railZ0 = 0f, float railX1 = 0f, float railY1 = 0f, float railZ1 = 0f)
             {
                 SampleAt(ch, s, out float ex, out float ey, out float ez, out float nx, out float nz, out float dx, out float dz);
                 float ax = ex + nx * offset, az = ez + nz * offset;
@@ -399,9 +403,6 @@ namespace KareraSpec
                     else if (kind != 4 && drop < minDrop) return false;
                 }
                 if (kind == 7 && CountNear(bldHash, 20f, ax, az, 25f) < 3) return false;
-                int capIdx = cellId * 8 + kind;
-                if (capMax[kind] > 0 && caps[capIdx] >= capMax[kind]) return false;
-                caps[capIdx]++;
                 float dropE = Mathf.Max(0.18f, edgeLiftY - FmHeightAt(ex, ez));
                 float run = Mathf.Clamp(dropE * 1.15f + 0.25f, 0.4f, 15f);
                 float fx2 = ex + nx * run, fz2 = ez + nz * run;
@@ -411,27 +412,55 @@ namespace KareraSpec
                              : yawMode == 2 ? seed % 360u
                              : Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
                 if (kind == 6 && (seed & 2u) != 0u) yawDeg += 180f;
-                cell.anchors.Add(new FmAnchor
+                outList.Add(new FmAnchor
                 {
                     x = ax, z = az, edgeX = ex, edgeZ = ez, edgeY = ey,
                     footY = footY, run = run, offset = offset,
                     nx = nx, nz = nz, yawDeg = yawDeg, dirX = dx, dirZ = dz,
                     sAlong = s, kind = kind, chainId = ch.id, seed = seed, town = town || village,
-                    railLen = railLen, railVariant = railVariant
+                    railLen = railLen, railVariant = railVariant,
+                    railP0x = railX0, railP0y = railY0, railP0z = railZ0,
+                    railP1x = railX1, railP1y = railY1, railP1z = railZ1
                 });
-                totalByKind[kind]++;
                 return true;
+            }
+            void ApplyAnchors(List<FmAnchor>[] lists)
+            {
+                for (int ci = 0; ci < lists.Length; ci++)
+                {
+                    var l = lists[ci];
+                    if (l == null) continue;
+                    for (int k = 0; k < l.Count; k++)
+                    {
+                        var a = l[k];
+                        int cellId = FmCellIndex(a.x, a.z);
+                        int capIdx = cellId * 8 + a.kind;
+                        if (capMax[a.kind] > 0 && caps[capIdx] >= capMax[a.kind]) continue;
+                        caps[capIdx]++;
+                        totalByKind[a.kind]++;
+                        _fmCellData[cellId].anchors.Add(a);
+                    }
+                }
             }
 
             // ---- railings: contiguous barrier runs on dangerous/high edges ----
             // Scan each road-edge chain every 2.4 m, classify real hazards
             // (high drop, bend outside, water edge), close short gaps, drop
             // stubs, and place continuous imported-barrier segments only there.
-            int railSpans = 0;
+            // Rail classification and anchor sampling are independent per
+            // chain (read-only hashes/heights), so both passes run in
+            // parallel; the merge below restores chain order.
             const float railStep = 2.4f;
-            foreach (var rch in _fmChains)
+            int nChains = _fmChains.Count;
+            var railAnchors = new List<FmAnchor>[nChains];
+            var railSpansPer = new int[nChains];
+            System.Threading.Tasks.Parallel.For(0, nChains, (rci) =>
             {
-                if (rch.pts.Count < 2 || rch.length < 8f) continue;
+                var rch = _fmChains[rci];
+                if (rch.pts.Count < 2 || rch.length < 8f) return;
+                var outList = new List<FmAnchor>();
+                railAnchors[rci] = outList;
+                int railSpans = 0;
                 int ns = Mathf.Max(1, Mathf.FloorToInt(rch.length / railStep) + 1);
                 var rflags = new byte[ns];
                 var rdrops = new float[ns];
@@ -474,9 +503,13 @@ namespace KareraSpec
                         for (int q = s0; q <= s1; q++)
                         {
                             float s = Mathf.Min(q * railStep, rch.length);
-                            if (s < 0.6f || s > rch.length - 0.6f) continue;
+                            // Pieces span [s, s + railStep] between two stations;
+                            // drop one that would run past the chain end.
+                            if (s < 0.6f || s + railStep > rch.length - 0.1f) continue;
                             SampleAt(rch, s, out float rx, out float ry, out float rz,
                                 out float rnx, out float rnz, out float rdx, out float rdz);
+                            SampleAt(rch, s + railStep, out float rx1, out float ry1, out float rz1,
+                                out float rnx1, out float rnz1, out float rdx1, out float rdz1);
                             bool leftSide = (rdx * rnz - rdz * rnx) > 0f;
                             bool heavy = rdrops[q] >= 6.5f || (rflags[q] & 4) != 0;
                             bool warn = q <= s0 + 1 || q >= s1 - 1 || (rflags[q] & 2) != 0 || (rflags[q] & 4) != 0;
@@ -484,16 +517,30 @@ namespace KareraSpec
                             int rv = warn
                                 ? (heavy ? (leftSide ? 4 : 5) : (leftSide ? 1 : 2))
                                 : (heavy ? 3 : 0);
-                            TryAnchor(rch, 4, s, 0.72f, 0.15f, 0.8f, 5f, false, true, 1, -999f, railStep, rv);
+                            // Barrier line follows the road edge 0.72 m outside it:
+                            // both ends of this station-to-station piece, so the
+                            // next piece starts on the same 3D point.
+                            const float railOff = 0.72f;
+                            float p0x = rx + rnx * railOff, p0z = rz + rnz * railOff;
+                            float p1x = rx1 + rnx1 * railOff, p1z = rz1 + rnz1 * railOff;
+                            float pieceLen = Mathf.Sqrt((p1x - p0x) * (p1x - p0x) + (p1z - p0z) * (p1z - p0z));
+                            if (pieceLen < 0.25f) continue;
+                            TryAnchor(outList, rch, 4, s + railStep * 0.5f, railOff, 0.15f, 0.8f, 5f, false, true, 1, -999f, pieceLen, rv,
+                                p0x, ry, p0z, p1x, ry1, p1z);
                         }
                     }
                     k0++;
                 }
-            }
+                railSpansPer[rci] = railSpans;
+            });
 
-            foreach (var ch in _fmChains)
+            var propAnchors = new List<FmAnchor>[nChains];
+            System.Threading.Tasks.Parallel.For(0, nChains, (aci) =>
             {
-                if (ch.pts.Count < 2 || ch.length < 8f) continue;
+                var ch = _fmChains[aci];
+                if (ch.pts.Count < 2 || ch.length < 8f) return;
+                var outList = new List<FmAnchor>();
+                propAnchors[aci] = outList;
                 uint rs = FmHash((uint)(ch.id * 2654435761u + 0x9e3779b9u));
                 if (rs == 0u) rs = 1u;
                 float Next01()
@@ -504,11 +551,11 @@ namespace KareraSpec
                 bool poleChain = (FmHash((uint)ch.id * 374761393u) % 3u) != 0u;
 
                 // streetlights (town/village, both sides via separate chains)
-                { float s = Next01() * 44f; while (s < ch.length) { TryAnchor(ch, 0, s, 1.7f, 0.60f, 2.5f, 8f, true, true, 0, -999f); s += 44f; } }
+                { float s = Next01() * 44f; while (s < ch.length) { TryAnchor(outList, ch, 0, s, 1.7f, 0.60f, 2.5f, 8f, true, true, 0, -999f); s += 44f; } }
                 // utility poles (one side per road statistically)
-                if (poleChain) { float s = Next01() * 42f; while (s < ch.length) { TryAnchor(ch, 1, s, 2.0f, 0.78f, 2.5f, 8f, true, true, 1, -999f); s += 38f + Next01() * 10f; } }
+                if (poleChain) { float s = Next01() * 42f; while (s < ch.length) { TryAnchor(outList, ch, 1, s, 2.0f, 0.78f, 2.5f, 8f, true, true, 1, -999f); s += 38f + Next01() * 10f; } }
                 // delineators (rural drop/bend)
-                { float s = Next01() * 25f; while (s < ch.length) { TryAnchor(ch, 3, s, 0.8f, 0.50f, 1.5f, 8f, false, true, 0, 0f); s += 25f; } }
+                { float s = Next01() * 25f; while (s < ch.length) { TryAnchor(outList, ch, 3, s, 0.8f, 0.50f, 1.5f, 8f, false, true, 0, 0f); s += 25f; } }
                 // warning signs at bend-outside apexes
                 {
                     float lastSign = -999f;
@@ -518,16 +565,20 @@ namespace KareraSpec
                         if (!pt.bendOut) continue;
                         if (pt.s - lastSign < 60f) continue;
                         lastSign = pt.s;
-                        TryAnchor(ch, 2, pt.s, 2.5f, 0.50f, 2.5f, 12f, false, true, 0, -999f);
+                        TryAnchor(outList, ch, 2, pt.s, 2.5f, 0.50f, 2.5f, 12f, false, true, 0, -999f);
                     }
                 }
                 // avenue trees (settled only)
-                { float s = Next01() * 22f; while (s < ch.length) { if (Next01() > 0.3f) TryAnchor(ch, 5, s, 5f + Next01() * 3f, 0.78f, 3.5f, 8f, true, true, 2, -999f); s += 22f; } }
+                { float s = Next01() * 22f; while (s < ch.length) { if (Next01() > 0.3f) TryAnchor(outList, ch, 5, s, 5f + Next01() * 3f, 0.78f, 3.5f, 8f, true, true, 2, -999f); s += 22f; } }
                 // parked cars (town only)
-                { float s = Next01() * 34f; while (s < ch.length) { if (Next01() > 0.35f) TryAnchor(ch, 6, s, 1.35f, 0.85f, 3.5f, 12f, false, false, 1, -999f); s += 34f + Next01() * 30f; } }
+                { float s = Next01() * 34f; while (s < ch.length) { if (Next01() > 0.35f) TryAnchor(outList, ch, 6, s, 1.35f, 0.85f, 3.5f, 12f, false, false, 1, -999f); s += 34f + Next01() * 30f; } }
                 // bus sheds (town only, sparse)
-                { float s = Next01() * 500f; while (s < ch.length) { if (Next01() > 0.35f) TryAnchor(ch, 7, s, 2.8f, 0.78f, 2.0f, 10f, true, true, 0, -999f); s += 500f + Next01() * 400f; } }
-            }
+                { float s = Next01() * 500f; while (s < ch.length) { if (Next01() > 0.35f) TryAnchor(outList, ch, 7, s, 2.8f, 0.78f, 2.0f, 10f, true, true, 0, -999f); s += 500f + Next01() * 400f; } }
+            });
+            int railSpans = 0;
+            for (int i = 0; i < nChains; i++) railSpans += railSpansPer[i];
+            ApplyAnchors(railAnchors);
+            ApplyAnchors(propAnchors);
             sw.Stop();
             UnityEngine.Debug.Log($"TrackBuilder: fullmap roadside anchors built in {sw.ElapsedMilliseconds} ms chains={_fmChains.Count} junctions={_fmJunctions.Count} lights={totalByKind[0]} poles={totalByKind[1]} signs={totalByKind[2]} delineators={totalByKind[3]} railSegs={totalByKind[4]} railSpans={railSpans} railM={totalByKind[4] * railStep:0} trees={totalByKind[5]} cars={totalByKind[6]} sheds={totalByKind[7]}");
             _fmChains.Clear();
@@ -693,9 +744,9 @@ namespace KareraSpec
             var cBlob = FmCol(0.02f, 0.03f, 0.015f);
             var cRail = FmCol(0.45f, 0.47f, 0.48f);
             var cRailPost = FmCol(0.42f, 0.40f, 0.36f);
-            // Roadside props are 80% smaller than 1:1 to match the small-world
-            // scale (roads 0.36x, cars 0.2625x = 0.375x reduced 30%). Grounding embeds stay in real
-            // metres so posts are still buried under the drawn skirt.
+            // Full 1:1 real-world scale: roads, cars and roadside props all
+            // use real dimensions. Grounding embeds stay in real metres so
+            // posts are still buried under the drawn skirt.
             const float Pk = FullMapMapStyle.PropScale;
 
             void BlobDisc(float cx, float cz, float r)
@@ -720,11 +771,15 @@ namespace KareraSpec
             var prevRailTop = new Dictionary<int, Vector3>();
             var prevRailS = new Dictionary<int, float>();
 
-            foreach (var a in d.anchors)
+            for (int ai = 0; ai < d.anchors.Count; ai++)
             {
                 if (ov.Count > 60000) break;
+                var a = d.anchors[ai];
                 if (lod == 2 && a.kind != 0 && a.kind != 5) continue;
                 if (lod == 1 && a.kind == 3) continue;
+                var mapOv = FmMapOverride(d.id, 2, ai);
+                if (mapOv != null && mapOv.del == 1) continue;
+                float baseAX = a.x, baseAZ = a.z, baseAYaw = a.yawDeg;
 
                 Vector3 edgePt = new Vector3(a.edgeX, a.edgeY, a.edgeZ);
                 float edgeLiftY = FmRoadLiftY(edgePt, gh, n, invX, invZ, x0, z0, spanX, spanZ);
@@ -752,6 +807,12 @@ namespace KareraSpec
                 // below the drawn road.
                 if (a.kind == 6 && edgeLiftY > a.edgeY + 0.15f) continue;
                 float surfY = a.kind == 6 ? edgeLiftY : Mathf.Max(terrY, skirtY);
+                float baseSurfY = surfY;
+                if (mapOv != null)
+                {
+                    a.x += mapOv.dx; a.z += mapOv.dz; a.yawDeg += mapOv.dyaw;
+                    surfY = TerrY(a.x, a.z) + 0.05f + mapOv.dy;
+                }
                 // Deep embeds: post geometries extend well below the computed
                 // surface point, so skirt-interpolation residuals on steep
                 // embankments (up to ~2 m) can never leave a post floating -
@@ -771,6 +832,23 @@ namespace KareraSpec
                 {
                     case 0: // streetlight
                     {
+                        if (lod >= 2)
+                        {
+                            // Far 2D streetlight: thin crossed card (no 3D prism/arm).
+                            Color32 cBot = new Color32((byte)(cGalv.r * 0.72f), (byte)(cGalv.g * 0.72f), (byte)(cGalv.b * 0.72f), 255);
+                            FmEmitFarCard(ov, onrm, oc, ot, a.x, basePos.y, a.z, 0.11f * Pk, 0.11f * Pk,
+                                7.0f * Pk + embed, a.yawDeg, cBot, cGalv);
+                            break;
+                        }
+                        if (lod == 0 && StreetLightFactory.Ensure())
+                        {
+                            // LOD0 street lights use the Downloads street+light.fbx
+                            // model (textured pole, fuse box, arm and lamp head),
+                            // emitted into the cell's textured FmTex batch by
+                            // AddFmDressing step 4c: no procedural pole here.
+                            BlobDisc(a.x, a.z, 1.1f * Pk);
+                            break;
+                        }
                         FmAddPrismY(ov, onrm, oc, ot, basePos, 0.09f * Pk, 0.07f * Pk, 7.0f * Pk + embed, a.yawDeg, detail ? 6 : 5, cGalv);
                         if (lod < 2)
                         {
@@ -927,52 +1005,15 @@ namespace KareraSpec
                         prevRailS[a.chainId] = a.sAlong;
                         break;
                     }
-                    case 5: // avenue tree (NaturePack species, detail or proxy)
-                    {
-                        uint rs = a.seed == 0u ? 1u : a.seed;
-                        float Next01()
-                        {
-                            rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
-                            return (rs & 0xffffffu) / 16777216f;
-                        }
-                        float roll = Next01();
-                        NatureSpecies sp = roll < 0.38f ? _fmPine : roll < 0.60f ? _fmCypress : roll < 0.86f ? _fmColumnar : _fmBroadleaf;
-                        if (sp == null) { emitted = false; break; }
-                        bool useProxy = lod >= 1 && sp.Proxy != null;
-                        Vector3[] sv = useProxy ? sp.PVerts : sp.DVerts;
-                        Vector3[] sn = useProxy ? sp.PNormals : sp.DNormals;
-                        Color[] sc = useProxy ? sp.PColors : sp.DColors;
-                        int[] st = useProxy ? sp.PTris : sp.DTris;
-                        if (sv == null || st == null || st.Length == 0) { emitted = false; break; }
-                        float hMin = (sp == _fmBroadleaf ? 7f : sp == _fmPine ? 9f : 8f) * Pk;
-                        float hMax = (sp == _fmBroadleaf ? 12f : sp == _fmPine ? 15f : 14f) * Pk;
-                        float targetH = Mathf.Lerp(hMin, hMax, Mathf.Pow(Next01(), 1.2f));
-                        float scale = targetH / Mathf.Max(sp.Height, 0.1f);
-                        float stretch = 0.92f + Next01() * 0.18f;
-                        float yawT = Next01() * 360f;
-                        float br = 0.86f + Next01() * 0.22f;
-                        Quaternion rot = Quaternion.Euler(0f, yawT, 0f);
-                        Vector3 tpos = new Vector3(a.x, surfY - embed, a.z);
-                        int baseIdx = ov.Count;
-                        Matrix4x4 m = Matrix4x4.TRS(tpos, rot, new Vector3(scale, scale * stretch, scale));
-                        for (int i = 0; i < sv.Length; i++)
-                        {
-                            ov.Add(m.MultiplyPoint3x4(sv[i]));
-                            Vector3 nn = sn != null && i < sn.Length ? rot * sn[i] : Vector3.up;
-                            onrm.Add(nn.sqrMagnitude > 1e-6f ? nn.normalized : Vector3.up);
-                            Color cc = sc != null && i < sc.Length ? sc[i] : Color.white;
-                            oc.Add(FmCol(cc.r * br, cc.g * br, cc.b * br));
-                        }
-                        for (int i = 0; i < st.Length; i++) ot.Add(baseIdx + st[i]);
-                        if (lod < 2) BlobDisc(a.x, a.z, 1.8f * Pk);
+                    case 5: // avenue tree: emitted as kit tree in AddFmDressing (FmTex batch)
+                        emitted = false;
                         break;
-                    }
                     case 6: // parked car / jeepney (imported models, procedural fallback)
                     {
-                        // Match the player car visual scale
-                        // (CarVisualFactory CarScale = 0.2625, 30% smaller than 0.375)
-                        // traffic and the player are the same size.
-                        const float ParkedCarScale = 0.2625f;
+                        // Match the player car visual scale (CarVisualFactory
+                        // CarScale = 1.0): traffic and the player are the same
+                        // full-size vehicles.
+                        const float ParkedCarScale = 1.0f;
                         bool jeep = a.seed % 6u == 0u;
                         var carCols = new[]
                         {
@@ -1068,6 +1109,24 @@ namespace KareraSpec
                         nx = a.nx, nz = a.nz, offset = a.offset,
                         baseY = placeBaseY
                     });
+                    if (lod <= 1)
+                    {
+                        float bh, br;
+                        switch (a.kind)
+                        {
+                            case 0: bh = 7.5f * Pk + 0.6f; br = 1.6f; break;
+                            case 1: bh = 9.5f * Pk + 0.6f; br = 1.4f; break;
+                            case 2: bh = 4.8f * Pk + 0.6f; br = 1.2f; break;
+                            case 3: bh = 1.6f; br = 1.0f; break;
+                            case 4: bh = 1.4f; br = Mathf.Max(1.6f, a.railLen * 0.5f); break;
+                            case 5: bh = 15f * Pk + 0.6f; br = 2.2f; break;
+                            case 6: bh = 2.2f; br = 2.6f; break;
+                            case 7: bh = 2.62f * Pk + 0.5f; br = 1.4f; break;
+                            default: bh = 2f; br = 1.5f; break;
+                        }
+                        FmRecordBaked(d.id, 2, ai, baseAX, baseAZ, baseSurfY + bh * 0.45f, baseAYaw,
+                            br, bh, br, br, bh * 0.5f);
+                    }
                 }
             }
 

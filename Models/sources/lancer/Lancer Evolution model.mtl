@@ -1,0 +1,87 @@
+# Rebuilt material library for the Lancer Evolution X OBJ pack.
+# The Downloads pack had no MTL ("Lancer Evolution model.mtl" is referenced by
+# the OBJ header but missing). These Kd colours give the source OBJ the same
+# roles as Tools/import_car_lancer.py (the importer tunes them to PBR roles).
+newmtl Materiais
+Kd 0.5 0.5 0.5
+
+newmtl None
+Kd 0.05 0.05 0.05
+
+newmtl Materiais.002
+Kd 0.9 0.9 0.9
+newmtl Material.000
+Kd 0.9 0.9 0.9
+
+newmtl vidro.001
+Kd 0.05 0.08 0.12
+newmtl Material.021
+Kd 0.05 0.08 0.12
+newmtl Material.008
+Kd 0.05 0.08 0.12
+
+newmtl vidro.002
+Kd 0.6 0.03 0.03
+newmtl carpaint1
+Kd 0.45 0.02 0.02
+newmtl branco
+Kd 0.88 0.88 0.86
+newmtl laranja
+Kd 0.85 0.4 0.03
+newmtl Material.011
+Kd 0.6 0.03 0.03
+
+newmtl prata_1
+Kd 0.72 0.74 0.77
+newmtl prata_1.001
+Kd 0.72 0.74 0.77
+newmtl Materiais.014
+Kd 0.72 0.74 0.77
+newmtl azul
+Kd 0.72 0.74 0.77
+
+newmtl preto
+Kd 0.03 0.03 0.035
+newmtl cinza.001
+Kd 0.035 0.035 0.04
+newmtl Materiais.005
+Kd 0.025 0.025 0.03
+newmtl Materiais.016
+Kd 0.03 0.03 0.035
+newmtl Materiais.012
+Kd 0.02 0.02 0.025
+newmtl Material.012
+Kd 0.03 0.03 0.035
+newmtl Material
+Kd 0.025 0.025 0.03
+
+newmtl Material.010
+Kd 0.012 0.012 0.014
+newmtl Material.009
+Kd 0.012 0.012 0.014
+newmtl Materiais.001
+Kd 0.012 0.012 0.014
+
+newmtl Materiais.022
+Kd 0.025 0.025 0.028
+
+newmtl Materiais.006
+Kd 0.035 0.035 0.038
+newmtl Materiais.009
+Kd 0.035 0.035 0.038
+
+newmtl Materiais.007
+Kd 0.62 0.64 0.67
+newmtl Materiais.008
+Kd 0.62 0.64 0.67
+newmtl Materiais.010
+Kd 0.55 0.57 0.6
+newmtl Materiais.011
+Kd 0.45 0.47 0.5
+newmtl Materiais.013
+Kd 0.55 0.57 0.6
+newmtl Materiais.020
+Kd 0.5 0.52 0.55
+
+newmtl Materiais.021
+Kd 0.55 0.56 0.58

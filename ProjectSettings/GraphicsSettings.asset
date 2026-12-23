@@ -38,6 +38,8 @@ GraphicsSettings:
   - {fileID: 4800000, guid: acbff2c00ca04d1e9e296122af26dc27, type: 3}
   - {fileID: 4800000, guid: 4f6c2a9d8e1b4d7fa3c5e2b19d0f8a7c, type: 3}
   - {fileID: 4800000, guid: 0df2a0f3d7a3d8e4a84f362fa58712d0, type: 3}
+  - {fileID: 4800000, guid: b7c9e1a24d3f4a6e9c8b2f1d0a5e7c93, type: 3}
+  - {fileID: 4800000, guid: 3c7e9a1b5d2f4e8a9b6c1d0e2f3a4b5c, type: 3}
   m_PreloadedShaders: []
   m_PreloadShadersBatchTimeLimit: -1
   m_GraphicsStateCollection: {fileID: 0}
@@ -81,8 +83,8 @@ GraphicsSettings:
     defines: []
     compilerSettings: []
     fastBuildMode: 0
-  m_LightsUseLinearIntensity: 0
-  m_LightsUseColorTemperature: 0
+  m_LightsUseLinearIntensity: 1
+  m_LightsUseColorTemperature: 1
   m_LogWhenShaderIsCompiled: 0
   m_LightProbeOutsideHullStrategy: 1
   m_CameraRelativeLightCulling: 0

@@ -187,6 +187,22 @@ namespace KareraSpec
 
         public static bool Inside(float x, float z) => WeightAt(x, z) > 0f;
 
+        /// <summary>
+        /// Smoothed forest weight (5 taps over ~44 m): feathers hard OSM
+        /// polygon edges across the coarse terrain grid (27 m LOD0 / 41 m LOD1)
+        /// so forest colour and forest-floor blending fade in instead of
+        /// drawing dark square patches on hillsides.
+        /// </summary>
+        public static float WeightSoftAt(float x, float z)
+        {
+            float w = WeightAt(x, z) * 0.40f;
+            w += WeightAt(x + 22f, z + 22f) * 0.15f;
+            w += WeightAt(x - 22f, z + 22f) * 0.15f;
+            w += WeightAt(x + 22f, z - 22f) * 0.15f;
+            w += WeightAt(x - 22f, z - 22f) * 0.15f;
+            return w;
+        }
+
         /// <summary>True when any forest polygon bbox overlaps a world XZ rect
         /// (used per 650 m cell to decide whether it needs forest density).</summary>
         public static bool OverlapsRect(float x0, float z0, float x1, float z1)

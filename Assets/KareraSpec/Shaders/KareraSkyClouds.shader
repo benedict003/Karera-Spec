@@ -103,8 +103,37 @@ Shader "Karera/SkyClouds"
                     // before thresholding or coverage reads far lower than set.
                     float cover = smoothstep(1.0 - _Coverage, 1.12 - _Coverage, n * 1.12);
                     float horizonFade = smoothstep(0.0, 0.10, dir.y);
-                    float3 cloudCol = _CloudColor.rgb * (0.82 + 0.30 * n + 0.30 * pow(sdAmt, 3.0));
+                    // Two-tone cloud form: denser cores read bright and warm,
+                    // thin edges fall back to a cool sky-tinted grey, and the
+                    // sun-facing side picks up a soft warm rim (no extra fbm).
+                    float core = smoothstep(0.30, 0.86, n);
+                    float3 cloudCol = _CloudColor.rgb * (0.80 + 0.34 * n);
+                    cloudCol = lerp(cloudCol * float3(0.78, 0.84, 0.95), cloudCol, core);
+                    cloudCol += _SunColor.rgb * (0.30 * pow(sdAmt, 4.0) * core);
+                    cloudCol += _SunColor.rgb * (0.12 * pow(sdAmt, 3.0));
                     col = lerp(col, cloudCol, cover * horizonFade * 0.96);
+                }
+                // Scenic Vista pass: two layered mountain-range silhouettes
+                // wrap the horizon behind the real terrain. Ridged 2-octave
+                // value noise in azimuth space gives sharp far crests; the
+                // far layer is paler and bluer than the near layer (aerial
+                // perspective), and the haze band below melts their bases
+                // into the sky. Only pixels in the low sky band evaluate it.
+                if (dir.y < 0.30)
+                {
+                    float2 az = dir.xz / max(length(dir.xz), 1e-4);
+                    float nF = 0.64 * vnoise(az * 1.20 + float2(11.3, 4.7))
+                             + 0.36 * vnoise(az * 2.60 + float2(-3.1, 8.4));
+                    float nN = 0.62 * vnoise(az * 2.05 + float2(23.7, -6.2))
+                             + 0.38 * vnoise(az * 4.40 + float2(5.9, 17.3));
+                    float rF = 1.0 - abs(2.0 * nF - 1.0);
+                    float rN = 1.0 - abs(2.0 * nN - 1.0);
+                    float hF = 0.034 + 0.090 * rF * rF;
+                    float hN = 0.016 + 0.070 * rN * rN;
+                    float3 farCol = lerp(_Horizon.rgb, _Zenith.rgb, 0.30);
+                    float3 nearCol = lerp(_Horizon.rgb, _Zenith.rgb, 0.52) * 0.90;
+                    col = lerp(col, farCol, 1.0 - smoothstep(hF - 0.0035, hF + 0.0035, dir.y));
+                    col = lerp(col, nearCol, 1.0 - smoothstep(hN - 0.0035, hN + 0.0035, dir.y));
                 }
                 // Phase 4 haze band: extra fog-coloured veil hugging the
                 // horizon (per-palette strength) so ridges and far ground

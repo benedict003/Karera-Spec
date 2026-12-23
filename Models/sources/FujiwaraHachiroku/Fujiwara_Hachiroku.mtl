@@ -1,0 +1,281 @@
+newmtl AE86.Badge
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/badges.png
+
+newmtl AE86.Clock
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/clock.png
+
+newmtl AE86.Cupholder
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/cupholder.png
+
+newmtl AE86.Steer
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/steer.png
+
+newmtl AE86.Wood
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/wood.png
+
+newmtl AE86.Carbon
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/carbon_fibre.png
+
+newmtl AE86.FujiwaraTofuShop
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/fujiwara_tofu_shop.png
+
+newmtl AE86.LicensePlate
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/license_plate.png
+
+newmtl AE86.InteriorDetails
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/interiors_details.png
+
+newmtl AE86.Seat
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/seat.png
+
+newmtl AE86.Engine
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/coupe_engine_s.png
+
+newmtl engine_corolla2
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/coupe_engine_s.png
+
+newmtl plastic_corolla
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd tex/coupe_engine_s.png
+
+newmtl AE86.Paint
+Kd 1 1 1
+Ks 0.5 0.5 0.5
+Ns 300
+d 1
+illum 2
+
+newmtl tint
+Kd 0.55 0.65 0.72
+Ks 0.8 0.8 0.8
+Ns 300
+d 0.35
+illum 2
+
+newmtl Lens_Clear
+Kd 0.85 0.88 0.82
+Ks 0.8 0.8 0.8
+Ns 300
+d 0.5
+illum 2
+
+newmtl AE86.Headlight
+Kd 0.85 0.85 0.8
+Ks 0.9 0.9 0.9
+Ns 350
+d 1
+illum 2
+
+newmtl AE86.Taillight
+Kd 0.45 0.02 0.02
+Ks 0.6 0.6 0.6
+Ns 250
+d 1
+illum 2
+
+newmtl AE86.Brakelight
+Kd 0.55 0.02 0.02
+Ks 0.6 0.6 0.6
+Ns 250
+d 1
+illum 2
+
+newmtl AE86.Signal.L
+Kd 0.72 0.3 0.02
+Ks 0.6 0.6 0.6
+Ns 200
+d 1
+illum 2
+
+newmtl AE86.Signal.R
+Kd 0.72 0.3 0.02
+Ks 0.6 0.6 0.6
+Ns 200
+d 1
+illum 2
+
+newmtl AE86.Reverselight
+Kd 0.82 0.82 0.8
+Ks 0.5 0.5 0.5
+Ns 200
+d 1
+illum 2
+
+newmtl AE86.Foglight
+Kd 0.85 0.82 0.7
+Ks 0.6 0.6 0.6
+Ns 250
+d 1
+illum 2
+
+newmtl AE86.Warninglights
+Kd 0.6 0.05 0.05
+Ks 0.3 0.3 0.3
+Ns 150
+d 1
+illum 2
+
+newmtl AE86.Interiorlamp
+Kd 0.75 0.75 0.68
+Ks 0.2 0.2 0.2
+Ns 100
+d 1
+illum 2
+
+newmtl AE86.Chrome
+Kd 0.8 0.82 0.85
+Ks 1 1 1
+Ns 400
+d 1
+illum 2
+
+newmtl AE86.GrayChrome
+Kd 0.55 0.57 0.6
+Ks 0.8 0.8 0.8
+Ns 300
+d 1
+illum 2
+
+newmtl AE86.Silver
+Kd 0.65 0.67 0.7
+Ks 0.7 0.7 0.7
+Ns 250
+d 1
+illum 2
+
+newmtl AE86.BlackMatt
+Kd 0.035 0.035 0.038
+Ks 0.1 0.1 0.1
+Ns 20
+d 1
+illum 2
+
+newmtl AE86.BlackGloss
+Kd 0.02 0.02 0.022
+Ks 0.5 0.5 0.5
+Ns 250
+d 1
+illum 2
+
+newmtl AE86.DarkGray
+Kd 0.12 0.12 0.13
+Ks 0.2 0.2 0.2
+Ns 80
+d 1
+illum 2
+
+newmtl AE86.LightGray
+Kd 0.52 0.53 0.55
+Ks 0.2 0.2 0.2
+Ns 80
+d 1
+illum 2
+
+newmtl AE86.Tire
+Kd 0.045 0.045 0.048
+Ks 0.05 0.05 0.05
+Ns 15
+d 1
+illum 2
+
+newmtl AE86.BrakeDisc
+Kd 0.42 0.42 0.44
+Ks 0.7 0.7 0.7
+Ns 250
+d 1
+illum 2
+
+newmtl AE86.BrakeCaliper
+Kd 0.25 0.25 0.27
+Ks 0.4 0.4 0.4
+Ns 150
+d 1
+illum 2
+
+newmtl AE86.Brown
+Kd 0.2 0.12 0.07
+Ks 0.2 0.2 0.2
+Ns 60
+d 1
+illum 2
+
+newmtl AE86.Leather
+Kd 0.16 0.16 0.17
+Ks 0.2 0.2 0.2
+Ns 60
+d 1
+illum 2
+
+newmtl AE86.Red
+Kd 0.55 0.04 0.04
+Ks 0.3 0.3 0.3
+Ns 120
+d 1
+illum 2
+
+newmtl AE86.Purple
+Kd 0.25 0.1 0.35
+Ks 0.3 0.3 0.3
+Ns 80
+d 1
+illum 2
+
+newmtl AE86.Carpet
+Kd 0.1 0.1 0.11
+Ks 0.05 0.05 0.05
+Ns 10
+d 1
+illum 2
+
+newmtl AE86.Rollcage
+Kd 0.7 0.72 0.74
+Ks 0.8 0.8 0.8
+Ns 250
+d 1
+illum 2
+
+newmtl AE86.Tofu
+Kd 0.92 0.9 0.84
+Ks 0.1 0.1 0.1
+Ns 30
+d 1
+illum 2
+

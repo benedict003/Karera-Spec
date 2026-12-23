@@ -22,6 +22,7 @@ namespace KareraSpec
             public string file;
             public string source;
             public string texture;
+            public string normalTexture;
             public float width, depth, height, realWorldScale, realWorldHeight;
             public int tris;
         }
@@ -38,18 +39,33 @@ namespace KareraSpec
         static readonly List<PineVariant> _low = new List<PineVariant>();
         static readonly List<Entry> _lowMeta = new List<Entry>();
         static readonly List<int> _lowTris = new List<int>();
+        static readonly List<PineVariant> _lowLod = new List<PineVariant>();
+        static readonly List<Entry> _lowLodMeta = new List<Entry>();
+        static readonly List<int> _lowLodTris = new List<int>();
         static readonly Dictionary<string, Material> _mats = new Dictionary<string, Material>();
         static bool _loaded;
 
-        static Material MatFor(string folder, string texName)
+        static Material MatFor(string folder, string texName, string normalName = null)
         {
-            string key = folder + "/" + texName;
+            string key = folder + "/" + texName + "|" + (normalName ?? "");
             if (_mats.TryGetValue(key, out var m) && m != null) return m;
             var tex = Resources.Load<Texture2D>($"Textures/{folder}/{texName}");
-            m = MatUtil.Create(Color.white, 0f, 0.28f);
+            m = MatUtil.Create(Color.white, 0f, 0.22f);
             m.name = $"CityBld_{texName}";
             if (tex != null) MatUtil.SetMainTex(m, tex);
             else Debug.LogWarning($"CityBuildingFactory: texture {folder}/{texName} missing");
+            if (!string.IsNullOrEmpty(normalName) && m.HasProperty("_BumpMap"))
+            {
+                var nrm = Resources.Load<Texture2D>($"Textures/{folder}/{normalName}");
+                if (nrm != null)
+                {
+                    m.SetTexture("_BumpMap", nrm);
+                    m.SetFloat("_BumpScale", 0.85f);
+                    m.EnableKeyword("_NORMALMAP");
+                    if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.30f);
+                }
+                else Debug.LogWarning($"CityBuildingFactory: normal texture {folder}/{normalName} missing");
+            }
             if (m.HasProperty("_Cull")) m.SetFloat("_Cull", 0f); // FBX winding safety, matches world material
             m.enableInstancing = true;
             _mats[key] = m;
@@ -92,6 +108,9 @@ namespace KareraSpec
                     }
                     mesh.normals = ns;
                 }
+                // URP Lit normal mapping (Buildings.obj normal atlas) needs
+                // tangent space in the rotated (x,z,-y) frame.
+                mesh.RecalculateTangents();
                 mesh.RecalculateBounds();
                 parts.Add(new PinePart { Mesh = mesh, Materials = mats });
                 if (first) { union = mesh.bounds; first = false; } else union.Encapsulate(mesh.bounds);
@@ -119,7 +138,8 @@ namespace KareraSpec
                 if (e == null || string.IsNullOrEmpty(e.file)) continue;
                 var prefab = Resources.Load<GameObject>($"Models/{modelFolder}/{e.file}");
                 if (prefab == null) { Debug.LogWarning($"CityBuildingFactory: {modelFolder}/{e.file} missing"); continue; }
-                var mat = MatFor(texFolder, string.IsNullOrEmpty(e.texture) ? "city_basecolor" : e.texture);
+                string texName = string.IsNullOrEmpty(e.texture) ? "city_basecolor" : e.texture;
+                var mat = MatFor(texFolder, texName, e.normalTexture);
                 var v = FromCityPrefab(prefab, new[] { mat });
                 if (v == null) { Debug.LogWarning($"CityBuildingFactory: {e.file} has no mesh"); continue; }
                 variants.Add(v);
@@ -134,7 +154,8 @@ namespace KareraSpec
             _loaded = true;
             LoadSet("Data/city_buildings", "CityBuildings", "CityBuildings", _city, _cityMeta, _cityTris);
             LoadSet("Data/city_lowrise", "CityLowRise", "CityLowRise", _low, _lowMeta, _lowTris);
-            Debug.Log($"CityBuildingFactory: city={_city.Count} cityLowRise={_low.Count} (all urban models, shared atlases)");
+            LoadSet("Data/city_lowrise_lod", "CityLowRiseLod", "CityLowRiseLod", _lowLod, _lowLodMeta, _lowLodTris);
+            Debug.Log($"CityBuildingFactory: city={_city.Count} cityLowRise={_low.Count} cityLowRiseLod={_lowLod.Count} (shared atlases)");
         }
 
         public static PineVariant[] CityVariants()
@@ -171,6 +192,25 @@ namespace KareraSpec
         {
             EnsureLoaded();
             return _lowMeta.ToArray();
+        }
+
+        /// <summary>Lightweight LOD/far variants of the city2 kit (22-303 tris)</summary>
+        public static PineVariant[] LowRiseLodVariants()
+        {
+            EnsureLoaded();
+            return _lowLod.ToArray();
+        }
+
+        public static int[] LowRiseLodTris()
+        {
+            EnsureLoaded();
+            return _lowLodTris.ToArray();
+        }
+
+        public static Entry[] LowRiseLodMeta()
+        {
+            EnsureLoaded();
+            return _lowLodMeta.ToArray();
         }
     }
 }

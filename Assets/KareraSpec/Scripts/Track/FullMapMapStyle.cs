@@ -24,38 +24,40 @@ namespace KareraSpec
         public const float WorldH = WorldMaxZ - WorldMinZ;
         public const float WorldAspect = WorldW / WorldH;
 
-        public static readonly Color32 Background = new Color32(13, 18, 23, 255);
-        public static readonly Color32 Park = new Color32(21, 39, 27, 255);
-        public static readonly Color32 Water = new Color32(17, 46, 66, 255);
-        public static readonly Color32 Trail = new Color32(88, 75, 55, 255);
-        public static readonly Color32 Building = new Color32(43, 50, 58, 255);
+        // Readability pass (Dec 2026): darker, lower-saturation base map so
+        // the high-saturation road classes and the pink race route pop; the
+        // four road classes keep distinct hues (sand / sky / teal / amber)
+        // and the route keeps a near-black casing for contrast.
+        public static readonly Color32 Background = new Color32(9, 13, 18, 255);
+        public static readonly Color32 Park = new Color32(16, 33, 24, 255);
+        public static readonly Color32 Water = new Color32(11, 42, 70, 255);
+        public static readonly Color32 Trail = new Color32(108, 90, 62, 255);
+        public static readonly Color32 Building = new Color32(52, 60, 70, 255);
 
-        public static readonly Color32 RoadLane1 = new Color32(180, 172, 154, 255);
-        public static readonly Color32 RoadTwoLane = new Color32(124, 180, 255, 255);
-        public static readonly Color32 RoadTwoLaneBike = new Color32(64, 212, 190, 255);
-        public static readonly Color32 RoadFourLane = new Color32(255, 180, 64, 255);
+        public static readonly Color32 RoadLane1 = new Color32(202, 194, 174, 255);
+        public static readonly Color32 RoadTwoLane = new Color32(126, 196, 255, 255);
+        public static readonly Color32 RoadTwoLaneBike = new Color32(42, 228, 198, 255);
+        public static readonly Color32 RoadFourLane = new Color32(255, 182, 58, 255);
 
-        public static readonly Color32 Route = new Color32(255, 78, 124, 255);
-        public static readonly Color32 RouteCasing = new Color32(46, 12, 26, 255);
+        public static readonly Color32 Route = new Color32(255, 96, 150, 255);
+        public static readonly Color32 RouteCasing = new Color32(28, 6, 16, 255);
         public static readonly Color32 Start = new Color32(255, 255, 255, 255);
-        public static readonly Color32 GridLine = new Color32(130, 158, 175, 255);
+        public static readonly Color32 GridLine = new Color32(140, 172, 194, 255);
 
         public static readonly Color32[] RoadColors =
         {
             RoadLane1, RoadTwoLane, RoadTwoLaneBike, RoadFourLane,
         };
 
-        /// <summary>Roads are drawn at this fraction of their real OSM width
-        /// (ROAD_WIDTH_SCALE in Tools/convert_fullmap.js). The class describes
-        /// the REAL road (lane count), so a measured width is divided by it
-        /// before thresholding - otherwise narrowing the carriageway would
-        /// downgrade every road's map class and road-skin lane pattern.</summary>
-        public const float VisualWidthScale = 0.36f;
+        /// <summary>Roads are drawn at 1:1 real OSM width (ROAD_WIDTH_SCALE =
+        /// 1.0 in Tools/convert_fullmap.js). Kept as the scale hook so a
+        /// debug-narrowed rebuild still classifies by the real lane count.</summary>
+        public const float VisualWidthScale = 1.0f;
 
         /// <summary>Roadside props (lamps, poles, signs, railings, sheds,
-        /// road-works, parked-car fallbacks) are drawn 80% smaller than 1:1
-        /// to match the small-world scale. Buildings are never scaled.</summary>
-        public const float PropScale = 0.20f;
+        /// road-works, parked-car fallbacks) are drawn at real 1:1 size to
+        /// match the full-size roads and cars. Buildings are never scaled.</summary>
+        public const float PropScale = 1.0f;
 
         /// <summary>Classify a measured (drawn) road width into the four map types.</summary>
         public static FullMapRoadKind KindOfWidth(float widthM)

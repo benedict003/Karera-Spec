@@ -56,20 +56,32 @@ namespace KareraSpec.Editor
                 profile = vol.sharedProfile;
                 bool ok = profile != null && vol.isGlobal && Mathf.Abs(vol.weight - 1f) < 1e-4f;
 
+                var wantMode = KareraPostFx.ResolveTonemapper();
                 ok &= profile.TryGet(out Tonemapping tm) && tm.active
-                    && tm.mode.overrideState && tm.mode.value == TonemappingMode.ACES;
+                    && tm.mode.overrideState && tm.mode.value == wantMode;
                 ok &= profile.TryGet(out ColorAdjustments ca) && ca.active
-                    && ca.postExposure.overrideState && Close(ca.postExposure.value, p.postExposure)
+                    && ca.postExposure.overrideState && Close(ca.postExposure.value, KareraPostFx.ExposureToEv(p.exposure))
                     && ca.contrast.overrideState && Close(ca.contrast.value, p.contrast)
                     && ca.saturation.overrideState && Close(ca.saturation.value, p.saturation);
+                // Re-applying must keep exactly ONE Tonemapping component
+                // (tone mapping runs once).
+                KareraPostFx.ApplyGrade(profile, p);
+                int tmCount = 0;
+                foreach (var comp in profile.components) if (comp is Tonemapping) tmCount++;
+                ok &= tmCount == 1;
+                // Exposure 1.0 = 0 EV; clamped to 0.8 .. 1.3.
+                bool expOk = Close(KareraPostFx.ExposureToEv(1.0f), 0f)
+                    && Close(KareraPostFx.ExposureToEv(0.5f), KareraPostFx.ExposureToEv(0.8f))
+                    && Close(KareraPostFx.ExposureToEv(2.0f), KareraPostFx.ExposureToEv(1.3f));
+                ok &= expOk;
                 ok &= profile.TryGet(out WhiteBalance wb) && wb.active
                     && wb.temperature.overrideState && Close(wb.temperature.value, p.temperature);
                 ok &= profile.TryGet(out Vignette vg) && vg.active
                     && vg.intensity.overrideState && Close(vg.intensity.value, p.vignette)
                     && vg.smoothness.overrideState && Close(vg.smoothness.value, p.vignetteSmoothness);
 
-                string detail = ok ? "ACES+CA+WB+vignette match params"
-                    : $"profile={profile != null} tonemapping={(profile != null && profile.TryGet(out Tonemapping t2) ? t2.mode.value.ToString() : "missing")}";
+                string detail = ok ? $"{wantMode}+CA+WB+vignette match params (one tonemap, EV={N(KareraPostFx.ExposureToEv(p.exposure))})"
+                    : $"profile={profile != null} tonemapping={(profile != null && profile.TryGet(out Tonemapping t2) ? t2.mode.value.ToString() : "missing")} tmCount={tmCount} expOk={expOk}";
                 Check("A.grade_profile", ok, detail);
             }
             finally
@@ -126,8 +138,9 @@ namespace KareraSpec.Editor
             try
             {
                 var gm = go.AddComponent<GameManager>();
-                bool ok = Close(gm.PostExposure, 0.9f) && Close(gm.VignetteIntensity, 0.20f)
-                    && Close(gm.SunIntensity, 1.3f) && Close(gm.GradeContrast, 14f);
+                bool ok = Close(gm.PostExposure, 1.3f) && Close(gm.VignetteIntensity, 0.20f)
+                    && Close(gm.SunIntensity, 1.3f) && Close(gm.GradeContrast, 14f)
+                    && KareraPostFx.ResolveTonemapper() == TonemappingMode.AgX;
                 Check("D.field_defaults", ok,
                     $"PostExposure={N(gm.PostExposure)} Vignette={N(gm.VignetteIntensity)} Sun={N(gm.SunIntensity)} Contrast={N(gm.GradeContrast)}");
             }

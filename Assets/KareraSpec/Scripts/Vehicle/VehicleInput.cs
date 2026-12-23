@@ -30,10 +30,20 @@ namespace KareraSpec
         public bool ManualGears { get; private set; }
         public int GearShiftRequest { get; set; }
 
+        // Scripted input for the built-in drive test (-driveTest): when
+        // driveTestScripted is true Update() ignores the keyboard and uses
+        // these held throttle / steering / brake / handbrake values instead.
+        public bool driveTestScripted;
+        public float driveTestSteerRaw;
+        public float driveTestThrottle;
+        public bool driveTestFrontBrake;
+        public bool driveTestHandbrake;
+
         void Update()
         {
-            float dt = Time.deltaTime;
-            float steerTarget = Input.GetAxisRaw("Horizontal");
+            // Batch-mode tests call Update via SendMessage when Time.deltaTime can be 0.
+            float dt = Time.deltaTime > 0f ? Time.deltaTime : 1f / 60f;
+            float steerTarget = driveTestScripted ? Mathf.Clamp(driveTestSteerRaw, -1f, 1f) : Input.GetAxisRaw("Horizontal");
             float rate = Mathf.Approximately(steerTarget, 0f) ? steerReturnRate : steerResponseRate;
             // Countersteering must snap across centre fast — recovery windows are fractions of a second.
             if (!Mathf.Approximately(steerTarget, 0f) && !Mathf.Approximately(State.Steer, 0f)
@@ -50,22 +60,37 @@ namespace KareraSpec
             }
             float steer = Mathf.MoveTowards(State.Steer, steerTarget, rate * dt);
 
-            State = new VehicleInputState
+            if (driveTestScripted)
             {
-                Throttle = Input.GetAxisRaw("Vertical") > 0 ? 1f : 0f,
-                Steer = steer,
-                FrontBrake = Input.GetKey(KeyCode.S) || Input.GetAxisRaw("Vertical") < 0,
-                RearBrake = Input.GetKey(KeyCode.Space),
-                Handbrake = Input.GetKey(KeyCode.H) || Input.GetKey(KeyCode.Space), // Space = handbrake: rears lock & slide
-                Nitro = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift),
-            };
+                State = new VehicleInputState
+                {
+                    Throttle = Mathf.Clamp01(driveTestThrottle),
+                    Steer = steer,
+                    FrontBrake = driveTestFrontBrake || driveTestThrottle < 0f,
+                    RearBrake = false,
+                    Handbrake = driveTestHandbrake,
+                    Nitro = false,
+                };
+            }
+            else
+            {
+                State = new VehicleInputState
+                {
+                    Throttle = Input.GetAxisRaw("Vertical") > 0 ? 1f : 0f,
+                    Steer = steer,
+                    FrontBrake = Input.GetKey(KeyCode.S) || Input.GetAxisRaw("Vertical") < 0,
+                    RearBrake = Input.GetKey(KeyCode.Space),
+                    Handbrake = Input.GetKey(KeyCode.H) || Input.GetKey(KeyCode.Space), // Space = handbrake: rears lock & slide
+                    Nitro = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift),
+                };
 
-            if (Input.GetKeyDown(KeyCode.T)) { ManualGears = !ManualGears; Debug.Log(ManualGears ? "Manual gears (E/Q)" : "Automatic gears"); }
-            if (Input.GetKeyDown(KeyCode.B)) { AbsOn = !AbsOn; Debug.Log(AbsOn ? "ABS on" : "ABS off"); }
-            if (Input.GetKeyDown(KeyCode.C)) { TcsOn = !TcsOn; Debug.Log(TcsOn ? "TCS on" : "TCS off"); }
-            if (Input.GetKeyDown(KeyCode.V)) { StabilityOn = !StabilityOn; Debug.Log(StabilityOn ? "Stability on" : "Stability off"); }
-            if (Input.GetKeyDown(KeyCode.E)) GearShiftRequest = 1;
-            if (Input.GetKeyDown(KeyCode.Q)) GearShiftRequest = -1;
+                if (Input.GetKeyDown(KeyCode.T)) { ManualGears = !ManualGears; Debug.Log(ManualGears ? "Manual gears (E/Q)" : "Automatic gears"); }
+                if (Input.GetKeyDown(KeyCode.B)) { AbsOn = !AbsOn; Debug.Log(AbsOn ? "ABS on" : "ABS off"); }
+                if (Input.GetKeyDown(KeyCode.C)) { TcsOn = !TcsOn; Debug.Log(TcsOn ? "TCS on" : "TCS off"); }
+                if (Input.GetKeyDown(KeyCode.V)) { StabilityOn = !StabilityOn; Debug.Log(StabilityOn ? "Stability on" : "Stability off"); }
+                if (Input.GetKeyDown(KeyCode.E)) GearShiftRequest = 1;
+                if (Input.GetKeyDown(KeyCode.Q)) GearShiftRequest = -1;
+            }
         }
     }
 }

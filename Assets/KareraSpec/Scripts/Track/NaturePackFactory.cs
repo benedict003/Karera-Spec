@@ -182,11 +182,11 @@ namespace KareraSpec
             {
                 case "Tree_brown": return new Color(0.32f, 0.21f, 0.12f);
                 case "Material.Tree_brown_2": return new Color(0.26f, 0.17f, 0.10f);
-                case "green_1": return new Color(0.23f, 0.45f, 0.15f);
-                case "Material.00Green_3": return new Color(0.14f, 0.35f, 0.12f);
-                case "Material.003": return new Color(0.19f, 0.41f, 0.14f);
-                case "Green_Gradeint_6": return new Color(0.26f, 0.52f, 0.16f);
-                case "Material.010": return new Color(0.15f, 0.37f, 0.13f);
+                case "green_1": return new Color(0.17f, 0.34f, 0.14f);
+                case "Material.00Green_3": return new Color(0.11f, 0.27f, 0.11f);
+                case "Material.003": return new Color(0.15f, 0.32f, 0.13f);
+                case "Green_Gradeint_6": return new Color(0.21f, 0.42f, 0.16f);
+                case "Material.010": return new Color(0.12f, 0.29f, 0.12f);
                 case "Stone_2": return new Color(0.50f, 0.50f, 0.52f);
                 case "Matstone_1": return new Color(0.43f, 0.44f, 0.46f);
                 case "Mushroom_trunk_": return new Color(0.83f, 0.77f, 0.64f);
@@ -281,9 +281,9 @@ namespace KareraSpec
             };
 
             // Proxy palette (from the detail mesh's dominant colours).
-            Color leaf = new Color(0.27f, 0.50f, 0.17f);
-            Color leafLight = new Color(0.33f, 0.58f, 0.20f);
-            Color leafDark = new Color(0.15f, 0.34f, 0.13f);
+            Color leaf = new Color(0.20f, 0.38f, 0.16f);
+            Color leafLight = new Color(0.26f, 0.46f, 0.19f);
+            Color leafDark = new Color(0.11f, 0.26f, 0.12f);
             Color trunk = new Color(0.32f, 0.21f, 0.12f);
             Vector3[] pv = null, pn = null; Color[] pc = null; int[] pt = null;
             if (proxyKind != null) sp.Proxy = BuildProxy(proxyKind, key, height, Mathf.Max(size.x, size.z), leaf, leafLight, leafDark, trunk, out pv, out pn, out pc, out pt);

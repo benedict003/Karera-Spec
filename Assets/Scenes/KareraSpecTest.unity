@@ -265,7 +265,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::KareraSpec.ChaseCamera
   target: {fileID: 449056595}
-  offset: {x: 0, y: 0.7, z: -2.25}
+  offset: {x: 0, y: 2.9, z: -7.6}
   positionDamp: 6
   lookDamp: 10
   mode: 0

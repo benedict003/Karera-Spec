@@ -237,9 +237,12 @@ Implemented in `Scripts/Track/TrackBuilder.FullMap.cs`:
 - Recovery: `RespawnPlayer` uses `TrackBuilder.TryNearestRoadPoint` on the
   FullMap (race and free drive); the nearest-road search is ring-by-ring,
   nudged toward the triangle centroid, then oriented along the best road
-  edge; `UpdateRaceProgress` auto-returns a car >70 m from any road after
-  2.5 s (or immediately past 90 m). Workflow notes: `AGENTS.md`,
-  `Docs/AgentsCookbook.md`.
+  edge. `UpdateRaceProgress` samples every 0.25 s. Races start the off-road
+  warn/timer past 20 m and return after 1.2 s, past 20 m (was 22 m), or when
+  far below the road; the flipped-car return is races only. Free Drive has no
+  automatic off-road return, so the player can drive anywhere; map-edge/
+  fall-through and flipped-car safety returns are separate.
+  Workflow notes: `AGENTS.md`, `Docs/AgentsCookbook.md`.
 
 ## Railing pack, landscape, easier driving and map accuracy (2026-12-17)
 

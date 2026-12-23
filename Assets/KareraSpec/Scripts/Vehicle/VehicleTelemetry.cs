@@ -64,14 +64,15 @@ namespace KareraSpec
 
         void OnDrawGizmosSelected()
         {
-            if (controller == null || controller.wheels == null) return;
-            for (int i = 0; i < controller.wheels.Length; i++)
+            if (controller == null || controller.WheelContactPoint == null) return;
+            for (int i = 0; i < 4; i++)
             {
-                var wc = controller.wheels[i];
-                if (wc == null) continue;
                 bool grounded = i < controller.WheelGrounded.Length && controller.WheelGrounded[i];
                 Gizmos.color = grounded ? Color.green : Color.red;
-                Gizmos.DrawLine(wc.transform.position, wc.transform.position - Vector3.up * (wc.suspensionDistance + wc.radius));
+                Vector3 p = controller.WheelContactPoint[i];
+                Vector3 n = controller.WheelContactNormal[i].sqrMagnitude > 0.01f ? controller.WheelContactNormal[i] : Vector3.up;
+                Gizmos.DrawLine(p, p + n * (grounded ? 0.4f : -0.4f));
+                Gizmos.DrawWireSphere(p, 0.08f);
             }
         }
     }

@@ -36,19 +36,63 @@ namespace KareraSpec
 
     /// <summary>
     /// Builds a drivable (or visual-only) car for any catalogue def:
-    /// detailed FBX models for Trueno/Civic (Resources/Models/*.fbx, converted
-    /// from the web GLBs — separate named wheel nodes become steer/spin pivots),
-    /// procedural clay cars for the other thirteen.
+    /// detailed FBX models for every car that ships one at
+    /// Resources/Models/&lt;id&gt;.fbx (converted from the web packs with
+    /// Tools/import_car_obj.py — separate named wheel nodes become steer/spin
+    /// pivots), procedural clay cars for all the others.
     /// Wheel order: 0 FL, 1 FR, 2 RL, 3 RR. Built at the origin, ground at y=0,
     /// facing +Z; callers position/rotate the root.
     /// </summary>
     public static class CarVisualFactory
     {
         // Real-world overall lengths (m): AE86 Sprinter Trueno 4,210 mm;
-        // Civic Type R (FK8) 4,557 mm.
+        // Civic Type R (FK8) 4,557 mm. Add the real length here for every newly
+        // imported car model (CarVisualFactory scales the model to it; defs
+        // without an entry keep the model's own length).
         static readonly Dictionary<string, float> TargetLengths = new Dictionary<string, float>
         {
-            { "trueno", 4.21f }, { "civic", 4.56f },
+            { "trueno", 4.21f }, { "civic", 4.56f }, { "impreza22b", 4.39f }, { "wrxsti", 4.675f },
+            { "gtr35", 4.71f }, { "rx7fc", 4.3f }, { "rx7", 4.3f }, { "challenger", 5.03f },
+            { "lancer", 4.50f },
+        };
+
+        // Wheel layout profile per model car (see Docs/AgentsCookbook.md
+        // "Wheel layout profiles"). Track = lateral multiplier on the authored
+        // wheel centres, Width = tyre width multiplier (across the wheel),
+        // Diam = tyre diameter multiplier, Inset = gap between the fitted tyre
+        // outer face and the body max |x| at wheel height. Profiled cars are
+        // authored with a flush track, so Track stays 1; the shrink/inset
+        // values are tuned per model against its arches (Civic and GT-R R35
+        // keep almost full-size wheels, the Forza/OBJ packs shrink more).
+        public struct WheelProfile
+        {
+            public float Track;
+            public float Width;
+            public float Diam;
+            public float Inset;
+        }
+        static readonly WheelProfile DefaultWheelProfile = new WheelProfile { Track = 1f, Width = 0.80f, Diam = 0.88f, Inset = 0.06f };
+        static readonly Dictionary<string, WheelProfile> WheelProfiles = new Dictionary<string, WheelProfile>
+        {
+            // id       Track  Width  Diam   Inset
+            // Fujiwara's Hachiroku pack: wheels are authored flush in the flared
+            // arches, so keep them full size (raw outer 0.778 vs body 0.809).
+            { "trueno",    new WheelProfile { Track = 1f, Width = 1.00f, Diam = 1.00f, Inset = 0.02f } },
+            // Honda Civic Type R FK8 OBJ: flush wheels (raw outer 0.936 vs body 0.952 in band).
+            { "civic",     new WheelProfile { Track = 1f, Width = 0.88f, Diam = 0.98f, Inset = 0.03f } },
+            { "impreza22b",new WheelProfile { Track = 1f, Width = 0.80f, Diam = 0.88f, Inset = 0.06f } },
+            { "wrxsti",    new WheelProfile { Track = 1f, Width = 0.80f, Diam = 0.88f, Inset = 0.06f } },
+            { "gtr35",     new WheelProfile { Track = 1f, Width = 0.90f, Diam = 0.96f, Inset = 0.03f } },
+            { "rx7fc",     new WheelProfile { Track = 1f, Width = 0.90f, Diam = 0.96f, Inset = 0.03f } },
+            // Sketchfab RX-7 FD GLB: flush wheels (raw outer 0.882 vs body 0.901 in band).
+            { "rx7",       new WheelProfile { Track = 1f, Width = 0.90f, Diam = 0.96f, Inset = 0.03f } },
+            // Dodge Challenger OBJ (Touareg wheel meshes): raw centre 0.817, half width
+            // 0.135, radius 0.362, outer 0.952 vs body 0.965 in the wheel band.
+            { "challenger",new WheelProfile { Track = 1f, Width = 0.90f, Diam = 0.96f, Inset = 0.03f } },
+            // Mitsubishi Lancer Evolution X OBJ: flush wheels (raw centre 0.735 front /
+            // 0.752 rear, half width 0.155, radius 0.339, outer 0.891/0.907 vs body
+            // 0.912 in the wheel band).
+            { "lancer",    new WheelProfile { Track = 1f, Width = 0.90f, Diam = 0.98f, Inset = 0.03f } },
         };
 
         // Real-world dimensions (m) for the procedural cars:
@@ -87,22 +131,23 @@ namespace KareraSpec
             built.VisualRoot = visualRoot;
             Color paint = !string.IsNullOrEmpty(paintHex) ? GameData.Hex(paintHex, def.BodyColor()) : def.BodyColor();
 
-            GameObject prefab = null;
-            if (def.id == "trueno" || def.id == "civic")
-                prefab = Resources.Load<GameObject>($"Models/{def.id}");
+            // Reusable model pipeline: any catalogue car can ship a real model at
+            // Resources/Models/<id>.fbx (converted with Tools/import_car_obj.py,
+            // sources archived under Models/sources/) and it is picked up with no
+            // code changes; defs without a model fall back to the procedural
+            // clay builder below.
+            GameObject prefab = Resources.Load<GameObject>($"Models/{def.id}");
             if (prefab != null) BuildFromModel(visualRoot, prefab, def, paint, built);
             else BuildProcedural(visualRoot, def, paint, built);
 
-            // Small-world scale (Docs/ScaleAudit.md): the roads are drawn at
-            // 0.36x of their real OSM width (ROAD_WIDTH_SCALE in
-            // convert_fullmap.js, centreline/length untouched), so cars use
-            // 0.375x to keep the car/road proportion and read smaller in the
-            // chase camera. CarScale is the single alignment hook for visual
-            // rig / wheel rig / collider; suspension travel is scaled below
-            // so it stays proportional to the smaller wheels.
-            // 2026-12-17: reduced 30% from 0.375x to match smaller car profile
-            // while keeping road/tile proportions consistent.
-            const float CarScale = 0.2625f;
+            // Real factory dimensions at 0.85 (15% smaller than 1:1, per the
+            // player request): roads are drawn at real OSM widths
+            // (ROAD_WIDTH_SCALE = 1.0 in convert_fullmap.js). CarScale stays
+            // the single alignment hook for visual rig / wheel rig / collider /
+            // physics worldScale (L^3 mass, L^2 springs, L^4 torque; the HUD
+            // divides world speed by worldScale so the dash reads full-size
+            // numbers).
+            const float CarScale = 0.85f;
             visualRoot.transform.localScale *= CarScale;
             if (built.WheelPositions != null)
                 for (int i = 0; i < built.WheelPositions.Length; i++) built.WheelPositions[i] *= CarScale;
@@ -121,16 +166,20 @@ namespace KareraSpec
                 var bodyCol = root.AddComponent<BoxCollider>();
                 bodyCol.size = built.BodyColliderSize;
                 bodyCol.center = built.BodyColliderCenter;
-                var colliders = new WheelCollider[4];
-                for (int i = 0; i < 4; i++)
+                // Low-friction body so a road lip or kerb slides under the
+                // bumper instead of grabbing it (the default 0.6 friction made
+                // junction steps feel like a wall).
+                bodyCol.sharedMaterial = new PhysicsMaterial("CarBodySlide")
                 {
-                    var go = new GameObject($"WheelCollider{i}");
-                    go.transform.SetParent(root.transform, false);
-                    go.transform.localPosition = built.WheelPositions[i];
-                    colliders[i] = go.AddComponent<WheelCollider>();
-                }
+                    dynamicFriction = 0.1f,
+                    staticFriction = 0.1f,
+                    frictionCombine = PhysicsMaterialCombine.Minimum,
+                    bounciness = 0f,
+                    bounceCombine = PhysicsMaterialCombine.Minimum,
+                };
+                // No WheelColliders: VehicleSimBody runs raycast suspension and
+                // tire forces on the Rigidbody (one script per subsystem).
                 var ctrl = root.AddComponent<VehicleController>();
-                ctrl.wheels = colliders;
                 ctrl.steerPivots = built.SteerPivots;
                 ctrl.spinPivots = built.SpinPivots;
                 ctrl.exhaustTips = built.ExhaustTips;
@@ -225,8 +274,10 @@ namespace KareraSpec
             if (Mathf.Abs(s - 1f) > 0.001f) model.transform.localScale = Vector3.one * s;
             Recenter();
             var finalBounds = BoundsOf(bodyRenderers);
-            built.BodyColliderSize = new Vector3(finalBounds.size.x * 0.92f, 0.5f, finalBounds.size.z * 0.94f);
-            built.BodyColliderCenter = new Vector3(0f, 0.6f, 0f);
+            built.BodyColliderSize = new Vector3(finalBounds.size.x * 0.92f, 0.4f, finalBounds.size.z * 0.94f);
+            // Bottom at 0.45 m: above the kerb/junction-lip band the wheel and
+            // bump stop can absorb, so the bumper does not act as a wall.
+            built.BodyColliderCenter = new Vector3(0f, 0.65f, 0f);
 
             // Paint: replace Paint_* material slots on body renderers (two-tone models keep their dark paint;
             // dominant light paint follows the custom colour).
@@ -265,13 +316,28 @@ namespace KareraSpec
             // Dispose() frees them; the prefab assets are never mutated.
             {
                 var clones = new Dictionary<Material, Material>();
-                Material TunedClone(Material orig, bool glass)
+                Material TunedClone(Material orig, bool glass, bool rim = false)
                 {
                     if (clones.TryGetValue(orig, out var c)) return c;
-                    c = new Material(orig) { name = orig.name + (glass ? "_GlassTuned" : "_TyreTuned") };
-                    if (c.HasProperty("_Metallic")) c.SetFloat("_Metallic", glass ? 0.9f : 0f);
-                    if (c.HasProperty("_Smoothness")) c.SetFloat("_Smoothness", glass ? 0.95f : 0.3f);
-                    if (c.HasProperty("_Glossiness")) c.SetFloat("_Glossiness", glass ? 0.95f : 0.3f);
+                    c = new Material(orig) { name = orig.name + (rim ? "_RimTuned" : glass ? "_GlassTuned" : "_TyreTuned") };
+                    if (c.HasProperty("_Metallic")) c.SetFloat("_Metallic", rim ? 0.85f : glass ? 0.9f : 0f);
+                    if (c.HasProperty("_Smoothness")) c.SetFloat("_Smoothness", rim ? 0.55f : glass ? 0.95f : 0.3f);
+                    if (c.HasProperty("_Glossiness")) c.SetFloat("_Glossiness", rim ? 0.55f : glass ? 0.95f : 0.3f);
+                    // The AE86 zip model's windows use the opaque "tint" slot;
+                    // turn it into real see-through URP glass.
+                    if (glass && orig.name.ToLowerInvariant().StartsWith("tint"))
+                    {
+                        var gc = new Color(0.66f, 0.74f, 0.82f, 0.15f);
+                        if (c.HasProperty("_BaseColor")) c.SetColor("_BaseColor", gc); else c.color = gc;
+                        if (c.HasProperty("_Surface")) c.SetFloat("_Surface", 1f);
+                        if (c.HasProperty("_Blend")) c.SetFloat("_Blend", 0f);
+                        if (c.HasProperty("_SrcBlend")) c.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                        if (c.HasProperty("_DstBlend")) c.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                        if (c.HasProperty("_ZWrite")) c.SetFloat("_ZWrite", 0f);
+                        c.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                        c.SetOverrideTag("RenderType", "Transparent");
+                        c.renderQueue = 3000;
+                    }
                     clones[orig] = c;
                     built.Materials.Add(c);
                     return c;
@@ -285,19 +351,21 @@ namespace KareraSpec
                         var m = mats[j];
                         if (m == null) continue;
                         string ln = m.name.ToLowerInvariant();
-                        bool isGlass = ln.Contains("glass") || ln.Contains("window");
+                        bool isGlass = ln.Contains("glass") || ln.Contains("window") || ln.StartsWith("tint");
                         bool isTyre = ln.Contains("tyre") || ln.Contains("tire");
-                        if (isGlass && !ln.Contains("paint")) { mats[j] = TunedClone(m, true); changed = true; }
+                        bool isRim = ln.Contains("wheel_rim");
+                        if (isRim) { mats[j] = TunedClone(m, false, true); changed = true; }
+                        else if (isGlass && !ln.Contains("paint")) { mats[j] = TunedClone(m, true); changed = true; }
                         else if (isTyre) { mats[j] = TunedClone(m, false); changed = true; }
                     }
                     if (changed) r.sharedMaterials = mats;
                 }
             }
 
-            // Rear tail-light cluster: the Trueno's imported rear strip
-            // (Object_12 lens + Object_6 outer band) uses baked amber/white
-            // materials. Rebuild both slots as one solid red lens so the
-            // back lights read red in every lighting condition.
+            // Rear tail-light cluster: the Trueno's rear lamp lenses use
+            // AE86.Taillight / AE86.Brakelight slots (Fujiwara's Hachiroku
+            // pack). Rebuild both slots as one solid red lens so the back
+            // lights read red in every lighting condition.
             if (def.id == "trueno")
             {
                 var tailMat = MatUtil.Create(new Color(0.78f, 0.04f, 0.04f), 0f, 0.55f);
@@ -316,7 +384,8 @@ namespace KareraSpec
                     {
                         var m = mats[j];
                         if (m == null) continue;
-                        if (m.name == "Material.006" || m.name == "Material.014") { mats[j] = tailMat; changed = true; }
+                        // Fujiwara's Hachiroku rear lamp slots.
+                        if (m.name == "AE86.Taillight" || m.name == "AE86.Brakelight") { mats[j] = tailMat; changed = true; }
                     }
                     if (changed) r.sharedMaterials = mats;
                 }
@@ -352,6 +421,19 @@ namespace KareraSpec
                 rear.OrderByDescending(w => w.Pos.x).First(),  // RR
             };
             var positions = ordered.Select(w => w.Pos).ToArray();
+
+            // Per-car wheel layout profile (Track/Width/Diam/Inset). Track is
+            // 1 for every profiled model (all are authored with a flush track),
+            // so the wheels keep their authored lateral positions in the arches.
+            WheelProfile wheelProfile = WheelProfiles.TryGetValue(def.id, out var wp) ? wp : DefaultWheelProfile;
+            float trackWiden = wheelProfile.Track;
+            if (Mathf.Abs(trackWiden - 1f) > 0.001f)
+            {
+                for (int i = 0; i < positions.Length; i++) positions[i].x *= trackWiden;
+                for (int i = 0; i < 4; i++)
+                    foreach (var node in ordered[i].Nodes)
+                        node.position = new Vector3(node.position.x * trackWiden, node.position.y, node.position.z);
+            }
 
             // Wheel radius from the visual wheels' bounds (largest sub-mesh per wheel = the tyre).
             float rSum = 0f; int rCount = 0;
@@ -394,6 +476,86 @@ namespace KareraSpec
                 foreach (var node in ordered[i].Nodes)
                     node.localPosition -= delta;
             }
+
+            // Fit the imported wheels to the body with the car's wheel layout
+            // profile. The model's tyres are as wide as the widest body point
+            // and the body narrows behind the wheel, so from the chase camera
+            // the tyres read as separate drums bolted on beside the
+            // fender/bumper corner. Shrink each wheel about its spin centre
+            // (width x WheelProfile.Width, diameter x WheelProfile.Diam) and
+            // pull it inboard until the tyre's outer face sits WheelProfile.Inset
+            // inside the body line at wheel height. The wheel centre drops by
+            // the same radius change so the tyre still touches the ground, and
+            // WheelRadius follows so physics matches the visual wheel.
+            {
+                float wheelWidthScale = wheelProfile.Width;   // across the tyre
+                float wheelDiamScale = wheelProfile.Diam;     // tyre diameter
+                float wheelInset = wheelProfile.Inset;        // outer face inside body max |x|
+                var centreX = new float[4];
+                var outerX = new float[4];
+                float yMin = float.MaxValue, yMax = float.MinValue;
+                for (int i = 0; i < 4; i++)
+                {
+                    var gb = new Bounds();
+                    bool has = false;
+                    foreach (var node in ordered[i].Nodes)
+                    {
+                        var rend = node.GetComponent<Renderer>();
+                        if (rend == null) continue;
+                        if (!has) { gb = rend.bounds; has = true; }
+                        else gb.Encapsulate(rend.bounds);
+                    }
+                    if (!has) continue;
+                    Vector3 c = root.transform.InverseTransformPoint(gb.center);
+                    centreX[i] = c.x;
+                    // Root sits at the origin, unscaled: world extents == root-local extents.
+                    outerX[i] = Mathf.Abs(c.x) + gb.extents.x;
+                    yMin = Mathf.Min(yMin, gb.min.y);
+                    yMax = Mathf.Max(yMax, gb.max.y);
+                }
+                float bodyHalf = BodyHalfWidthBetween(bodyRenderers, yMin, yMax);
+                if (bodyHalf > 0.01f)
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        var steer = built.SteerPivots[i];
+                        if (steer == null) continue;
+                        steer.localScale = new Vector3(wheelWidthScale, wheelDiamScale, wheelDiamScale);
+                        float halfW = outerX[i] - Mathf.Abs(centreX[i]);
+                        float newOuter = Mathf.Abs(centreX[i]) + halfW * wheelWidthScale;
+                        float shift = Mathf.Min(0f, (bodyHalf - wheelInset) - newOuter); // inboard only
+                        float sign = centreX[i] >= 0f ? 1f : -1f;
+                        Vector3 p = steer.localPosition;
+                        p.x += sign * shift;
+                        p.y *= wheelDiamScale; // centre = new radius above ground (y = 0)
+                        steer.localPosition = p;
+                        built.WheelPositions[i] = p;
+                    }
+                    built.WheelRadius *= wheelDiamScale;
+                }
+            }
+        }
+
+        // Largest |x| of the body meshes inside a height band (world space).
+        // Mirrors and the roof are above the wheel band, so they do not count.
+        static float BodyHalfWidthBetween(List<Renderer> bodyRenderers, float yMin, float yMax)
+        {
+            float max = 0f;
+            foreach (var r in bodyRenderers)
+            {
+                var mf = r.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null) continue;
+                var verts = mf.sharedMesh.vertices;
+                var mtx = r.transform.localToWorldMatrix;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    Vector3 w = mtx.MultiplyPoint3x4(verts[i]);
+                    if (w.y < yMin || w.y > yMax) continue;
+                    float ax = Mathf.Abs(w.x);
+                    if (ax > max) max = ax;
+                }
+            }
+            return max;
         }
 
         static GameObject Box(GameObject parent, string name, Vector3 size, Vector3 pos, Material mat)
@@ -436,8 +598,8 @@ namespace KareraSpec
             }
             float track = W * 0.90f;
             built.WheelRadius = R;
-            built.BodyColliderSize = new Vector3(W, 0.5f, L * 0.94f);
-            built.BodyColliderCenter = new Vector3(0f, 0.58f, 0f);
+            built.BodyColliderSize = new Vector3(W, 0.4f, L * 0.94f);
+            built.BodyColliderCenter = new Vector3(0f, 0.65f, 0f);
 
             var paintMat = MatUtil.CreatePaint(paint);
             var accentMat = MatUtil.Create(def.AccentColor(), 0.35f, 0.65f);
